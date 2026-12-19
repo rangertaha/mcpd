@@ -45,6 +45,14 @@ func LoadKey(keyFile string) ([]byte, error) {
 		}
 	}
 	b, err := os.ReadFile(keyFile)
+	if err == nil && len(b) == 0 {
+		// Left empty by a crash between create and write in an older
+		// version: no key was ever in it, so nothing was sealed with it.
+		if rerr := os.Remove(keyFile); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			return nil, rerr
+		}
+		err = os.ErrNotExist
+	}
 	if err == nil {
 		return decodeKey(string(b), keyFile)
 	}
@@ -58,19 +66,36 @@ func LoadKey(keyFile string) ([]byte, error) {
 	if err := os.MkdirAll(filepath.Dir(keyFile), 0o700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(keyFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	// Written whole to a temporary file, then linked into place: the key
+	// file appears complete or not at all, and the link fails if another
+	// process made one first.
+	tmp, err := os.CreateTemp(filepath.Dir(keyFile), ".secret.key-*")
 	if err != nil {
-		// Another process created it first: use theirs.
+		return nil, err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return nil, err
+	}
+	if _, err := tmp.WriteString(base64.StdEncoding.EncodeToString(key) + "\n"); err != nil {
+		tmp.Close()
+		return nil, err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return nil, err
+	}
+	if err := tmp.Close(); err != nil {
+		return nil, err
+	}
+	if err := os.Link(tmp.Name(), keyFile); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return LoadKey(keyFile)
+			return LoadKey(keyFile) // another process made it first: use theirs
 		}
 		return nil, err
 	}
-	defer f.Close()
-	if _, err := f.WriteString(base64.StdEncoding.EncodeToString(key) + "\n"); err != nil {
-		return nil, err
-	}
-	return key, f.Sync()
+	return key, nil
 }
 
 func decodeKey(s, from string) ([]byte, error) {

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -81,5 +82,52 @@ func TestLoadKeySources(t *testing.T) {
 	t.Setenv("CREDENTIALS_DIRECTORY", dir)
 	if k, err := LoadKey("/nonexistent/key"); err != nil || !bytes.Equal(k, key) {
 		t.Fatalf("credential: %v", err)
+	}
+}
+
+// An empty key file left by a crash is replaced; key creation leaves no
+// temporary files, and concurrent creators agree on one key.
+func TestLoadKeyAtomic(t *testing.T) {
+	t.Setenv("MCPD_SECRET_KEY", "")
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	dir := t.TempDir()
+	p := dir + "/secret.key"
+	if err := os.WriteFile(p, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	k, err := LoadKey(p)
+	if err != nil || len(k) != KeySize {
+		t.Fatalf("empty key file: %v", err)
+	}
+	if again, err := LoadKey(p); err != nil || !bytes.Equal(again, k) {
+		t.Fatalf("reload: %v", err)
+	}
+	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("key file is %o", fi.Mode().Perm())
+	}
+	p2 := dir + "/two/secret.key"
+	keys := make(chan []byte, 8)
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			k, err := LoadKey(p2)
+			if err != nil {
+				t.Error(err)
+			}
+			keys <- k
+		}()
+	}
+	wg.Wait()
+	close(keys)
+	first := <-keys
+	for k := range keys {
+		if !bytes.Equal(k, first) {
+			t.Fatal("concurrent creators got different keys")
+		}
+	}
+	if left, _ := filepath.Glob(dir + "/two/.secret.key-*"); len(left) > 0 {
+		t.Fatalf("temp files left: %v", left)
 	}
 }
