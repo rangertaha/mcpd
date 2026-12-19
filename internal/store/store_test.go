@@ -925,3 +925,49 @@ func TestRenamePluginAtomic(t *testing.T) {
 		t.Fatalf("copies: %v", secs)
 	}
 }
+
+// A caller's limit is capped: one request cannot load every change or
+// run ever recorded.
+func TestListLimitsCapped(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	defer func(h, r int) { maxHistory, maxRuns = h, r }(maxHistory, maxRuns)
+	maxHistory, maxRuns = 3, 3
+	for i := 0; i < 5; i++ {
+		id, err := s.StartRun(ctx, "p", "apply")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.AddChange(ctx, Change{Run: id, Plan: "p", Address: "resource.a", Action: ActionCreate, Status: "ok"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cs, more, err := s.History(ctx, ChangeFilter{Plan: "p", Limit: 1 << 30}); err != nil || len(cs) != 3 || !more {
+		t.Fatalf("history: %d changes, more %v, %v", len(cs), more, err)
+	}
+	if rs, err := s.FindRuns(ctx, "p", "", 1<<30); err != nil || len(rs) != 3 {
+		t.Fatalf("find runs: %d, %v", len(rs), err)
+	}
+	if rs, err := s.Runs(ctx, "p", 1<<30); err != nil || len(rs) != 3 {
+		t.Fatalf("runs: %d, %v", len(rs), err)
+	}
+}
+
+// Entry names are checked when an entry is created: one saved before the
+// check, with a space in its key, can still be locked and unlocked.
+func TestOldEntryNamesStayUsable(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	if err := s.with(ctx).Create(&Entry{Scope: "_", Key: "old key", Value: JSON(`"v"`), Version: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	yes, no := true, false
+	for _, lock := range []*bool{&yes, &no} {
+		if _, err := s.PutEntry(ctx, Entry{Scope: "_", Key: "old key", Value: JSON(`"v"`)}, PutOptions{Human: true, Lock: lock}); err != nil {
+			t.Fatalf("lock %v on an existing entry: %v", *lock, err)
+		}
+	}
+	if _, err := s.PutEntry(ctx, Entry{Scope: "_", Key: "new key", Value: JSON(`"v"`)}, PutOptions{Human: true}); err == nil {
+		t.Fatal("new entry with a space in its key accepted")
+	}
+}

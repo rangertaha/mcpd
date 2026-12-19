@@ -523,12 +523,16 @@ func (s *Store) ListRuns(ctx context.Context, status string, limit int) ([]Run, 
 	return s.FindRuns(ctx, "", status, limit)
 }
 
+// maxRuns is the most runs FindRuns and Runs return at once.
+var maxRuns = 1000
+
 // FindRuns lists runs, newest first, of one plan and/or with one status
 // (empty: any), without their logs.
 func (s *Store) FindRuns(ctx context.Context, plan, status string, limit int) ([]Run, error) {
 	if limit <= 0 {
 		limit = 50
 	}
+	limit = min(limit, maxRuns)
 	q := s.with(ctx).Omit("log").Order("id DESC").Limit(limit)
 	if plan != "" {
 		q = q.Where("plan = ?", plan)
@@ -552,6 +556,7 @@ func (s *Store) Runs(ctx context.Context, plan string, limit int) ([]Run, error)
 	if limit <= 0 {
 		limit = 20
 	}
+	limit = min(limit, maxRuns)
 	var out []Run
 	return out, s.with(ctx).Where("plan = ?", plan).Order("id DESC").Limit(limit).Find(&out).Error
 }

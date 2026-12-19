@@ -242,6 +242,9 @@ func (p *Pool) get(ctx context.Context, plugin, key string, create func(context.
 			delete(p.entries, key) // retry on next use
 		}
 		e.users--
+		if e.users == 0 {
+			delete(p.retired, e) // forgotten while starting, and it failed
+		}
 		p.mu.Unlock()
 		return nil, pl, nil, err
 	}

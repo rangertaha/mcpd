@@ -57,11 +57,16 @@ func (s *Store) Changes(ctx context.Context, f ChangeFilter) ([]Change, error) {
 	return out, err
 }
 
+// maxHistory is the most changes History returns at once.
+var maxHistory = 5000
+
 // History is Changes, also saying whether older changes were left out.
+// It returns at most 5000 changes.
 func (s *Store) History(ctx context.Context, f ChangeFilter) (out []Change, more bool, err error) {
 	if f.Limit <= 0 {
 		f.Limit = 500
 	}
+	f.Limit = min(f.Limit, maxHistory)
 	// Newest first, one extra to tell whether there are more; then put
 	// back in time order.
 	q := s.with(ctx).Order("id DESC").Limit(f.Limit + 1)
