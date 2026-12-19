@@ -12,6 +12,8 @@ orchestrating tools and resources.
 
 > Early development. Nothing to install yet.
 
+See [docs](docs/README.md) for diagrams of how mcpd works.
+
 ## License
 
 Copyright (C) 2026 Rangertaha

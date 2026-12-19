@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+ "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg role="img" aria-labelledby="05-catalog-title 05-catalog-desc" width="905pt" height="102pt"
+ viewBox="0.00 0.00 905.00 102.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<title id="05-catalog-title">Progressive discovery</title>
+<desc id="05-catalog-desc">Instead of every tool of every provider being listed up front, an agent narrows down in steps: provider_list, then type_list for one provider, then type_describe for one type, then a resource or plan call. For MCP servers, server_tools then server_call. Each step returns only what the next one needs.</desc>
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 98)">
+<title>catalog</title>
+<!-- agent -->
+<g id="node1" class="node">
+<title>agent</title>
+<path fill="#dbeafe" stroke="#3b82f6" stroke-width="1.4" d="M49.75,-65C49.75,-65 12,-65 12,-65 6,-65 0,-59 0,-53 0,-53 0,-41 0,-41 0,-35 6,-29 12,-29 12,-29 49.75,-29 49.75,-29 55.75,-29 61.75,-35 61.75,-41 61.75,-41 61.75,-53 61.75,-53 61.75,-59 55.75,-65 49.75,-65"/>
+<text xml:space="preserve" text-anchor="middle" x="30.88" y="-43.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#1e3a8a">AI agent</text>
+</g>
+<!-- p -->
+<g id="node2" class="node">
+<title>p</title>
+<path fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.4" d="M253.75,-94C253.75,-94 105.75,-94 105.75,-94 99.75,-94 93.75,-88 93.75,-82 93.75,-82 93.75,-70 93.75,-70 93.75,-64 99.75,-58 105.75,-58 105.75,-58 253.75,-58 253.75,-58 259.75,-58 265.75,-64 265.75,-70 265.75,-70 265.75,-82 265.75,-82 265.75,-88 259.75,-94 253.75,-94"/>
+<text xml:space="preserve" text-anchor="middle" x="179.75" y="-79.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">provider_list</text>
+<text xml:space="preserve" text-anchor="middle" x="179.75" y="-65.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">providers (built&#45;in, installed)</text>
+</g>
+<!-- agent&#45;&gt;p -->
+<g id="edge1" class="edge">
+<title>agent&#45;&gt;p</title>
+<path fill="none" stroke="#6b7280" d="M62.31,-53.01C69.24,-54.38 76.96,-55.9 85.04,-57.5"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="84.39,-59.87 91.73,-58.82 85.34,-55.06 84.39,-59.87"/>
+</g>
+<!-- st -->
+<g id="node6" class="node">
+<title>st</title>
+<path fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.4" d="M239.12,-36C239.12,-36 120.38,-36 120.38,-36 114.38,-36 108.38,-30 108.38,-24 108.38,-24 108.38,-12 108.38,-12 108.38,-6 114.38,0 120.38,0 120.38,0 239.12,0 239.12,0 245.12,0 251.12,-6 251.12,-12 251.12,-12 251.12,-24 251.12,-24 251.12,-30 245.12,-36 239.12,-36"/>
+<text xml:space="preserve" text-anchor="middle" x="179.75" y="-21.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">server_tools</text>
+<text xml:space="preserve" text-anchor="middle" x="179.75" y="-7.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">one MCP server&#39;s tools</text>
+</g>
+<!-- agent&#45;&gt;st -->
+<g id="edge5" class="edge">
+<title>agent&#45;&gt;st</title>
+<path fill="none" stroke="#6b7280" d="M62.31,-40.99C73.3,-38.82 86.28,-36.26 99.51,-33.65"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="99.89,-36.07 106.28,-32.31 98.94,-31.26 99.89,-36.07"/>
+</g>
+<!-- t -->
+<g id="node3" class="node">
+<title>t</title>
+<path fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.4" d="M473.5,-94C473.5,-94 309.75,-94 309.75,-94 303.75,-94 297.75,-88 297.75,-82 297.75,-82 297.75,-70 297.75,-70 297.75,-64 303.75,-58 309.75,-58 309.75,-58 473.5,-58 473.5,-58 479.5,-58 485.5,-64 485.5,-70 485.5,-70 485.5,-82 485.5,-82 485.5,-88 479.5,-94 473.5,-94"/>
+<text xml:space="preserve" text-anchor="middle" x="391.62" y="-79.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">type_list</text>
+<text xml:space="preserve" text-anchor="middle" x="391.62" y="-65.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">one provider&#39;s types and verbs</text>
+</g>
+<!-- p&#45;&gt;t -->
+<g id="edge2" class="edge">
+<title>p&#45;&gt;t</title>
+<path fill="none" stroke="#6b7280" d="M266.42,-76C273.91,-76 281.54,-76 289.14,-76"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="288.86,-78.45 295.86,-76 288.86,-73.55 288.86,-78.45"/>
+</g>
+<!-- d -->
+<g id="node4" class="node">
+<title>d</title>
+<path fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.4" d="M712,-94C712,-94 529.5,-94 529.5,-94 523.5,-94 517.5,-88 517.5,-82 517.5,-82 517.5,-70 517.5,-70 517.5,-64 523.5,-58 529.5,-58 529.5,-58 712,-58 712,-58 718,-58 724,-64 724,-70 724,-70 724,-82 724,-82 724,-88 718,-94 712,-94"/>
+<text xml:space="preserve" text-anchor="middle" x="620.75" y="-79.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">type_describe</text>
+<text xml:space="preserve" text-anchor="middle" x="620.75" y="-65.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">one type: attributes, verbs, safety</text>
+</g>
+<!-- t&#45;&gt;d -->
+<g id="edge3" class="edge">
+<title>t&#45;&gt;d</title>
+<path fill="none" stroke="#6b7280" d="M485.99,-76C493.54,-76 501.21,-76 508.86,-76"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="508.64,-78.45 515.64,-76 508.64,-73.55 508.64,-78.45"/>
+</g>
+<!-- act -->
+<g id="node5" class="node">
+<title>act</title>
+<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M884.5,-94C884.5,-94 768,-94 768,-94 762,-94 756,-88 756,-82 756,-82 756,-70 756,-70 756,-64 762,-58 768,-58 768,-58 884.5,-58 884.5,-58 890.5,-58 896.5,-64 896.5,-70 896.5,-70 896.5,-82 896.5,-82 896.5,-88 890.5,-94 884.5,-94"/>
+<text xml:space="preserve" text-anchor="middle" x="826.25" y="-79.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">resource_* · data_read</text>
+<text xml:space="preserve" text-anchor="middle" x="826.25" y="-65.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">or plan_run</text>
+</g>
+<!-- d&#45;&gt;act -->
+<g id="edge4" class="edge">
+<title>d&#45;&gt;act</title>
+<path fill="none" stroke="#6b7280" d="M724.69,-76C732.37,-76 740.03,-76 747.51,-76"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="747.04,-78.45 754.04,-76 747.04,-73.55 747.04,-78.45"/>
+</g>
+<!-- sc -->
+<g id="node7" class="node">
+<title>sc</title>
+<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M470.12,-36C470.12,-36 313.12,-36 313.12,-36 307.12,-36 301.12,-30 301.12,-24 301.12,-24 301.12,-12 301.12,-12 301.12,-6 307.12,0 313.12,0 313.12,0 470.12,0 470.12,0 476.12,0 482.12,-6 482.12,-12 482.12,-12 482.12,-24 482.12,-24 482.12,-30 476.12,-36 470.12,-36"/>
+<text xml:space="preserve" text-anchor="middle" x="391.62" y="-21.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">server_call</text>
+<text xml:space="preserve" text-anchor="middle" x="391.62" y="-7.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">or resource mcp_call in a plan</text>
+</g>
+<!-- st&#45;&gt;sc -->
+<g id="edge6" class="edge">
+<title>st&#45;&gt;sc</title>
+<path fill="none" stroke="#6b7280" d="M251.8,-18C264.8,-18 278.58,-18 292.21,-18"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="292.15,-20.45 299.15,-18 292.15,-15.55 292.15,-20.45"/>
+</g>
+</g>
+</svg>

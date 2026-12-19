@@ -28,7 +28,7 @@ FUZZERS := catalog:FuzzShorthand cli:FuzzPick connect:FuzzParseForward \
 .DEFAULT_GOAL := help
 
 .PHONY: help all check build install test race cover vet lint fmt fmt-check fuzz \
-	tidy clean run serve version next bump snapshot
+	tidy clean run serve version next bump snapshot diagrams
 
 ## help: show this list of targets
 help:
@@ -142,6 +142,10 @@ bump:
 	git tag -a "$$new" -m "Release $$new"; \
 	echo "Created tag $$new. Push it to trigger the release workflow:"; \
 	echo "  git push origin $$new"
+
+## diagrams: draw docs/diagrams/*.svg from their sources (Graphviz)
+diagrams:
+	./scripts/diagrams.sh
 
 ## snapshot: build release archives and packages locally
 snapshot:

@@ -1,0 +1,22 @@
+// title: A tool call through mcpd
+// desc: An agent's tool call arrives over MCP. mcpd checks read_only mode and the plugin and secret policy, resolves the provider (installing it if auto_install allows), runs it from the warm pool, records the change and new state in one transaction with secrets scrubbed, and returns a compact result. Secret values are never returned.
+digraph request {
+  bgcolor="transparent"; rankdir=TB; nodesep=0.3; ranksep=0.35;
+  fontname="Helvetica"; fontsize=12; fontcolor="#6b7280";
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, penwidth=1.4, fillcolor="#ede9fe", color="#8b5cf6", fontcolor="#4c1d95"];
+  edge [color="#6b7280", fontcolor="#6b7280", fontname="Helvetica", fontsize=9, arrowsize=0.7];
+
+  call [label="agent calls a tool\nresource_create · plan_run · shell_exec …", fillcolor="#dbeafe", color="#3b82f6", fontcolor="#1e3a8a"];
+  guard [label="read_only? plugin and secret policy?", shape=diamond, fillcolor="#fee2e2", color="#dc2626", fontcolor="#7f1d1d"];
+  refuse [label="refused, with why", fillcolor="#fee2e2", color="#dc2626", fontcolor="#7f1d1d"];
+  resolve [label="resolve the provider\nbuilt-in · installed · auto-install (locked version)"];
+  config [label="provider config\nprofile + ${secret.NAME} from the sealed store"];
+  run [label="run it from the warm pool"];
+  commit [label="commit state + change in one transaction\nsecrets scrubbed, output capped", fillcolor="#fef3c7", color="#d97706", fontcolor="#78350f"];
+  reply [label="compact result to the agent\nno secret values", fillcolor="#dbeafe", color="#3b82f6", fontcolor="#1e3a8a"];
+
+  call -> guard;
+  guard -> refuse [label="yes"];
+  guard -> resolve [label="ok"];
+  resolve -> config -> run -> commit -> reply;
+}
