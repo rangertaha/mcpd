@@ -315,6 +315,11 @@ func (a *App) Audit(ctx context.Context, h Host, action, detail string, err erro
 		c.Status, c.Error = "failed", err.Error()
 	}
 	_, _ = a.Store.AddChange(context.WithoutCancel(ctx), c)
+	// Host operations happen outside runs, which is when history is
+	// otherwise pruned.
+	if a.audits.Add(1)%100 == 0 && a.Config.HistoryRuns > 0 {
+		_ = a.Store.Prune(context.WithoutCancel(ctx), a.Config.HistoryRuns)
+	}
 }
 
 // Name is the host's short name: its address without "resource.".

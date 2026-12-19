@@ -457,3 +457,30 @@ func TestInterruptedOnlyDeadRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Changes outside runs (host operations) are pruned per object too.
+func TestPruneAudit(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	for i := 0; i < 3*AuditPerRun; i++ {
+		for _, addr := range []string{"resource.web", "resource.db"} {
+			if _, err := s.AddChange(ctx, Change{Plan: "hosts", Address: addr, Action: "exec", Status: "ok", Output: fmt.Sprint(i)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := s.Prune(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range []string{"resource.web", "resource.db"} {
+		cs, _ := s.Changes(ctx, ChangeFilter{Plan: "hosts", Address: addr})
+		if len(cs) != AuditPerRun {
+			t.Fatalf("%s: %d changes kept", addr, len(cs))
+		}
+		for _, c := range cs {
+			if c.Output == "0" {
+				t.Fatal("oldest kept, newest dropped")
+			}
+		}
+	}
+}

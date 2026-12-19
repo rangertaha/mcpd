@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hashicorp/go-hclog"
@@ -37,6 +38,7 @@ import (
 
 // App is a running mcpd.
 type App struct {
+	audits    atomic.Int64 // host operations recorded, to prune now and then
 	Dirs      paths.Dirs
 	Config    config.Config
 	Store     *store.Store

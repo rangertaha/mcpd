@@ -223,8 +223,13 @@ func (s *Store) Views(ctx context.Context, plan string) ([]Resource, error) {
 	return out, s.with(ctx).Omit("state", "private").Where("plan = ?", plan).Order("address").Find(&out).Error
 }
 
-// Prune keeps the newest keep runs of every plan, with their changes,
-// and the newest keep revisions of every context entry.
+// AuditPerRun is how many changes outside runs are kept per object for
+// each run kept: host operations are many and small.
+const AuditPerRun = 10
+
+// Prune keeps the newest keep runs of every plan, with their changes, the
+// newest keep*AuditPerRun changes outside runs of every object, and the
+// newest keep revisions of every context entry.
 func (s *Store) Prune(ctx context.Context, keep int) error {
 	if keep <= 0 {
 		return nil
@@ -235,6 +240,12 @@ func (s *Store) Prune(ctx context.Context, keep int) error {
 			return err
 		}
 		if err := tx.Where("id IN (?)", old).Delete(&Run{}).Error; err != nil {
+			return err
+		}
+		// Changes outside runs (host commands, file copies, sessions) are
+		// kept per object: the newest keep*AuditPerRun of each.
+		oldAudit := tx.Raw(`SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY plan, address ORDER BY id DESC) AS n FROM changes WHERE run = 0) c WHERE c.n > ?`, keep*AuditPerRun)
+		if err := tx.Where("id IN (?)", oldAudit).Delete(&Change{}).Error; err != nil {
 			return err
 		}
 		oldRev := tx.Raw(`SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY scope, key ORDER BY id DESC) AS n FROM entry_revisions) r WHERE r.n > ?`, keep)
