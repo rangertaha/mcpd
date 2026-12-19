@@ -420,3 +420,22 @@ func TestSwapFromAndChanged(t *testing.T) {
 		t.Fatal("no-op apply reported a change")
 	}
 }
+
+// A destroy with a preview deletes only what the preview listed.
+func TestDestroyExpect(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	dir := t.TempDir()
+	put(t, st, "d", lcSpec(t, map[string]map[string]any{"a": file(dir+"/a", "1", nil), "b": file(dir+"/b", "1", nil)}))
+	mustApply(t, e, "d")
+	rep, _ := e.Execute(ctx, "d", Options{Action: ActionDestroy, Expect: map[string]string{"resource.a": store.ActionDelete}})
+	if rep.Status == StatusOK {
+		t.Fatal("unlisted resource deleted without complaint")
+	}
+	if _, err := os.Stat(dir + "/b"); err != nil {
+		t.Fatal("deleted a resource the preview did not list")
+	}
+	if _, err := os.Stat(dir + "/a"); err == nil {
+		t.Fatal("listed resource not deleted")
+	}
+}

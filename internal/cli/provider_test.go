@@ -94,15 +94,15 @@ func TestProviderCommands(t *testing.T) {
 	}
 
 	// Update keeps other attributes and the provider settings; asks first.
-	out := e.ok("n\n", "p", "mcpdtest", "file", "update", "--ref", "a", "--content", "bye")
-	if !strings.Contains(out, "content: hi -> bye") || !strings.Contains(out, "Nothing changed") {
-		t.Fatalf("declined update: %s", out)
+	out, errs, code := e.run("n\n", "p", "mcpdtest", "file", "update", "--ref", "a", "--content", "bye")
+	if code == 0 || !strings.Contains(out, "content: hi -> bye") || !strings.Contains(errs, "nothing was changed") {
+		t.Fatalf("declined update: exit %d: %s %s", code, out, errs)
 	}
 	if b, _ := os.ReadFile(f); string(b) != "> hi" {
 		t.Fatalf("declined update changed the file: %q", b)
 	}
 	// The confirmation shows a cleared attribute.
-	if out := e.ok("n\n", "p", "mcpdtest", "file", "update", "--ref", "a", "--unset", "tags"); !strings.Contains(out, "tags: ") || !strings.Contains(out, "-> (none)") {
+	if out, _, _ := e.run("n\n", "p", "mcpdtest", "file", "update", "--ref", "a", "--unset", "tags"); !strings.Contains(out, "tags: ") || !strings.Contains(out, "-> (none)") {
 		t.Fatalf("unset not shown: %s", out)
 	}
 	e.ok("", "p", "mcpdtest", "file", "update", "--ref", "a", "--content", "bye", "--unset", "tags", "--yes")
@@ -168,8 +168,8 @@ func TestProviderCommands(t *testing.T) {
 	e.ok("", "p", "mcpdtest", "file", "delete", "--ref", "d", "--yes")
 
 	// Delete asks; --yes skips the question.
-	if out := e.ok("", "p", "mcpdtest", "file", "delete", "--ref", "a"); !strings.Contains(out, "Delete it?") || !strings.Contains(out, "Nothing changed") {
-		t.Fatalf("delete without answer: %s", out)
+	if out, errs, code := e.run("", "p", "mcpdtest", "file", "delete", "--ref", "a"); code == 0 || !strings.Contains(out, "Delete it?") || !strings.Contains(errs, "nothing was changed") {
+		t.Fatalf("delete without answer: exit %d: %s %s", code, out, errs)
 	}
 	e.ok("", "p", "mcpdtest", "file", "delete", "--ref", "a", "--yes")
 	if _, err := os.Stat(f); err == nil {

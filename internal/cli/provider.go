@@ -553,12 +553,25 @@ func (g *globals) typeCmd(a *app.App, cat *catalog.Provider, t *catalog.Type) *c
 					for _, u := range cmd.StringSlice("unset") {
 						r.Unset = append(r.Unset, strings.ReplaceAll(strings.TrimPrefix(u, "--"), "-", "_"))
 					}
-					ch, err := a.ResourceChange(ctx, verb, r)
-					if ch != nil && ch.Report != nil {
-						g.printChange(ch.Report)
+					// With --json, stdout gets one document: the final report,
+					// or the preview when nothing is applied.
+					final := func(rep *engine.Report) error {
+						if g.json && rep != nil {
+							return g.printJSON(rep)
+						}
+						return nil
 					}
+					ch, err := a.ResourceChange(ctx, verb, r)
 					if err != nil {
+						if ch != nil && ch.Report != nil {
+							g.printChange(ch.Report)
+						}
 						return err
+					}
+					if cmd.Bool("dry-run") || noChange(ch.Report) {
+						g.printChange(ch.Report)
+					} else {
+						g.preview(ch.Report, func() { g.printChange(ch.Report) })
 					}
 					if cmd.Bool("dry-run") {
 						g.say("Dry run: nothing changed.")
@@ -566,11 +579,12 @@ func (g *globals) typeCmd(a *app.App, cat *catalog.Provider, t *catalog.Type) *c
 					}
 					if noChange(ch.Report) {
 						if lcChange {
-							if _, err := ch.Commit(ctx); err != nil {
+							rep, err := ch.Commit(ctx)
+							if err != nil {
 								return err
 							}
 							g.say("No changes to the resource; lifecycle settings saved.")
-							return nil
+							return final(rep)
 						}
 						g.say("No changes.")
 						return ch.Cancel(ctx)
@@ -584,14 +598,16 @@ func (g *globals) typeCmd(a *app.App, cat *catalog.Provider, t *catalog.Type) *c
 							prompt = "Delete it?"
 						}
 						if !g.confirm(prompt) {
-							g.say("Nothing changed.")
-							return ch.Cancel(ctx)
+							if err := ch.Cancel(ctx); err != nil {
+								return err
+							}
+							return errNotConfirmed
 						}
 					}
 					rep, err := ch.Commit(ctx)
 					if err != nil {
 						if rep != nil {
-							g.printChange(rep)
+							g.printChange(rep) // the one document with --json
 						}
 						return err
 					}

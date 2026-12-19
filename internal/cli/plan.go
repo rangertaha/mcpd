@@ -278,9 +278,15 @@ func actionCmd(g *globals, action string) *cli.Command {
 				if !yes {
 					// Show what will change and ask first, as for single
 					// resources; apply then does only what was shown.
-					ok, expect, err := g.previewRun(ctx, a, args[0], o)
-					if err != nil || !ok {
+					expect, done, err := g.previewRun(ctx, a, args[0], o)
+					if err != nil {
 						return err
+					}
+					if done != nil {
+						if g.json {
+							return g.printJSON(done)
+						}
+						return nil
 					}
 					o.Expect = expect
 				}
@@ -307,58 +313,80 @@ func actionCmd(g *globals, action string) *cli.Command {
 }
 
 // previewRun shows what an apply or destroy would change and asks to go
-// on. It returns false to stop (declined, or nothing to do), and for an
-// apply the previewed action of each node, which the apply must keep.
-func (g *globals) previewRun(ctx context.Context, a *app.App, name string, o engine.Options) (bool, map[string]string, error) {
+// on. It returns the action previewed for each node, which the run must
+// keep; done, if there is nothing to do (the run is skipped and done is
+// the result); or errNotConfirmed if the answer was not yes.
+func (g *globals) previewRun(ctx context.Context, a *app.App, name string, o engine.Options) (expect map[string]string, done *engine.Report, err error) {
 	switch o.Action {
 	case engine.ActionApply:
 		po := o
 		po.Action = engine.ActionPlan
 		rep, err := a.Runs.Run(ctx, name, po, true)
 		if err != nil {
-			return false, nil, err
-		}
-		if g.json {
-			// stdout holds only the final report.
-			enc := json.NewEncoder(g.stderr)
-			enc.SetIndent("", "  ")
-			_ = enc.Encode(rep)
-		} else {
-			g.report(rep)
+			return nil, nil, err
 		}
 		if rep.Status != engine.StatusOK {
-			return false, nil, fmt.Errorf("preview %s", rep.Status)
+			g.report(rep)
+			return nil, nil, fmt.Errorf("preview %s", rep.Status)
 		}
 		if noChange(rep) {
+			// The preview is the result; with --json the caller prints it.
+			if !g.json {
+				g.report(rep)
+			}
 			g.say("Nothing to change.")
-			return false, nil, nil
+			return nil, rep, nil
 		}
+		g.preview(rep, func() { g.report(rep) })
 		expect := map[string]string{}
 		for _, n := range rep.Nodes {
 			if n.Action != "no-op" && n.Action != "read" {
 				expect[n.Address] = n.Action
 			}
 		}
-		return g.confirm(fmt.Sprintf("Apply these changes to %s?", name)), expect, nil
+		if !g.confirm(fmt.Sprintf("Apply these changes to %s?", name)) {
+			return nil, nil, errNotConfirmed
+		}
+		return expect, nil, nil
 	case engine.ActionDestroy:
 		res, err := a.Store.Resources(ctx, name)
 		if err != nil {
-			return false, nil, err
+			return nil, nil, err
 		}
-		n := 0
+		expect := map[string]string{}
 		for _, r := range res {
 			if r.Kind == "resource" || r.Kind == "" {
 				g.say("- delete   %s", r.Address)
-				n++
+				expect[r.Address] = "delete"
 			}
 		}
-		if n == 0 {
+		if len(expect) == 0 {
 			g.say("Nothing to delete.")
-			return false, nil, nil
+			return nil, &engine.Report{Plan: name, Action: o.Action, Status: engine.StatusOK, Summary: "destroy: nothing to do", Nodes: []engine.NodeResult{}}, nil
 		}
-		return g.confirm(fmt.Sprintf("Delete these %d resources of %s?", n, name)), nil, nil
+		if !g.confirm(fmt.Sprintf("Delete these %d resources of %s?", len(expect), name)) {
+			return nil, nil, errNotConfirmed
+		}
+		// Only these: a resource added meanwhile is not deleted unseen.
+		return expect, nil, nil
 	}
-	return true, nil, nil
+	return nil, nil, nil
+}
+
+// errNotConfirmed ends a command whose question was not answered yes:
+// nothing changed, and the exit status says so.
+var errNotConfirmed = errors.New("not confirmed: nothing was changed (pass --yes to skip the question)")
+
+// preview shows a planned change before the question: on stdout, or on
+// stderr with --json, where stdout holds only the final result.
+func (g *globals) preview(rep *engine.Report, show func()) {
+	if !g.json {
+		show()
+		return
+	}
+	enc := json.NewEncoder(g.stderr)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(rep)
 }
 
 func (g *globals) report(rep *engine.Report) {

@@ -15,9 +15,13 @@ func TestPlanApplyConfirms(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "f")
 	e.ok(`{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "`+f+`", "content": "a"}}}}`, "plan", "create", "p", "-f", "-")
 
-	out := e.ok("n\n", "plan", "apply", "p")
-	if !strings.Contains(out, "create") || !strings.Contains(out, "[y/N]") {
-		t.Fatalf("no preview or prompt: %s", out)
+	// Declined or unanswered: nothing changes, and the exit says so.
+	out, _, code := e.run("n\n", "plan", "apply", "p")
+	if code == 0 || !strings.Contains(out, "create") || !strings.Contains(out, "[y/N]") {
+		t.Fatalf("declined apply: exit %d: %s", code, out)
+	}
+	if _, _, code := e.run("", "plan", "apply", "p"); code == 0 {
+		t.Fatal("unanswered apply exited 0")
 	}
 	if _, err := os.Stat(f); err == nil {
 		t.Fatal("applied although declined")
@@ -29,8 +33,14 @@ func TestPlanApplyConfirms(t *testing.T) {
 	if out := e.ok("", "plan", "apply", "p"); !strings.Contains(out, "Nothing to change") {
 		t.Fatalf("%s", out)
 	}
+	// --json with nothing to change: one JSON document, not silence.
+	if out := e.ok("", "--json", "plan", "apply", "p"); !json.Valid([]byte(out)) || !strings.Contains(out, `"status"`) {
+		t.Fatalf("json no-change: %q", out)
+	}
 
-	e.ok("n\n", "plan", "destroy", "p")
+	if _, _, code := e.run("n\n", "plan", "destroy", "p"); code == 0 {
+		t.Fatal("declined destroy exited 0")
+	}
 	if _, err := os.Stat(f); err != nil {
 		t.Fatal("destroyed although declined")
 	}
@@ -42,5 +52,25 @@ func TestPlanApplyConfirms(t *testing.T) {
 	}
 	if _, err := os.Stat(f); err == nil {
 		t.Fatal("not destroyed with --yes")
+	}
+}
+
+// A single-resource change with --json writes one JSON document.
+func TestResourceChangeJSON(t *testing.T) {
+	e := newEnv(t)
+	e.ok("", "plugin", "install", buildTestProvider(t), "--name", "mcpdtest")
+	f := filepath.Join(t.TempDir(), "f")
+	for _, args := range [][]string{
+		{"--json", "p", "mcpdtest", "file", "create", "--name", "a", "--filename", f, "--content", "hi", "--yes"},
+		{"--json", "p", "mcpdtest", "file", "update", "--ref", "a", "--content", "bye", "--yes"},
+		{"--json", "p", "mcpdtest", "file", "update", "--ref", "a", "--content", "bye", "--yes"}, // no change
+		{"--json", "p", "mcpdtest", "file", "delete", "--ref", "a", "--yes"},
+	} {
+		out := e.ok("", args...)
+		dec := json.NewDecoder(strings.NewReader(out))
+		var v map[string]any
+		if err := dec.Decode(&v); err != nil || dec.More() {
+			t.Fatalf("%v: stdout is not one JSON document: %q", args, out)
+		}
 	}
 }
