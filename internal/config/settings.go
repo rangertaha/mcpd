@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclwrite"
@@ -83,8 +82,8 @@ func (s Setting) parse(v string) (cty.Value, error) {
 		}
 		return cty.BoolVal(b), nil
 	case "duration":
-		if d, err := time.ParseDuration(v); err != nil || d <= 0 {
-			return cty.NilVal, fmt.Errorf("%s: want a duration such as 30s, 5m or 1h, got %q", s.Key, v)
+		if _, err := ParseIdle(v, 0); err != nil {
+			return cty.NilVal, fmt.Errorf("%s: %w", s.Key, err)
 		}
 	case "address":
 		if v != "" {

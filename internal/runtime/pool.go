@@ -167,7 +167,7 @@ func (p *Pool) release(_ string, e *poolEntry) {
 }
 
 func (p *Pool) reap() {
-	t := time.NewTicker(p.idle / 2)
+	t := time.NewTicker(max(p.idle/2, time.Millisecond))
 	defer t.Stop()
 	for {
 		select {

@@ -86,6 +86,9 @@ func Load(path string) (Config, error) {
 	if _, err := cfg.Idle(); err != nil {
 		return cfg, fmt.Errorf("%s: provider_idle: %w", path, err)
 	}
+	if _, err := cfg.ConnIdle(); err != nil {
+		return cfg, fmt.Errorf("%s: connection_idle: %w", path, err)
+	}
 	for name, v := range map[string]int{"parallelism": cfg.Parallelism, "max_concurrent_runs": cfg.MaxConcurrentRuns,
 		"max_parallel_nodes": cfg.MaxParallelNodes, "history_runs": cfg.HistoryRuns} {
 		if v < 0 {
@@ -95,10 +98,27 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
-// Idle parses ProviderIdle.
-func (c Config) Idle() (time.Duration, error) {
-	if c.ProviderIdle == "" {
-		return 5 * time.Minute, nil
+// MinIdle is the shortest idle timeout: reapers tick at a fraction of
+// it, so tiny values would spin (or panic, below 4ns).
+const MinIdle = time.Second
+
+// ParseIdle parses an idle timeout, def when v is empty. It must be at
+// least MinIdle.
+func ParseIdle(v string, def time.Duration) (time.Duration, error) {
+	if v == "" {
+		return def, nil
 	}
-	return time.ParseDuration(c.ProviderIdle)
+	d, err := time.ParseDuration(v)
+	if err != nil || d < MinIdle {
+		return 0, fmt.Errorf("want a duration of at least %s, such as 30s, 5m or 1h, got %q", MinIdle, v)
+	}
+	return d, nil
+}
+
+// Idle parses ProviderIdle.
+func (c Config) Idle() (time.Duration, error) { return ParseIdle(c.ProviderIdle, 5*time.Minute) }
+
+// ConnIdle parses ConnectionIdle.
+func (c Config) ConnIdle() (time.Duration, error) {
+	return ParseIdle(c.ConnectionIdle, 10*time.Minute)
 }

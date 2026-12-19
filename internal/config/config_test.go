@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, s string) string {
@@ -71,5 +72,34 @@ func TestLoadErrors(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := Load(dir); err == nil {
 		t.Error("directory: expected error")
+	}
+}
+
+// Idle timeouts must parse and be at least a second: tiny values made
+// the reapers panic, and bad connection_idle values were ignored.
+func TestIdleValidated(t *testing.T) {
+	for _, body := range []string{
+		`provider_idle = "1ns"`, `provider_idle = "-5m"`,
+		`connection_idle = "10 m"`, `connection_idle = "0s"`,
+	} {
+		p := filepath.Join(t.TempDir(), "config.hcl")
+		if err := os.WriteFile(p, []byte(body+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(p); err == nil {
+			t.Errorf("%s accepted", body)
+		}
+	}
+	for _, v := range []string{"1ns", "-1s", "500ms"} {
+		if _, err := ParseIdle(v, 0); err == nil {
+			t.Errorf("ParseIdle(%q) accepted", v)
+		}
+	}
+	if d, err := ParseIdle("", time.Minute); err != nil || d != time.Minute {
+		t.Fatal(d, err)
+	}
+	c := Config{ConnectionIdle: "2m"}
+	if d, err := c.ConnIdle(); err != nil || d != 2*time.Minute {
+		t.Fatal(d, err)
 	}
 }

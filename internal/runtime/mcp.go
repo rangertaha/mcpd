@@ -83,7 +83,7 @@ func (s *Sessions) StartReaper(idle time.Duration) {
 	stop := s.stop
 	s.mu.Unlock()
 	go func() {
-		t := time.NewTicker(idle / 4)
+		t := time.NewTicker(max(idle/4, time.Millisecond))
 		defer t.Stop()
 		for {
 			select {

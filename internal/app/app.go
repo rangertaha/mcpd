@@ -122,7 +122,10 @@ func Open(ctx context.Context, dirs paths.Dirs, o Options) (*App, error) {
 	a.Runs = runs.New(a.Engine, runs.Limits{Runs: cfg.MaxConcurrentRuns, Nodes: cfg.MaxParallelNodes})
 	a.Installer = &installer.Installer{Dir: dirs.Plugins(), Cache: dirs.Cache}
 	a.Launcher.VersionPath = a.Installer.VersionPath
-	connIdle, _ := time.ParseDuration(cfg.ConnectionIdle)
+	connIdle, err := cfg.ConnIdle()
+	if err != nil {
+		return nil, fmt.Errorf("connection_idle: %w", err)
+	}
 	a.Connect = connect.New(func(ctx context.Context, name string) (string, error) {
 		return a.Vault.Lookup(ctx, sshprovider.Name, name)
 	}, connIdle)
