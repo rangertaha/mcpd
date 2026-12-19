@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
 )
 
@@ -129,5 +130,24 @@ func TestLoadKeyAtomic(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(dir + "/two/.secret.key-*"); len(left) > 0 {
 		t.Fatalf("temp files left: %v", left)
+	}
+}
+
+// Where hard links are not supported, the key is still created.
+func TestLoadKeyWithoutLinks(t *testing.T) {
+	t.Setenv("MCPD_SECRET_KEY", "")
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	link = func(string, string) error { return &os.LinkError{Op: "link", Err: syscall.EPERM} }
+	defer func() { link = os.Link }()
+	p := t.TempDir() + "/secret.key"
+	k, err := LoadKey(p)
+	if err != nil || len(k) != KeySize {
+		t.Fatalf("no hard links: %v", err)
+	}
+	if again, err := LoadKey(p); err != nil || !bytes.Equal(again, k) {
+		t.Fatalf("reload: %v", err)
+	}
+	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("key file is %o", fi.Mode().Perm())
 	}
 }

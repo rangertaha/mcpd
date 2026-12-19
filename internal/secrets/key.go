@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"golang.org/x/crypto/chacha20poly1305"
 )
@@ -89,13 +90,57 @@ func LoadKey(keyFile string) ([]byte, error) {
 	if err := tmp.Close(); err != nil {
 		return nil, err
 	}
-	if err := os.Link(tmp.Name(), keyFile); err != nil {
+	err = link(tmp.Name(), keyFile)
+	if errors.Is(err, os.ErrExist) {
+		return LoadKey(keyFile) // another process made it first: use theirs
+	}
+	if err != nil && linkUnsupported(err) {
+		// No hard links here (vfat, some network and FUSE file systems):
+		// create it exclusively and write it in place, as before.
+		err = writeExclusive(keyFile, key)
 		if errors.Is(err, os.ErrExist) {
-			return LoadKey(keyFile) // another process made it first: use theirs
+			return LoadKey(keyFile)
 		}
+	}
+	if err != nil {
 		return nil, err
 	}
+	// The link (or the new file) must survive a crash before any secret
+	// is sealed with this key: sync the directory that holds it.
+	if d, err := os.Open(filepath.Dir(keyFile)); err == nil {
+		serr := d.Sync()
+		d.Close()
+		if serr != nil && !errors.Is(serr, syscall.EINVAL) {
+			return nil, serr
+		}
+	}
 	return key, nil
+}
+
+// link is os.Link; tests replace it.
+var link = os.Link
+
+// linkUnsupported says whether err means the file system has no hard
+// links.
+func linkUnsupported(err error) bool {
+	return errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.EXDEV)
+}
+
+// writeExclusive creates path, which must not exist, and writes the key.
+func writeExclusive(path string, key []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(base64.StdEncoding.EncodeToString(key) + "\n"); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 func decodeKey(s, from string) ([]byte, error) {
