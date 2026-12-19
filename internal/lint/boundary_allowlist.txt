@@ -18,14 +18,9 @@ internal/cli/context.go (*store.Store).EntryHistory 1
 internal/cli/context.go (*store.Store).GetEntry 3
 internal/cli/context.go (*store.Store).ListEntries 1
 internal/cli/context.go (*store.Store).PutEntry 2
-internal/cli/plan.go (*engine.Engine).CheckUsers 1
 internal/cli/plan.go (*engine.Engine).Import 1
 internal/cli/plan.go (*engine.Engine).ModuleUsers 1
-internal/cli/plan.go (*engine.Engine).PrepareAs 1
-internal/cli/plan.go (*engine.Graph).Order 1
-internal/cli/plan.go (*engine.Spec).Graph 1
 internal/cli/plan.go (*runs.Manager).Run 2
-internal/cli/plan.go (*store.Store).CreatePlan 1
 internal/cli/plan.go (*store.Store).DeleteLocks 1
 internal/cli/plan.go (*store.Store).DeleteUnmanagedPlan 1
 internal/cli/plan.go (*store.Store).GetPlan 4
@@ -33,8 +28,7 @@ internal/cli/plan.go (*store.Store).Locks 1
 internal/cli/plan.go (*store.Store).Resources 1
 internal/cli/plan.go (*store.Store).SearchPlans 1
 internal/cli/plan.go (*store.Store).Unlock 1
-internal/cli/plan.go (*store.Store).UpdatePlan 1
-internal/cli/plan.go engine.Parse 3
+internal/cli/plan.go engine.Parse 1
 internal/cli/plugin.go (*store.Store).DeleteProfile 1
 internal/cli/plugin.go (*store.Store).GetPlugin 3
 internal/cli/plugin.go (*store.Store).GetProfile 1
