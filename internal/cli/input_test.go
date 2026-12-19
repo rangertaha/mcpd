@@ -92,3 +92,15 @@ func TestReadValueEmptyFile(t *testing.T) {
 		t.Fatalf("empty file stored as %q", v)
 	}
 }
+
+// Input over the limit is refused, not cut short and stored.
+func TestReadAllOverLimit(t *testing.T) {
+	g := &globals{stdin: strings.NewReader(strings.Repeat("a", 1<<20+1)), stdout: io.Discard, stderr: io.Discard}
+	if v, err := g.readValue("", ""); err == nil {
+		t.Fatalf("over-limit value stored, %d bytes", len(v))
+	}
+	g = &globals{stdin: strings.NewReader(strings.Repeat("a", 1<<20)), stdout: io.Discard, stderr: io.Discard}
+	if v, err := g.readValue("", ""); err != nil || len(v) != 1<<20 {
+		t.Fatalf("value at the limit: %d %v", len(v), err)
+	}
+}

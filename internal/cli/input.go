@@ -66,7 +66,8 @@ func (g *globals) context() context.Context {
 	return context.Background()
 }
 
-// readAll reads stdin up to limit bytes, giving up on Ctrl-C.
+// readAll reads all of stdin, giving up on Ctrl-C. More than limit bytes
+// is an error, never a silently cut value.
 func (g *globals) readAll(limit int64) ([]byte, error) {
 	type result struct {
 		b   []byte
@@ -74,7 +75,10 @@ func (g *globals) readAll(limit int64) ([]byte, error) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		b, err := io.ReadAll(io.LimitReader(g.stdin, limit))
+		b, err := io.ReadAll(io.LimitReader(g.stdin, limit+1))
+		if err == nil && int64(len(b)) > limit {
+			b, err = nil, fmt.Errorf("input is over the %d MiB limit", limit>>20)
+		}
 		done <- result{b, err}
 	}()
 	ctx := g.context()

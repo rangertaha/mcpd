@@ -22,10 +22,10 @@ func readSpec(g *globals, stdin io.Reader, file string) ([]byte, error) {
 		return nil, errors.New("-f FILE is required (- for stdin)")
 	}
 	if file == "-" {
-		if g != nil {
-			return g.readAll(16 << 20)
+		if g == nil {
+			g = &globals{stdin: stdin}
 		}
-		return io.ReadAll(io.LimitReader(stdin, 16<<20))
+		return g.readAll(16 << 20)
 	}
 	return os.ReadFile(file)
 }
