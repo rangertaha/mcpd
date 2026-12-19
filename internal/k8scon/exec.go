@@ -62,7 +62,7 @@ func (q *sizeQueue) Next() *remotecommand.TerminalSize {
 // Exec runs a command (or a shell) in the pod a reference resolves to and
 // returns its exit code. Cancelling ctx ends it.
 func (m *Manager) Exec(ctx context.Context, t Target, ref PodRef, r ExecRequest) (code int, err error) {
-	defer m.observe("exec", time.Now(), err)
+	defer func(start time.Time) { m.observe("exec", start, err) }(time.Now())
 	c, err := m.connect(ctx, t, false)
 	if err != nil {
 		return -1, err

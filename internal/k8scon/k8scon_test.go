@@ -354,3 +354,16 @@ func TestCacheKeyCoversTrust(t *testing.T) {
 	}
 	_ = tgt
 }
+
+// Failed calls are reported as failures.
+func TestObserveFailures(t *testing.T) {
+	m := New(func(context.Context, string) (string, error) { return "tok", nil })
+	var got []bool
+	m.Observe = func(op string, _ time.Duration, ok bool) { got = append(got, ok) }
+	if _, err := m.Check(context.Background(), Target{Server: "https://127.0.0.1:1", TokenSecret: "t", Insecure: true, Timeout: time.Second}); err == nil {
+		t.Fatal("check of a closed port succeeded")
+	}
+	if len(got) == 0 || got[len(got)-1] {
+		t.Fatalf("observed %v", got)
+	}
+}

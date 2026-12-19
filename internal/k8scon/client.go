@@ -278,7 +278,7 @@ type Info struct {
 // Check connects, pinning the API server certificate on first contact,
 // and reads the server version.
 func (m *Manager) Check(ctx context.Context, t Target) (_ *Info, err error) {
-	defer m.observe("check", time.Now(), err)
+	defer func(start time.Time) { m.observe("check", start, err) }(time.Now())
 	c, err := m.connect(ctx, t, true)
 	if err != nil {
 		return nil, err
@@ -401,7 +401,7 @@ func (c *cluster) listPods(ctx context.Context, ns, selector string) ([]corev1.P
 // Pods lists pods in a namespace ("*" for all), optionally by label
 // selector.
 func (m *Manager) Pods(ctx context.Context, t Target, namespace, selector string) (_ []PodInfo, err error) {
-	defer m.observe("pods", time.Now(), err)
+	defer func(start time.Time) { m.observe("pods", start, err) }(time.Now())
 	c, err := m.connect(ctx, t, false)
 	if err != nil {
 		return nil, err
