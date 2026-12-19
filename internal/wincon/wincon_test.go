@@ -1,0 +1,190 @@
+package wincon
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zclconf/go-cty/cty"
+
+	"github.com/rangertaha/mcpd/internal/wincon/wintest"
+)
+
+func secrets(m map[string]string) SecretFunc {
+	return func(_ context.Context, name string) (string, error) {
+		if v, ok := m[name]; ok {
+			return v, nil
+		}
+		return "", errNoSecret(name)
+	}
+}
+
+type errNoSecret string
+
+func (e errNoSecret) Error() string { return "no secret " + string(e) }
+
+func TestValidate(t *testing.T) {
+	ok := Target{Host: "h", User: "u", PasswordSecret: "p"}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if ok.Addr() != "h:5986" {
+		t.Fatal(ok.Addr())
+	}
+	bad := map[string]Target{
+		"host":       {User: "u", PasswordSecret: "p"},
+		"user":       {Host: "h", PasswordSecret: "p"},
+		"secret":     {Host: "h", User: "u"},
+		"plain HTTP": {Host: "h", User: "u", PasswordSecret: "p", HTTP: true},
+		"auth":       {Host: "h", User: "u", PasswordSecret: "p", Auth: "kerberos"},
+		"sha256":     {Host: "h", User: "u", PasswordSecret: "p", CertPin: "abc"},
+		"duration":   {Host: "h", User: "u", PasswordSecret: "p", Timeout: "soon"},
+	}
+	for want, tg := range bad {
+		if err := tg.Validate(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", want, err)
+		}
+	}
+	http := Target{Host: "h", User: "u", PasswordSecret: "p", HTTP: true, Insecure: true}
+	if err := http.Validate(); err != nil || http.Addr() != "h:5985" {
+		t.Fatal(err, http.Addr())
+	}
+	d := Target{Host: "h", Port: 1, User: "u", Domain: "CORP", PasswordSecret: "p", Auth: "basic", CertPin: "sha256:00", Timeout: "5s"}
+	back, err := FromValue(d.Value())
+	if err != nil || back != d || d.String() != `CORP\u@h:1` {
+		t.Fatalf("%+v %v %s", back, err, d.String())
+	}
+	if _, err := FromValue(cty.NullVal(Type)); err == nil {
+		t.Fatal("null accepted")
+	}
+}
+
+func TestRDPProbe(t *testing.T) {
+	ctx := context.Background()
+	r := wintest.NewRDP(t)
+	info, err := ProbeRDP(ctx, "127.0.0.1", r.Port(), "", 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.NLA || info.Security != "nla" || info.CertSubject != "rdp.test" || !strings.HasPrefix(info.CertPin, "sha256:") {
+		t.Fatalf("%+v", info)
+	}
+	if _, err := ProbeRDP(ctx, "127.0.0.1", r.Port(), info.CertPin, 0); err != nil {
+		t.Fatalf("pinned: %v", err)
+	}
+	if _, err := ProbeRDP(ctx, "127.0.0.1", r.Port(), "sha256:00", 0); err == nil || !strings.Contains(err.Error(), "mismatch") {
+		t.Fatalf("mismatch: %v", err)
+	}
+	r.SetSelect(1)
+	if info, err := ProbeRDP(ctx, "127.0.0.1", r.Port(), "", 0); err != nil || info.NLA || info.Security != "tls" {
+		t.Fatalf("tls: %+v %v", info, err)
+	}
+	r.SetSelect(0)
+	if _, err := ProbeRDP(ctx, "127.0.0.1", r.Port(), "", 0); err == nil || !strings.Contains(err.Error(), "legacy") {
+		t.Fatalf("legacy: %v", err)
+	}
+	r.SetSelect(-1)
+	if _, err := ProbeRDP(ctx, "127.0.0.1", r.Port(), "", 0); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("failure: %v", err)
+	}
+	r.Listener.Close()
+	if _, err := ProbeRDP(ctx, "127.0.0.1", r.Port(), "", time.Second); err == nil {
+		t.Fatal("closed port")
+	}
+}
+
+func TestWinRM(t *testing.T) {
+	if wintest.PwshPath() == "" {
+		t.Skip("pwsh not installed")
+	}
+	ctx := context.Background()
+	w := wintest.NewWinRM(t, "admin", "s3cret")
+	host, port := w.Addr()
+	m := New(secrets(map[string]string{"pw": "s3cret", "bad": "nope"}), time.Minute)
+	defer m.Close()
+	var ops []string
+	m.Observe = func(op string, _ time.Duration, _ bool) { ops = append(ops, op) }
+	tg := Target{Host: host, Port: port, User: "admin", PasswordSecret: "pw", Auth: "basic"}
+
+	// Unpinned certificates are refused; Check pins on first contact.
+	if _, err := m.Exec(ctx, tg, ExecRequest{Command: "'hi'"}); err == nil || !strings.Contains(err.Error(), "no pinned certificate") {
+		t.Fatalf("unpinned: %v", err)
+	}
+	m.Disconnect(tg)
+	pin, err := m.Check(ctx, tg)
+	if err != nil || pin != Fingerprint(w.Cert.Leaf) {
+		t.Fatalf("check: %s %v", pin, err)
+	}
+	tg.CertPin = pin
+
+	res, err := m.Exec(ctx, tg, ExecRequest{Command: "Write-Output ('a'+'b'); [Console]::Error.WriteLine('warn'); exit 3"})
+	if err != nil || strings.TrimSpace(res.Stdout) != "ab" || !strings.Contains(res.Stderr, "warn") || res.ExitCode != 3 {
+		t.Fatalf("exec: %+v %v", res, err)
+	}
+	if res, err := m.Exec(ctx, tg, ExecRequest{Command: "echo from-cmd", Shell: "cmd"}); err != nil || strings.TrimSpace(res.Stdout) != "from-cmd" {
+		t.Fatalf("cmd: %+v %v", res, err)
+	}
+	if res, err := m.Exec(ctx, tg, ExecRequest{Command: "[Console]::In.ReadToEnd().Trim().ToUpper()", Stdin: "quiet\n"}); err != nil || strings.TrimSpace(res.Stdout) != "QUIET" {
+		t.Fatalf("stdin: %+v %v", res, err)
+	}
+	if _, err := m.Exec(ctx, tg, ExecRequest{Command: "x", Shell: "bash"}); err == nil {
+		t.Fatal("bad shell accepted")
+	}
+	if res, err := m.Exec(ctx, tg, ExecRequest{Command: "Start-Sleep 20", Timeout: 1500 * time.Millisecond}); err != nil || !res.TimedOut {
+		t.Fatalf("timeout: %+v %v", res, err)
+	}
+	if len(m.List()) != 1 {
+		t.Fatalf("clients %v", m.List())
+	}
+
+	// Files.
+	dir := t.TempDir()
+	path := dir + "/it's here.bin"
+	data := []byte{0, 1, 2, 'x', 0xff}
+	fi, err := m.Upload(ctx, tg, path, data)
+	if err != nil || fi.SHA256 != Sum(data) || fi.Size != 5 {
+		t.Fatalf("upload: %+v %v", fi, err)
+	}
+	got, info, err := m.Download(ctx, tg, path, 0)
+	if err != nil || string(got) != string(data) || info.SHA256 != Sum(data) {
+		t.Fatalf("download: %q %v", got, err)
+	}
+	if _, _, err := m.Download(ctx, tg, path, 2); err == nil || !strings.Contains(err.Error(), "limit") {
+		t.Fatalf("limit: %v", err)
+	}
+	if sum, ok, err := m.Exists(ctx, tg, path); err != nil || !ok || sum != Sum(data) {
+		t.Fatalf("exists: %s %v %v", sum, ok, err)
+	}
+	if err := m.Remove(ctx, tg, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := m.Exists(ctx, tg, path); err != nil || ok {
+		t.Fatalf("removed: %v %v", ok, err)
+	}
+	if err := m.Remove(ctx, tg, path); err != nil {
+		t.Fatalf("remove missing: %v", err)
+	}
+
+	// Wrong pin, wrong password.
+	wrong := tg
+	wrong.CertPin = "sha256:00"
+	if _, err := m.Exec(ctx, wrong, ExecRequest{Command: "'x'"}); err == nil || !strings.Contains(err.Error(), "mismatch") {
+		t.Fatalf("pin mismatch: %v", err)
+	}
+	badpw := tg
+	badpw.PasswordSecret = "bad"
+	if _, err := m.Exec(ctx, badpw, ExecRequest{Command: "'x'"}); err == nil {
+		t.Fatal("bad password accepted")
+	}
+	if len(ops) == 0 {
+		t.Fatal("no metrics observed")
+	}
+	if n := m.Reap(time.Now().Add(time.Hour)); n == 0 || len(m.List()) != 0 {
+		t.Fatalf("reap %d", n)
+	}
+	m.Close()
+	if _, err := m.Exec(ctx, tg, ExecRequest{Command: "'x'"}); err == nil {
+		t.Fatal("closed manager ran a command")
+	}
+}
