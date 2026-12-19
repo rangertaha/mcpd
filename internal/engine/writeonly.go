@@ -107,13 +107,23 @@ func woView(s *Spec, v any, depth int) any {
 			return x
 		}
 		r, err := parseRef(x[ms[0][2]:ms[0][3]])
-		if err != nil || r.Kind != "var" || len(r.Path) > 0 {
+		if err != nil || r.Kind != "var" {
 			return x
 		}
-		if in := s.Inputs[r.Name]; in != nil && in.Default != nil {
-			return woView(s, in.Default, depth+1)
+		in := s.Inputs[r.Name]
+		if in == nil || in.Default == nil {
+			return x
 		}
-		return x
+		d := in.Default
+		if len(r.Path) > 0 {
+			// ${var.creds.password}: the part of the default it names.
+			nv, ok, err := navigate(d, r.Path)
+			if err != nil || !ok {
+				return x
+			}
+			d = nv
+		}
+		return woView(s, d, depth+1)
 	case map[string]any:
 		m := make(map[string]any, len(x))
 		for k, e := range x {

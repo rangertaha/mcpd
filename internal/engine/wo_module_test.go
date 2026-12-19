@@ -59,3 +59,26 @@ func TestWriteOnlyThroughModules(t *testing.T) {
 		t.Fatalf("nested module value hidden from checks: %#v", got)
 	}
 }
+
+// A path into a literal default reaching a write-only attribute is a
+// literal too: refused, directly and through a module.
+func TestWriteOnlyDefaultPath(t *testing.T) {
+	e, st, _ := setup(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	put(t, st, "direct", fmt.Sprintf(`{
+	  "inputs": {"creds": {"default": {"password": "hunter2"}}},
+	  "resources": {"f": {"type": "mcpdtest_file", "config": {"filename": %q, "content": "x", "secret_wo": "${var.creds.password}"}}}
+	}`, filepath.Join(dir, "a")))
+	if rep, _ := e.Execute(ctx, "direct", Options{Action: ActionPlan}); rep == nil || !strings.Contains(fmt.Sprint(rep), "write-only") {
+		t.Fatalf("literal default by path accepted: %+v", rep)
+	}
+	put(t, st, "child", fmt.Sprintf(`{
+	  "inputs": {"creds": {}},
+	  "resources": {"f": {"type": "mcpdtest_file", "config": {"filename": %q, "content": "x", "secret_wo": "${var.creds.password}"}}}
+	}`, filepath.Join(dir, "b")))
+	put(t, st, "parent", `{"inputs": {"c": {"default": {"password": "hunter2"}}}, "modules": {"m": {"plan": "child", "inputs": {"creds": "${var.c}"}}}}`)
+	if rep, _ := e.Execute(ctx, "parent", Options{Action: ActionPlan}); rep == nil || !strings.Contains(fmt.Sprint(rep), "write-only") {
+		t.Fatalf("literal default by path through a module accepted: %+v", rep)
+	}
+}
