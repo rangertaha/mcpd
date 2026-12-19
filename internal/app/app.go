@@ -249,7 +249,9 @@ func (a *App) install(ctx context.Context, source, kind, name string, cleared *C
 	if name == "" {
 		name = src.GuessName()
 	}
-	if builtinSchema(name) != nil && kind != store.KindMCP {
+	// Any kind: built-ins have no plugin record, so a plugin of their name
+	// would shadow them and take over their profiles.
+	if builtinSchema(name) != nil {
 		return store.Plugin{}, fmt.Errorf("plugin name %q is a built-in provider; choose another with --name", name)
 	}
 	unlock, err := a.Installer.Lock(name)
@@ -314,6 +316,9 @@ func (a *App) install(ctx context.Context, source, kind, name string, cleared *C
 func (a *App) AddRemote(ctx context.Context, name, url, transport string, headers map[string]string) (store.Plugin, error) {
 	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
 		return store.Plugin{}, fmt.Errorf("url %q: want http:// or https://", url)
+	}
+	if builtinSchema(name) != nil {
+		return store.Plugin{}, fmt.Errorf("plugin name %q is a built-in provider; choose another name", name)
 	}
 	if transport != "" && transport != "http" && transport != "sse" {
 		return store.Plugin{}, fmt.Errorf("transport %q: want http or sse", transport)

@@ -174,3 +174,13 @@ func TestInstallClearedNote(t *testing.T) {
 		t.Fatalf("no note for the removed profile: %d %q", code, errs)
 	}
 }
+
+// The CLI refuses a plugin named after a built-in provider, of any kind.
+func TestInstallBuiltinNameRefused(t *testing.T) {
+	e := newEnv(t)
+	for _, name := range []string{"ssh", "k8s"} {
+		if _, errs, code := e.run("", "plugin", "install", buildTestProvider(t), "--kind", "mcp", "--name", name); code == 0 || !strings.Contains(errs, "built-in") {
+			t.Fatalf("%s: %d %q", name, code, errs)
+		}
+	}
+}

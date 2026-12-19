@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -292,4 +294,31 @@ func TestAgentPluginPolicy(t *testing.T) {
 	}
 	c.ok("secret_set", map[string]any{"name": "scratch", "value": "x"})
 	c.ok("secret_delete", map[string]any{"name": "scratch"})
+}
+
+// No plugin, of any kind, may take a built-in provider's name: it would
+// shadow the built-in and take over (or wipe) its profiles.
+func TestBuiltinNameReserved(t *testing.T) {
+	c, a := start(t)
+	ctx := context.Background()
+	if err := a.Store.PutProfile(ctx, store.Profile{Plugin: "ssh", Name: "prod", Config: map[string]any{"host": "db.internal", "user": "ops"}}); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "some-mcp")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"ssh", "rdp", "k8s", "mcp"} {
+		for _, kind := range []string{"mcp", "terraform", ""} {
+			if res, isErr := c.call("plugin_install", map[string]any{"source": bin, "kind": kind, "name": name}); !isErr || !strings.Contains(res, "built-in") {
+				t.Errorf("install %s kind %q: %s", name, kind, res)
+			}
+		}
+		if res, isErr := c.call("plugin_add_remote", map[string]any{"name": name, "url": "https://tools.example/mcp"}); !isErr || !strings.Contains(res, "built-in") {
+			t.Errorf("add_remote %s: %s", name, res)
+		}
+	}
+	if ps, _ := a.Store.Profiles(ctx, "ssh"); len(ps) != 1 {
+		t.Fatalf("built-in's profiles lost: %v", ps)
+	}
 }
