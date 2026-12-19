@@ -43,6 +43,9 @@ var Settings = []Setting{
 	{"database", "text", "", "database location; empty uses the built-in SQLite file", func(c Config) string { return c.Database }},
 }
 
+// positive lists the number settings where 0 would mean nothing can run.
+var positive = map[string]bool{"parallelism": true, "max_concurrent_runs": true, "max_parallel_nodes": true}
+
 // Lookup finds a setting by key.
 func Lookup(key string) (Setting, bool) {
 	for _, s := range Settings {
@@ -72,6 +75,9 @@ func (s Setting) parse(v string) (cty.Value, error) {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
 			return cty.NilVal, fmt.Errorf("%s: want a whole number, got %q", s.Key, v)
+		}
+		if n == 0 && positive[s.Key] {
+			return cty.NilVal, fmt.Errorf("%s: want at least 1, got 0 (mcpd config unset %s restores the default, %s)", s.Key, s.Key, s.Default)
 		}
 		return cty.NumberIntVal(int64(n)), nil
 	case "bool":
@@ -135,6 +141,16 @@ func edit(path string, fn func(*hclwrite.Body)) error {
 		return diags
 	}
 	fn(f.Body())
+	// A symlinked config (kept with dotfiles) stays a symlink: write the
+	// file it points at. Its mode is kept, so a 0600 file holding a
+	// database password does not become group-readable.
+	mode := os.FileMode(0o600)
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+		if fi, err := os.Stat(real); err == nil {
+			mode = fi.Mode().Perm()
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -153,7 +169,7 @@ func edit(path string, fn func(*hclwrite.Body)) error {
 	if _, err := Load(tmp.Name()); err != nil {
 		return err
 	}
-	if err := os.Chmod(tmp.Name(), 0o640); err != nil {
+	if err := os.Chmod(tmp.Name(), mode); err != nil {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)

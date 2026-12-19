@@ -110,3 +110,57 @@ func TestLoadRemovedSetting(t *testing.T) {
 		t.Fatal("expose_server_tools accepted")
 	}
 }
+
+// config set keeps the file's mode and writes through a symlink.
+func TestSetKeepsModeAndSymlink(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "dotfiles", "mcpd.hcl")
+	if err := os.MkdirAll(filepath.Dir(real), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(real, []byte("database = \"postgres://u:pw@db/mcpd\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "config.hcl")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := Set(link, "log_level", "debug"); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("symlink replaced: %v %v", fi.Mode(), err)
+	}
+	fi, err := os.Stat(real)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v %v", fi.Mode(), err)
+	}
+	if cfg, err := Load(link); err != nil || cfg.LogLevel != "debug" || cfg.Database == "" {
+		t.Fatalf("%+v %v", cfg, err)
+	}
+	fresh := filepath.Join(dir, "new.hcl")
+	if err := Set(fresh, "log_level", "warn"); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(fresh); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("new file mode %v", fi.Mode())
+	}
+}
+
+// config shows the values the daemon uses, and refuses 0 where 0 would
+// stop everything.
+func TestEffectiveValues(t *testing.T) {
+	s, _ := Lookup("connection_idle")
+	if v := s.Value(Default()); v != "10m" {
+		t.Fatalf("connection_idle shows %q", v)
+	}
+	path := filepath.Join(t.TempDir(), "c.hcl")
+	for _, k := range []string{"parallelism", "max_concurrent_runs", "max_parallel_nodes"} {
+		if err := Set(path, k, "0"); err == nil {
+			t.Errorf("%s 0 accepted", k)
+		}
+	}
+	if err := Set(path, "history_runs", "0"); err != nil {
+		t.Errorf("history_runs 0 (keep all) refused: %v", err)
+	}
+}

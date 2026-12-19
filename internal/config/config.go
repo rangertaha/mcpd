@@ -52,7 +52,7 @@ func (c Config) AutoInstalls() bool { return c.AutoInstall == nil || *c.AutoInst
 // Default returns the config used when no file exists.
 func Default() Config {
 	return Config{LogLevel: "info", GitHubTokenSecret: "github_token", Parallelism: 10, MaxConcurrentRuns: 8,
-		MaxParallelNodes: 32, HistoryRuns: 100, ProviderIdle: "5m"}
+		MaxParallelNodes: 32, HistoryRuns: 100, ProviderIdle: "5m", ConnectionIdle: "10m"}
 }
 
 // Load reads path. A missing file yields Default.
