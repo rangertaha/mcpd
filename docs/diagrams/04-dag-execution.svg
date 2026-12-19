@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+ "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg role="img" aria-labelledby="04-dag-execution-title 04-dag-execution-desc" width="1064pt" height="147pt"
+ viewBox="0.00 0.00 1064.00 147.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<title id="04-dag-execution-title">How a plan runs</title>
+<desc id="04-dag-execution-desc">A run takes the plan's lock, then walks its resources as a DAG, in parallel where dependencies allow. For each node it reads current state (refresh), plans the change, checks lifecycle rules and the change the caller previewed, applies it and commits state and history together. Destroy and refresh are runs too. Outputs are saved after a clean apply, and the lock is released.</desc>
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 143)">
+<title>dag</title>
+<g id="clust1" class="cluster">
+<title>cluster_node</title>
+<path fill="none" stroke="#9ca3af" stroke-dasharray="5,2" d="M122.5,-44C122.5,-44 925,-44 925,-44 931,-44 937,-50 937,-56 937,-56 937,-119 937,-119 937,-125 931,-131 925,-131 925,-131 122.5,-131 122.5,-131 116.5,-131 110.5,-125 110.5,-119 110.5,-119 110.5,-56 110.5,-56 110.5,-50 116.5,-44 122.5,-44"/>
+<text xml:space="preserve" text-anchor="middle" x="523.75" y="-115.6" font-family="Helvetica,sans-Serif" font-size="12.00" fill="#6b7280">each node, dependencies first, in parallel</text>
+</g>
+<!-- lock -->
+<g id="node1" class="node">
+<title>lock</title>
+<path fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.4" d="M74.5,-94C74.5,-94 12,-94 12,-94 6,-94 0,-88 0,-82 0,-82 0,-70 0,-70 0,-64 6,-58 12,-58 12,-58 74.5,-58 74.5,-58 80.5,-58 86.5,-64 86.5,-70 86.5,-70 86.5,-82 86.5,-82 86.5,-88 80.5,-94 74.5,-94"/>
+<text xml:space="preserve" text-anchor="middle" x="43.25" y="-79.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">start run</text>
+<text xml:space="preserve" text-anchor="middle" x="43.25" y="-65.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">lock the plan</text>
+</g>
+<!-- refresh -->
+<g id="node2" class="node">
+<title>refresh</title>
+<path fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.4" d="M223,-94C223,-94 130.5,-94 130.5,-94 124.5,-94 118.5,-88 118.5,-82 118.5,-82 118.5,-70 118.5,-70 118.5,-64 124.5,-58 130.5,-58 130.5,-58 223,-58 223,-58 229,-58 235,-64 235,-70 235,-70 235,-82 235,-82 235,-88 229,-94 223,-94"/>
+<text xml:space="preserve" text-anchor="middle" x="176.75" y="-79.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">refresh</text>
+<text xml:space="preserve" text-anchor="middle" x="176.75" y="-65.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">read current state</text>
+</g>
+<!-- lock&#45;&gt;refresh -->
+<g id="edge5" class="edge">
+<title>lock&#45;&gt;refresh</title>
+<path fill="none" stroke="#6b7280" d="M86.94,-76C94.21,-76 101.91,-76 109.62,-76"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="109.45,-78.45 116.45,-76 109.45,-73.55 109.45,-78.45"/>
+</g>
+<!-- plan -->
+<g id="node3" class="node">
+<title>plan</title>
+<path fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.4" d="M364.5,-94C364.5,-94 278,-94 278,-94 272,-94 266,-88 266,-82 266,-82 266,-70 266,-70 266,-64 272,-58 278,-58 278,-58 364.5,-58 364.5,-58 370.5,-58 376.5,-64 376.5,-70 376.5,-70 376.5,-82 376.5,-82 376.5,-88 370.5,-94 364.5,-94"/>
+<text xml:space="preserve" text-anchor="middle" x="321.25" y="-79.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">plan</text>
+<text xml:space="preserve" text-anchor="middle" x="321.25" y="-65.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">proposed change</text>
+</g>
+<!-- refresh&#45;&gt;plan -->
+<g id="edge1" class="edge">
+<title>refresh&#45;&gt;plan</title>
+<path fill="none" stroke="#6b7280" d="M235.3,-76C242.52,-76 249.93,-76 257.23,-76"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="257.2,-78.45 264.2,-76 257.2,-73.55 257.2,-78.45"/>
+</g>
+<!-- check -->
+<g id="node4" class="node">
+<title>check</title>
+<path fill="#fee2e2" stroke="#dc2626" stroke-width="1.4" d="M598.25,-100.25C598.25,-100.25 419.5,-100.25 419.5,-100.25 413.5,-100.25 407.5,-94.25 407.5,-88.25 407.5,-88.25 407.5,-63.75 407.5,-63.75 407.5,-57.75 413.5,-51.75 419.5,-51.75 419.5,-51.75 598.25,-51.75 598.25,-51.75 604.25,-51.75 610.25,-57.75 610.25,-63.75 610.25,-63.75 610.25,-88.25 610.25,-88.25 610.25,-94.25 604.25,-100.25 598.25,-100.25"/>
+<text xml:space="preserve" text-anchor="middle" x="508.88" y="-85.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">lifecycle and expect</text>
+<text xml:space="preserve" text-anchor="middle" x="508.88" y="-72.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">prevent_destroy · ignore_changes</text>
+<text xml:space="preserve" text-anchor="middle" x="508.88" y="-58.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">previewed action</text>
+</g>
+<!-- plan&#45;&gt;check -->
+<g id="edge2" class="edge">
+<title>plan&#45;&gt;check</title>
+<path fill="none" stroke="#6b7280" d="M377.19,-76C384.1,-76 391.35,-76 398.74,-76"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="398.29,-78.45 405.29,-76 398.29,-73.55 398.29,-78.45"/>
+</g>
+<!-- apply -->
+<g id="node5" class="node">
+<title>apply</title>
+<path fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.4" d="M744.25,-94C744.25,-94 714.25,-94 714.25,-94 708.25,-94 702.25,-88 702.25,-82 702.25,-82 702.25,-70 702.25,-70 702.25,-64 708.25,-58 714.25,-58 714.25,-58 744.25,-58 744.25,-58 750.25,-58 756.25,-64 756.25,-70 756.25,-70 756.25,-82 756.25,-82 756.25,-88 750.25,-94 744.25,-94"/>
+<text xml:space="preserve" text-anchor="middle" x="729.25" y="-72.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">apply</text>
+</g>
+<!-- check&#45;&gt;apply -->
+<g id="edge3" class="edge">
+<title>check&#45;&gt;apply</title>
+<path fill="none" stroke="#6b7280" d="M610.75,-76C640.35,-76 670.77,-76 693.24,-76"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="693.23,-78.45 700.23,-76 693.23,-73.55 693.23,-78.45"/>
+</g>
+<!-- stop -->
+<g id="node7" class="node">
+<title>stop</title>
+<path fill="#dbeafe" stroke="#3b82f6" stroke-width="1.4" d="M786.75,-36C786.75,-36 671.75,-36 671.75,-36 665.75,-36 659.75,-30 659.75,-24 659.75,-24 659.75,-12 659.75,-12 659.75,-6 665.75,0 671.75,0 671.75,0 786.75,0 786.75,0 792.75,0 798.75,-6 798.75,-12 798.75,-12 798.75,-24 798.75,-24 798.75,-30 792.75,-36 786.75,-36"/>
+<text xml:space="preserve" text-anchor="middle" x="729.25" y="-21.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#1e3a8a">plan action stops here</text>
+<text xml:space="preserve" text-anchor="middle" x="729.25" y="-7.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#1e3a8a">(preview)</text>
+</g>
+<!-- check&#45;&gt;stop -->
+<g id="edge6" class="edge">
+<title>check&#45;&gt;stop</title>
+<path fill="none" stroke="#6b7280" stroke-dasharray="5,2" d="M603.75,-51.07C619.6,-46.86 635.89,-42.53 651.25,-38.45"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="651.58,-40.9 657.72,-36.73 650.33,-36.16 651.58,-40.9"/>
+<text xml:space="preserve" text-anchor="middle" x="635" y="-47.96" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#6b7280">plan</text>
+</g>
+<!-- commit -->
+<g id="node6" class="node">
+<title>commit</title>
+<path fill="#fef3c7" stroke="#d97706" stroke-width="1.4" d="M917,-94C917,-94 841.75,-94 841.75,-94 835.75,-94 829.75,-88 829.75,-82 829.75,-82 829.75,-70 829.75,-70 829.75,-64 835.75,-58 841.75,-58 841.75,-58 917,-58 917,-58 923,-58 929,-64 929,-70 929,-70 929,-82 929,-82 929,-88 923,-94 917,-94"/>
+<text xml:space="preserve" text-anchor="middle" x="879.38" y="-79.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#78350f">commit</text>
+<text xml:space="preserve" text-anchor="middle" x="879.38" y="-65.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#78350f">state + history</text>
+</g>
+<!-- apply&#45;&gt;commit -->
+<g id="edge4" class="edge">
+<title>apply&#45;&gt;commit</title>
+<path fill="none" stroke="#6b7280" d="M756.73,-76C774.51,-76 798.64,-76 820.72,-76"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="820.56,-78.45 827.56,-76 820.56,-73.55 820.56,-78.45"/>
+</g>
+<!-- out -->
+<g id="node8" class="node">
+<title>out</title>
+<path fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.4" d="M1043.75,-94C1043.75,-94 973,-94 973,-94 967,-94 961,-88 961,-82 961,-82 961,-70 961,-70 961,-64 967,-58 973,-58 973,-58 1043.75,-58 1043.75,-58 1049.75,-58 1055.75,-64 1055.75,-70 1055.75,-70 1055.75,-82 1055.75,-82 1055.75,-88 1049.75,-94 1043.75,-94"/>
+<text xml:space="preserve" text-anchor="middle" x="1008.38" y="-79.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">outputs saved</text>
+<text xml:space="preserve" text-anchor="middle" x="1008.38" y="-65.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">lock released</text>
+</g>
+<!-- commit&#45;&gt;out -->
+<g id="edge7" class="edge">
+<title>commit&#45;&gt;out</title>
+<path fill="none" stroke="#6b7280" d="M929.48,-76C936.96,-76 944.73,-76 952.33,-76"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="951.98,-78.45 958.98,-76 951.98,-73.55 951.98,-78.45"/>
+</g>
+</g>
+</svg>

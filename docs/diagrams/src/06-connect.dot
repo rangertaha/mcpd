@@ -1,0 +1,25 @@
+// title: Connections and port forwarding
+// desc: mcpd connect and forward, and the agents' shell and file tools, reach hosts and pods a plan manages with stored credentials and pinned keys: SSH (through bastions if set), WinRM for Windows hosts, and the Kubernetes API for pods. Idle connections are closed. AWS SSM is planned and not built yet.
+digraph connect {
+  bgcolor="transparent"; rankdir=LR; nodesep=0.3; ranksep=0.5;
+  fontname="Helvetica"; fontsize=12; fontcolor="#6b7280";
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, penwidth=1.4, fillcolor="#ede9fe", color="#8b5cf6", fontcolor="#4c1d95"];
+  edge [color="#6b7280", fontcolor="#6b7280", fontname="Helvetica", fontsize=9, arrowsize=0.7];
+
+  person [label="person\nmcpd c · mcpd f", fillcolor="#dbeafe", color="#3b82f6", fontcolor="#1e3a8a"];
+  agent [label="AI agent\nshell_* · file_* · pod_list", fillcolor="#dbeafe", color="#3b82f6", fontcolor="#1e3a8a"];
+  mgr [label="connection managers\nstored credentials · pinned keys\nidle connections closed"];
+  ssh [label="SSH\nshells · files · -L/-D forwards\nbastions"];
+  winrm [label="WinRM\nPowerShell sessions"];
+  k8s [label="Kubernetes API\nexec · port-forward"];
+  ssm [label="AWS SSM\n(planned)", style="rounded,dashed,filled", fillcolor="#f3f4f6", color="#9ca3af", fontcolor="#374151"];
+  lin [label="Linux hosts\nssh_host", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+  win [label="Windows hosts\nrdp_host", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+  pods [label="pods\nk8s_cluster", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+
+  person -> mgr; agent -> mgr;
+  mgr -> ssh -> lin;
+  mgr -> winrm -> win;
+  mgr -> k8s -> pods;
+  mgr -> ssm [style=dashed];
+}

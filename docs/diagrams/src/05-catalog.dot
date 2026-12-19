@@ -1,0 +1,19 @@
+// title: Progressive discovery
+// desc: Instead of every tool of every provider being listed up front, an agent narrows down in steps: provider_list, then type_list for one provider, then type_describe for one type, then a resource or plan call. For MCP servers, server_tools then server_call. Each step returns only what the next one needs.
+digraph catalog {
+  bgcolor="transparent"; rankdir=LR; nodesep=0.3; ranksep=0.45;
+  fontname="Helvetica"; fontsize=12; fontcolor="#6b7280";
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, penwidth=1.4, fillcolor="#ede9fe", color="#8b5cf6", fontcolor="#4c1d95"];
+  edge [color="#6b7280", fontcolor="#6b7280", fontname="Helvetica", fontsize=9, arrowsize=0.7];
+
+  agent [label="AI agent", fillcolor="#dbeafe", color="#3b82f6", fontcolor="#1e3a8a"];
+  p [label="provider_list\nproviders (built-in, installed)"];
+  t [label="type_list\none provider's types and verbs"];
+  d [label="type_describe\none type: attributes, verbs, safety"];
+  act [label="resource_* · data_read\nor plan_run", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+  st [label="server_tools\none MCP server's tools"];
+  sc [label="server_call\nor resource mcp_call in a plan", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+
+  agent -> p -> t -> d -> act;
+  agent -> st -> sc;
+}

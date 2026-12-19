@@ -1,0 +1,39 @@
+// title: mcpd architecture
+// desc: Agents reach mcpd over MCP (Unix socket, HTTP with a bearer token, or stdio) and people use the CLI. Both call the same app layer: the run manager and DAG engine, the provider pool, MCP sessions, the installer and the connection managers for SSH, WinRM and Kubernetes. State, history, plans, context and sealed secrets live in one SQLite database. Behind mcpd run Terraform providers (protocol 5 and 6), the built-in mcp, ssh, rdp and k8s providers, MCP servers and the hosts and pods it connects to.
+digraph architecture {
+  bgcolor="transparent"; rankdir=TB; nodesep=0.3; ranksep=0.45; newrank=true;
+  fontname="Helvetica"; fontsize=12; fontcolor="#6b7280";
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, penwidth=1.4, fillcolor="#ede9fe", color="#8b5cf6", fontcolor="#4c1d95"];
+  edge [color="#6b7280", fontcolor="#6b7280", fontname="Helvetica", fontsize=9, arrowsize=0.7];
+
+  agent [label="AI agent", fillcolor="#dbeafe", color="#3b82f6", fontcolor="#1e3a8a"];
+  person [label="person", fillcolor="#dbeafe", color="#3b82f6", fontcolor="#1e3a8a"];
+
+  subgraph cluster_mcpd {
+    label="mcpd (one process)"; color="#8b5cf6"; style="rounded"; fontcolor="#8b5cf6";
+    mcp [label="MCP server\nsocket · HTTP + token · stdio"];
+    cli [label="CLI\nmcpd plugin · p · plan · c · f"];
+    app [label="app layer\npolicy · read_only · catalog"];
+    runs [label="run manager\nconcurrent runs · plan locks"];
+    engine [label="DAG engine\nrefresh · plan · apply · commit"];
+    pool [label="provider pool\nwarm providers"];
+    sess [label="MCP sessions"];
+    inst [label="installer\nGitHub · Terraform/OpenTofu registry"];
+    conn [label="connections\nssh · winrm · k8s"];
+    db [label="SQLite store\nplans · state · history · context\nsealed secrets", shape=cylinder, fillcolor="#fef3c7", color="#d97706", fontcolor="#78350f"];
+    mcp -> app; cli -> app;
+    app -> runs -> engine -> pool;
+    app -> sess; app -> inst; app -> conn;
+    engine -> db [dir=both]; app -> db [dir=both];
+  }
+
+  tf [label="Terraform providers\nprotocol 5 and 6", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+  bi [label="built-in providers\nmcp · ssh · rdp · k8s", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+  srv [label="MCP servers\nlocal · remote", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+  hosts [label="hosts · pods", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+
+  agent -> mcp; person -> cli;
+  pool -> tf [label="gRPC"]; pool -> bi;
+  sess -> srv; bi -> srv [style=dashed, label="mcp_call"];
+  conn -> hosts; bi -> hosts [style=dashed];
+}
