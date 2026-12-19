@@ -1,0 +1,5 @@
+# mcpd's directories, owned by the service account, so that
+# sudo -u mcpd mcpd ... works before the service first starts.
+d /etc/mcpd       0700 mcpd mcpd -
+d /var/lib/mcpd   0700 mcpd mcpd -
+d /var/cache/mcpd 0700 mcpd mcpd -

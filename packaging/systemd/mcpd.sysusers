@@ -1,0 +1,3 @@
+# The mcpd service account. Add people to group mcpd to let them use the
+# daemon's socket (/run/mcpd/mcpd.sock).
+u mcpd - "mcpd service" /var/lib/mcpd /usr/sbin/nologin

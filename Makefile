@@ -17,6 +17,7 @@ BUMP        ?=
 # Tools resolve from PATH, else the Go install dir (GOBIN or GOPATH/bin).
 GOPATH_BIN  := $(if $(shell go env GOBIN),$(shell go env GOBIN),$(shell go env GOPATH)/bin)
 STATICCHECK ?= $(shell command -v staticcheck 2>/dev/null || echo $(GOPATH_BIN)/staticcheck)
+GORELEASER ?= $(shell command -v goreleaser 2>/dev/null || echo $(GOPATH_BIN)/goreleaser)
 SVU         ?= $(shell command -v svu 2>/dev/null || echo $(GOPATH_BIN)/svu)
 SHELL       := /usr/bin/env bash
 
@@ -28,11 +29,12 @@ FUZZERS := catalog:FuzzShorthand cli:FuzzPick connect:FuzzParseForward \
 .DEFAULT_GOAL := help
 
 .PHONY: help all check build install test race cover vet lint fmt fmt-check fuzz \
-	tidy clean run serve version next bump snapshot diagrams
+	tidy clean run serve version next bump snapshot release-check deb rpm diagrams \
+	goreleaser-installed
 
 ## help: show this list of targets
 help:
-	@awk 'BEGIN {printf "\nUsage:\n  make <target>\n\nTargets:\n"} /^## / {doc = substr($$0, 4); sub(/^[^:]*: /, "", doc); next} /^[a-zA-Z0-9_.-]+:/ {if (doc != "") {split($$1, t, ":"); printf "  %-12s %s\n", t[1], doc; doc = ""}}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {printf "\nUsage:\n  make <target>\n\nTargets:\n"} /^## / {doc = substr($$0, 4); sub(/^[^:]*: /, "", doc); next} /^[a-zA-Z0-9_.-]+:/ {if (doc != "") {split($$1, t, ":"); printf "  %-14s %s\n", t[1], doc; doc = ""}}' $(MAKEFILE_LIST)
 
 ## all: run the checks, then build
 all: check build
@@ -147,7 +149,24 @@ bump:
 diagrams:
 	./scripts/diagrams.sh
 
-## snapshot: build release archives and packages locally
-snapshot:
-	@command -v goreleaser >/dev/null 2>&1 || { echo "goreleaser not found. Install: https://goreleaser.com/install/"; exit 1; }
-	goreleaser release --snapshot --clean
+## snapshot: build release archives, deb and rpm packages into dist/ (nothing is published)
+snapshot: goreleaser-installed
+	$(GORELEASER) release --snapshot --clean --skip=publish
+
+## release-check: validate .goreleaser.yaml and the systemd unit
+release-check: goreleaser-installed
+	$(GORELEASER) check
+	@if command -v systemd-analyze >/dev/null 2>&1; then \
+		systemd-analyze verify packaging/systemd/mcpd.service 2>&1 | grep -v 'is not executable' || true; \
+	fi
+
+## deb: build the .deb packages (snapshot) into dist/
+deb: snapshot
+	@ls dist/*.deb
+
+## rpm: build the .rpm packages (snapshot) into dist/
+rpm: snapshot
+	@ls dist/*.rpm
+
+goreleaser-installed:
+	@test -x "$(GORELEASER)" || { echo "goreleaser not found. Install: go install github.com/goreleaser/goreleaser/v2@latest"; exit 1; }
