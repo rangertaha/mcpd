@@ -3,8 +3,10 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"github.com/rangertaha/mcpd/internal/k8scon/k8stest"
+	"github.com/rangertaha/mcpd/internal/wincon/wintest"
 	"net"
 	"os"
 	"regexp"
@@ -184,5 +186,27 @@ func TestConnectAndForward(t *testing.T) {
 	// The session and forwards are in the host's history.
 	if out := e.ok("", "state", "history", "p.ssh.ssh_host.web"); !strings.Contains(out, "connect") || !strings.Contains(out, "forward") {
 		t.Fatalf("history: %s", out)
+	}
+}
+
+// Ctrl-C during a command on a Windows host reports the interrupt (130),
+// not success or the host's missing status.
+func TestConnectWindowsInterrupted(t *testing.T) {
+	if wintest.PwshPath() == "" {
+		t.Skip("pwsh not installed")
+	}
+	e := newEnv(t)
+	wr := wintest.NewWinRM(t, "admin", "s3cret")
+	rdp := wintest.NewRDP(t)
+	host, port := wr.Addr()
+	e.ok("s3cret\n", "s", "set", "rdp/admin_pw")
+	e.ok("", "p", "rdp", "host", "create", "--ref", "win", "--host", host, "--port", fmt.Sprint(rdp.Port()),
+		"--user", "admin", "--password-secret", "admin_pw", "--winrm-port", fmt.Sprint(port), "--winrm-auth", "basic")
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(2*time.Second, cancel)
+	var out, errb bytes.Buffer
+	code := runCLIContext(ctx, []string{"mcpd", "c", "win", "-c", "Start-Sleep -Seconds 30"}, strings.NewReader(""), &out, &errb)
+	if code != 130 || !strings.Contains(errb.String(), "Interrupted") {
+		t.Fatalf("exit %d: %s%s", code, out.String(), errb.String())
 	}
 }

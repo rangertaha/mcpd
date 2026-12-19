@@ -344,6 +344,9 @@ func (m *Manager) exec(ctx context.Context, t Target, r ExecRequest) (*ExecResul
 			res.TimedOut, res.ExitCode = true, -1
 			return res, nil
 		}
+		if ctx.Err() != nil {
+			res.ExitCode = -1 // cut short: the command did not succeed
+		}
 		var ne net.Error
 		if errors.As(err, &ne) {
 			m.Disconnect(t)

@@ -196,6 +196,11 @@ func (g *globals) session(ctx context.Context, a *app.App, h app.Host, cmd *cli.
 		defer restore()
 	}
 	code, err := a.Session(sctx, h, req)
+	if errors.Is(err, context.Canceled) && ctx.Err() != nil && code <= 0 {
+		// Interrupted, with no exit status from the host: report the
+		// interrupt (130), never success.
+		return ctx.Err()
+	}
 	if err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}

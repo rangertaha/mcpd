@@ -40,7 +40,12 @@ func Execute() int {
 }
 
 func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	return runCLIContext(context.Background(), args, stdin, stdout, stderr)
+}
+
+// runCLIContext runs the CLI; ending parent acts as Ctrl-C (for tests).
+func runCLIContext(parent context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	g := &globals{stdout: stdout, stderr: stderr, stdin: stdin, args: args, ctx: ctx}
 	if wantsProviders(args[1:]) {

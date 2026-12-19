@@ -268,3 +268,33 @@ func TestClientParamsAreCopies(t *testing.T) {
 		t.Fatalf("defaults changed: %+v -> %+v", before, after)
 	}
 }
+
+// A command cut short by cancellation never reports exit code 0.
+func TestWinRMCancelNotSuccess(t *testing.T) {
+	if wintest.PwshPath() == "" {
+		t.Skip("pwsh not installed")
+	}
+	w := wintest.NewWinRM(t, "admin", "s3cret")
+	host, port := w.Addr()
+	m := New(secrets(map[string]string{"pw": "s3cret"}), time.Minute)
+	defer m.Close()
+	tg := Target{Host: host, Port: port, User: "admin", PasswordSecret: "pw", Auth: "basic"}
+	pin, err := m.Check(context.Background(), tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg.CertPin = pin
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(500*time.Millisecond, cancel)
+	res, err := m.Exec(ctx, tg, ExecRequest{Command: "Start-Sleep -Seconds 20"})
+	if err == nil || res == nil || res.ExitCode == 0 {
+		t.Fatalf("cancelled command: %+v %v", res, err)
+	}
+	// The same with input on stdin, which takes another path.
+	ctx, cancel = context.WithCancel(context.Background())
+	time.AfterFunc(500*time.Millisecond, cancel)
+	res, err = m.Exec(ctx, tg, ExecRequest{Command: "Start-Sleep -Seconds 20", Stdin: "x\n"})
+	if err == nil || res == nil || res.ExitCode == 0 {
+		t.Fatalf("cancelled command with input: %+v %v", res, err)
+	}
+}
