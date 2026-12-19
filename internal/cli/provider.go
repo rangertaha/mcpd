@@ -134,8 +134,7 @@ func (g *globals) providerSub(ctx context.Context, a *app.App, name string) *cli
 			if err := a.ProviderTest(ctx, name, pcmd.String("profile"), cfg); err != nil {
 				return err
 			}
-			fmt.Fprintf(g.stdout, "%s: configuration accepted\n", name)
-			return nil
+			return g.done(map[string]any{"provider": name, "accepted": true}, "%s: configuration accepted", name)
 		}),
 	})
 	pc.Commands = append(pc.Commands, &cli.Command{
@@ -226,12 +225,11 @@ apply to every type that has the attribute, unless a flag sets it:
 				keys = append(keys, k+"="+pr.Defaults[k])
 			}
 			sort.Strings(keys)
-			fmt.Fprintf(g.stdout, "saved profile %s of %s", profile, name)
+			msg := fmt.Sprintf("saved profile %s of %s", profile, name)
 			if len(keys) > 0 {
-				fmt.Fprintf(g.stdout, " (defaults: %s)", strings.Join(keys, ", "))
+				msg += fmt.Sprintf(" (defaults: %s)", strings.Join(keys, ", "))
 			}
-			fmt.Fprintln(g.stdout)
-			return nil
+			return g.done(map[string]any{"provider": name, "profile": profile, "defaults": keys}, "%s", msg)
 		}),
 	})
 	for _, t := range cat.Types {
@@ -451,13 +449,13 @@ func (g *globals) typeCmd(a *app.App, cat *catalog.Provider, t *catalog.Type) *c
 				}
 				if cmd.String("output") == "text" {
 					for _, r := range rows {
-						fmt.Fprintln(g.stdout, strings.Join(r, "\t"))
+						g.human("%s\n", strings.Join(r, "\t"))
 					}
 				} else if err := g.table(items, []string{"NAME", "ID", "STATUS", "UPDATED"}, rows); err != nil {
 					return err
 				}
 				if next != "" {
-					fmt.Fprintf(g.stdout, "NextToken: %s\n", next)
+					g.human("NextToken: %s\n", next)
 				}
 				return nil
 			}),
@@ -645,8 +643,7 @@ func (g *globals) typeCmd(a *app.App, cat *catalog.Provider, t *catalog.Type) *c
 				if err != nil {
 					return err
 				}
-				fmt.Fprintf(g.stdout, "Imported %s as %s (%s)\n", r.ID, r.Name, rep.Summary)
-				return nil
+				return g.done(map[string]any{"id": r.ID, "name": r.Name, "summary": rep.Summary}, "Imported %s as %s (%s)", r.ID, r.Name, rep.Summary)
 			}),
 		})
 	}
@@ -672,8 +669,7 @@ func (g *globals) typeCmd(a *app.App, cat *catalog.Provider, t *catalog.Type) *c
 					if err := a.ResourceProtect(ctx, r, on); err != nil {
 						return err
 					}
-					fmt.Fprintf(g.stdout, "%sed %s\n", name, r.Name)
-					return nil
+					return g.done(map[string]any{"name": r.Name, "protected": on}, "%sed %s", name, r.Name)
 				}),
 			})
 		}
@@ -863,6 +859,8 @@ func noChange(rep *engine.Report) bool {
 var symbols = map[string]string{"create": "+", "update": "~", "replace": "-/+", "delete": "-", "forget": "-", "no-op": " ", "read": "<="}
 
 // printChange shows planned or applied changes, attribute by attribute.
+//
+//mcpd:stdout
 func (g *globals) printChange(rep *engine.Report) {
 	if g.json {
 		_ = g.printJSON(rep)
@@ -965,6 +963,8 @@ func compactShorthand(s string) string {
 }
 
 // emit prints attributes, narrowed by --query, as --output asks.
+//
+//mcpd:stdout
 func (g *globals) emit(cmd *cli.Command, v map[string]any) error {
 	var out any = v
 	if q := cmd.String("query"); q != "" {

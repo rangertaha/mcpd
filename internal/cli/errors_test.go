@@ -229,3 +229,40 @@ func TestPlanModuleChecks(t *testing.T) {
 		t.Errorf("forced update: %s", out)
 	}
 }
+
+// Commands that change something print their result as JSON with --json.
+func TestWriteResultsJSON(t *testing.T) {
+	base := t.TempDir()
+	for k, v := range map[string]string{"MCPD_CONFIG_DIR": base + "/c", "MCPD_STATE_DIR": base + "/s", "MCPD_CACHE_DIR": base + "/k",
+		"MCPD_RUNTIME_DIR": base + "/r", "MCPD_SECRET_KEY": "", "CREDENTIALS_DIRECTORY": ""} {
+		t.Setenv(k, v)
+	}
+	for _, c := range []struct {
+		stdin string
+		args  []string
+		key   string
+	}{
+		{"", []string{"secret", "set", "tok", "--value", "s3cret-value"}, "stored"},
+		{"", []string{"secret", "get", "tok"}, "value"},
+		{"", []string{"secret", "delete", "tok", "--yes"}, "deleted"},
+		{"", []string{"context", "set", "_", "k", "v"}, "version"},
+		{"", []string{"context", "lock", "_", "k"}, "locked"},
+		{"", []string{"context", "delete", "_", "k", "--yes"}, "deleted"},
+		{"", []string{"config", "set", "listen", "127.0.0.1:18222"}, "value"},
+		{"", []string{"config", "unset", "listen"}, "default"},
+		{"{}", []string{"plan", "create", "p", "-f", "-"}, "created"},
+		{"", []string{"plan", "unlock", "p"}, "released_run"},
+		{"", []string{"plan", "delete", "p", "--yes"}, "deleted"},
+	} {
+		var out, errb bytes.Buffer
+		code := runCLIContext(context.Background(), append([]string{"mcpd", "--json"}, c.args...), strings.NewReader(c.stdin), &out, &errb)
+		var v map[string]any
+		if code != 0 || json.Unmarshal(out.Bytes(), &v) != nil {
+			t.Errorf("mcpd --json %s: %d %q %s", strings.Join(c.args, " "), code, out.String(), errb.String())
+			continue
+		}
+		if _, ok := v[c.key]; !ok {
+			t.Errorf("mcpd --json %s: no %q in %v", strings.Join(c.args, " "), c.key, v)
+		}
+	}
+}
