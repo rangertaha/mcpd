@@ -247,6 +247,15 @@ func TestResolveExecFiles(t *testing.T) {
 	if st, _ := os.Stat(f); st.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", st.Mode())
 	}
+	// The temp file is private from creation and never written through a
+	// file already at its name; nothing is left behind.
+	wexecs := s.ExecLog()
+	if last := strings.Join(wexecs[len(wexecs)-2], " "); !strings.Contains(last, "umask 077") || !strings.Contains(last, "set -eC") || !strings.Contains(last, "trap") {
+		t.Fatalf("write script: %s", last)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*.mcpd-*")); len(left) != 0 {
+		t.Fatalf("temp files left: %v", left)
+	}
 	if _, err := m.ReadFile(ctx, tgt, pod, f, 2); err == nil || !strings.Contains(err.Error(), "larger") {
 		t.Fatalf("limit: %v", err)
 	}

@@ -223,7 +223,10 @@ func (m *Manager) WriteFile(ctx context.Context, t Target, ref PodRef, path stri
 		mode = 0o644
 	}
 	q := shQuote(path)
-	script := fmt.Sprintf("set -e; t=%s.mcpd-$$; cat > \"$t\"; chmod %o \"$t\"; mv -f \"$t\" %s", q, mode, q)
+	// umask 077: the temp file is never readable by others, even before
+	// chmod. noclobber (-C): a file or link already at the temp name is
+	// not written through. The trap removes the temp file on failure.
+	script := fmt.Sprintf("set -eC; umask 077; t=%s.mcpd-$$; trap 'rm -f \"$t\"' EXIT; cat > \"$t\"; chmod %o \"$t\"; mv -f \"$t\" %s; trap - EXIT", q, mode, q)
 	var errb capped
 	errb.n = 4096
 	code, err := c.exec(ctx, res, ExecRequest{Command: []string{"/bin/sh", "-c", script}, Stdin: bytes.NewReader(data), Stderr: &errb})
