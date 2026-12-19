@@ -897,3 +897,31 @@ func TestUnlockLiveness(t *testing.T) {
 		t.Fatalf("dead run status %q", r.Status)
 	}
 }
+
+// RenamePlugin writes the secret copies, the new record and the removal
+// of the old one together: when any part fails, none of it is written.
+func TestRenamePluginAtomic(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	for _, n := range []string{"a", "b"} {
+		if err := s.PutPlugin(ctx, Plugin{Name: n, Kind: KindMCP, URL: "https://" + n + ".example/mcp"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := s.RenamePlugin(ctx, "a", Plugin{Kind: KindMCP, URL: "https://a.example/mcp"}, "b", []Secret{{Name: "tok", Value: []byte("sealed")}})
+	if err == nil {
+		t.Fatal("rename onto an existing record succeeded")
+	}
+	if secs, _ := s.ListSecrets(ctx, "b", false); len(secs) != 0 {
+		t.Fatalf("secret copies left after a failed rename: %v", secs)
+	}
+	if _, err := s.GetPlugin(ctx, "a"); err != nil {
+		t.Fatalf("old record gone after a failed rename: %v", err)
+	}
+	if err := s.RenamePlugin(ctx, "a", Plugin{Kind: KindMCP, URL: "https://a.example/mcp"}, "c", []Secret{{Name: "tok", Value: []byte("sealed")}}); err != nil {
+		t.Fatal(err)
+	}
+	if secs, _ := s.ListSecrets(ctx, "c", false); len(secs) != 1 {
+		t.Fatalf("copies: %v", secs)
+	}
+}

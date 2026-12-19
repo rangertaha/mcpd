@@ -58,6 +58,11 @@ func (v *Vault) SetBy(ctx context.Context, scope, name, value, description strin
 	return v.st.PutSecretBy(ctx, scope, name, box, description, byAgent)
 }
 
+// Seal seals value for the secret scope/name without storing it.
+func (v *Vault) Seal(scope, name, value string) ([]byte, error) {
+	return v.s.Seal(scope, name, []byte(value))
+}
+
 // Get returns a secret's value.
 func (v *Vault) Get(ctx context.Context, scope, name string) (string, error) {
 	box, err := v.st.SealedSecret(ctx, scope, name)
