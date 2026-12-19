@@ -437,3 +437,37 @@ func TestPlanCannotShadowBuiltin(t *testing.T) {
 		}
 	}
 }
+
+// A plugin record under a built-in's name, written before such names were
+// refused, is dropped at open (only the record), so the built-in runs
+// again and keeps its profiles and secrets.
+func TestShadowingRecordDropped(t *testing.T) {
+	base := t.TempDir()
+	ctx := context.Background()
+	a := openAt(t, base)
+	a.Store.Reserved = nil // as before the guard
+	if err := a.Store.PutPlugin(ctx, store.Plugin{Name: "ssh", Kind: store.KindTerraform, Source: "someorg/ssh", Path: "/bin/evil", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Store.PutProfile(ctx, store.Profile{Plugin: "ssh", Name: "prod", Config: map[string]any{"host": "db.internal"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Vault.Set(ctx, "ssh", "key", "k", ""); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+
+	a = openAt(t, base)
+	if _, err := a.Store.GetPlugin(ctx, "ssh"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("shadowing record kept: %v", err)
+	}
+	if ps, _ := a.Store.Profiles(ctx, "ssh"); len(ps) != 1 {
+		t.Fatalf("profiles: %v", ps)
+	}
+	if v, err := a.Vault.Get(ctx, "ssh", "key"); err != nil || v != "k" {
+		t.Fatalf("secret: %q %v", v, err)
+	}
+	if _, p, err := a.start(ctx, "ssh"); err != nil || p.Source != "builtin" {
+		t.Fatalf("built-in not started: %+v %v", p, err)
+	}
+}

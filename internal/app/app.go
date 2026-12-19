@@ -97,6 +97,17 @@ func Open(ctx context.Context, dirs paths.Dirs, o Options) (*App, error) {
 		return nil, err
 	}
 	st.Reserved = builtin
+	// A plugin record under a built-in's name (written before such names
+	// were refused) would shadow the built-in: drop the record only. The
+	// profiles and secrets under the name are the built-in's.
+	for _, name := range builtinNames {
+		if dropped, err := st.DropPluginRecord(ctx, name); err != nil {
+			st.Close()
+			return nil, err
+		} else if dropped {
+			log.Warn("removed a plugin record that shadowed a built-in provider; its profiles and secrets were kept", "plugin", name)
+		}
+	}
 	a := &App{Dirs: dirs, Config: cfg, Store: st, Log: log}
 	a.Vault = runtime.NewVault(st, sealer)
 	a.Sessions = runtime.NewSessions(a.Vault, st.GetPlugin)
@@ -162,25 +173,31 @@ func providerLog(w io.Writer) io.Writer {
 
 // builtin reports whether name is a provider built into mcpd.
 func builtin(name string) bool {
-	return name == mcpprovider.Name || name == sshprovider.Name || name == rdpprovider.Name || name == k8sprovider.Name
+	for _, b := range builtinNames {
+		if name == b {
+			return true
+		}
+	}
+	return false
 }
+
+// builtinNames are the providers mcpd runs in process.
+var builtinNames = []string{mcpprovider.Name, sshprovider.Name, rdpprovider.Name, k8sprovider.Name}
 
 // start launches a provider for the pool: a built-in provider, or an
 // installed plugin, wrapped to record metrics.
 func (a *App) start(ctx context.Context, plugin string) (tfplugin.Interface, store.Plugin, error) {
 	if builtin(plugin) {
-		if _, err := a.Store.GetPlugin(ctx, plugin); errors.Is(err, store.ErrNotFound) {
-			var p tfplugin.Interface = mcpprovider.New(a.Sessions)
-			switch plugin {
-			case sshprovider.Name:
-				p = sshprovider.New(a.Connect)
-			case rdpprovider.Name:
-				p = rdpprovider.New(a.Win)
-			case k8sprovider.Name:
-				p = k8sprovider.New(a.K8s)
-			}
-			return metrics.Instrument(plugin, p), store.Plugin{Name: plugin, Kind: store.KindTerraform, Source: "builtin", Enabled: true}, nil
+		var p tfplugin.Interface = mcpprovider.New(a.Sessions)
+		switch plugin {
+		case sshprovider.Name:
+			p = sshprovider.New(a.Connect)
+		case rdpprovider.Name:
+			p = rdpprovider.New(a.Win)
+		case k8sprovider.Name:
+			p = k8sprovider.New(a.K8s)
 		}
+		return metrics.Instrument(plugin, p), store.Plugin{Name: plugin, Kind: store.KindTerraform, Source: "builtin", Enabled: true}, nil
 	}
 	t := time.Now()
 	p, pl, err := a.Launcher.Start(ctx, plugin)
@@ -199,9 +216,7 @@ func (a *App) start(ctx context.Context, plugin string) (tfplugin.Interface, sto
 // provider runs in process with nothing to change.
 func (a *App) fingerprint(ctx context.Context, plugin string) (string, error) {
 	if builtin(plugin) {
-		if _, err := a.Store.GetPlugin(ctx, plugin); errors.Is(err, store.ErrNotFound) {
-			return "builtin", nil
-		}
+		return "builtin", nil
 	}
 	return a.Launcher.Fingerprint(ctx, plugin)
 }

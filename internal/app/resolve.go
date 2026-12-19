@@ -101,10 +101,8 @@ func (r *resolver) Resolve(ctx context.Context, plan, plugin string, decl *engin
 		// it the built-in's profiles.
 		return "", fmt.Errorf("provider name %q is a built-in; give %s another local name in the plan's providers", plugin, decl.Source)
 	}
-	if builtin(plugin) && (decl == nil || decl.Source == "") {
-		if _, err := r.a.Store.GetPlugin(ctx, plugin); errors.Is(err, store.ErrNotFound) {
-			return plugin, nil
-		}
+	if builtin(plugin) {
+		return plugin, nil // built-ins always win; no record can take the name
 	}
 	installed, err := r.a.Store.GetPlugin(ctx, plugin)
 	have := err == nil

@@ -42,7 +42,7 @@ var ErrReserved = errors.New("reserved name")
 // PutPlugin inserts or replaces a plugin, keeping its install time.
 func (s *Store) PutPlugin(ctx context.Context, p Plugin) error {
 	if s.Reserved != nil && s.Reserved(p.Name) {
-		return fmt.Errorf("plugin name %q is a built-in provider: %w", p.Name, ErrReserved)
+		return fmt.Errorf("plugin name %q is a built-in provider (%w); give the plugin another name", p.Name, ErrReserved)
 	}
 	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.OnConflict{
@@ -89,4 +89,19 @@ func (s *Store) DeletePlugin(ctx context.Context, name string) error {
 		}
 		return bump(tx, SettingsCounter)
 	})
+}
+
+// DropPluginRecord deletes only a plugin's record, keeping its profiles
+// and secrets, and reports whether there was one.
+func (s *Store) DropPluginRecord(ctx context.Context, name string) (bool, error) {
+	var dropped bool
+	err := s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Where("name = ?", name).Delete(&Plugin{})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		dropped = true
+		return bump(tx, SettingsCounter)
+	})
+	return dropped, err
 }
