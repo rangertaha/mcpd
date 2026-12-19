@@ -79,6 +79,7 @@ type fileModel struct {
 	Written  types.String `tfsdk:"written"`
 	Tags     types.Map    `tfsdk:"tags"`
 	SecretWO types.String `tfsdk:"secret_wo"`
+	Password types.String `tfsdk:"password"`
 }
 
 func (f *fileRes) Metadata(_ context.Context, _ resource.MetadataRequest, r *resource.MetadataResponse) {
@@ -96,6 +97,8 @@ func (f *fileRes) Schema(_ context.Context, _ resource.SchemaRequest, r *resourc
 		// Write-only: the provider sees it in config and writes it next to
 		// the file; it never comes back in state.
 		"secret_wo": rschema.StringAttribute{Optional: true, WriteOnly: true},
+		// Sensitive (stored, but must be given as a secret reference).
+		"password": rschema.StringAttribute{Optional: true, Sensitive: true},
 	}}
 }
 

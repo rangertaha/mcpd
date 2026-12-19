@@ -422,6 +422,21 @@ func (a *App) ResourceChange(ctx context.Context, verb string, r ResourceRequest
 	default:
 		return nil, fmt.Errorf("unknown verb %q", verb)
 	}
+	if verb != catalog.VerbDelete {
+		// One check for every way in (flags, -f files, agent tools): no
+		// unknown or computed attributes, and no secret in clear.
+		cat, err := a.Catalog(ctx, r.Provider)
+		if err != nil {
+			return nil, err
+		}
+		t, err := cat.Type(r.Type)
+		if err != nil {
+			return nil, err
+		}
+		if err := catalog.CheckAttrs(t.Resource, r.Attrs); err != nil {
+			return nil, fmt.Errorf("%s %s: %w", r.Type, r.Name, err)
+		}
+	}
 	raw, err := a.resourceSpec(ctx, r, attrs, verb != catalog.VerbDelete)
 	if err != nil {
 		return nil, err

@@ -115,3 +115,26 @@ func Settable(attrs []*Attr, state map[string]any) map[string]any {
 	}
 	return out
 }
+
+// CheckAttrs refuses values a caller may not set: unknown attributes,
+// ones computed by the provider, and sensitive values given other than
+// as ${secret.NAME} (at any depth), so a secret is never stored in clear.
+func CheckAttrs(attrs []*Attr, set map[string]any) error {
+	by := map[string]*Attr{}
+	for _, a := range attrs {
+		by[a.Name] = a
+	}
+	for k := range set {
+		a, ok := by[k]
+		switch {
+		case !ok:
+			return fmt.Errorf("unknown attribute %q", k)
+		case !a.Settable():
+			return fmt.Errorf("%s is computed by the provider and cannot be set", k)
+		}
+	}
+	if p := SensitiveLiteral(attrs, set); p != "" {
+		return fmt.Errorf("%s is sensitive: give each value as a stored secret (${secret.NAME}, or secret://NAME on the command line), never the value", p)
+	}
+	return nil
+}

@@ -74,3 +74,29 @@ func TestResourceChangeJSON(t *testing.T) {
 		}
 	}
 }
+
+// -f FILE values get the same checks as flags: no secret in clear, no
+// unknown attributes.
+func TestResourceFileChecked(t *testing.T) {
+	e := newEnv(t)
+	e.ok("", "plugin", "install", buildTestProvider(t), "--name", "mcpdtest")
+	dir := t.TempDir()
+	f := filepath.Join(dir, "out")
+	for name, body := range map[string]string{
+		"clear secret": `{"password": "hunter2"}`,
+		"unknown":      `{"bogus": 1}`,
+	} {
+		j := filepath.Join(dir, "a.json")
+		if err := os.WriteFile(j, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, errs, code := e.run("", "p", "mcpdtest", "file", "create", "--name", "a", "--filename", f, "--content", "x", "-f", j, "--yes"); code == 0 {
+			t.Fatalf("%s accepted from -f: %s", name, errs)
+		}
+	}
+	// A secret reference is fine.
+	e.ok("s3\n", "s", "set", "mcpdtest/pw")
+	j := filepath.Join(dir, "ok.json")
+	_ = os.WriteFile(j, []byte(`{"password": "${secret.pw}"}`), 0o600)
+	e.ok("", "p", "mcpdtest", "file", "create", "--name", "a", "--filename", f, "--content", "x", "-f", j, "--yes")
+}

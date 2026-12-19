@@ -110,23 +110,7 @@ func (in resIn) request(t *catalog.Type) app.ResourceRequest {
 
 // checkAttrs refuses unknown, computed-only and plain sensitive values.
 func checkAttrs(attrs []*catalog.Attr, set map[string]any) error {
-	by := map[string]*catalog.Attr{}
-	for _, a := range attrs {
-		by[a.Name] = a
-	}
-	for k := range set {
-		a, ok := by[k]
-		switch {
-		case !ok:
-			return fmt.Errorf("unknown attribute %q (see type_describe)", k)
-		case !a.Settable():
-			return fmt.Errorf("%s is computed by the provider and cannot be set", k)
-		}
-	}
-	if p := catalog.SensitiveLiteral(attrs, set); p != "" {
-		return fmt.Errorf("%s is sensitive: give each value as ${secret.NAME} (store it with secret_set), never the value", p)
-	}
-	return nil
+	return catalog.CheckAttrs(attrs, set)
 }
 
 func (h *handlers) registerProviders(s *mcp.Server) {
