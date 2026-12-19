@@ -29,7 +29,24 @@ func (r Ref) String() string {
 // Address is the node address a reference points at, such as resource.web.
 func (r Ref) Address() string { return r.Kind + "." + r.Name }
 
-var refRE = regexp.MustCompile(`\$\{\s*([^}]+?)\s*\}`)
+// refRE matches ${ref}, and $${...}, the escape for a literal "${".
+var refRE = regexp.MustCompile(`\$\$?\{\s*([^}]+?)\s*\}`)
+
+// findRefs returns the submatch indexes of the references in s, leaving
+// out escaped ones ($${...}).
+func findRefs(s string) [][]int {
+	ms := refRE.FindAllStringSubmatchIndex(s, -1)
+	out := ms[:0]
+	for _, m := range ms {
+		if s[m[0]+1] != '$' {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// unescape turns $${ into a literal ${ in evaluated text.
+func unescape(s string) string { return strings.ReplaceAll(s, "$${", "${") }
 
 func parseRef(s string) (Ref, error) {
 	parts := strings.Split(s, ".")
@@ -61,8 +78,8 @@ func parseRef(s string) (Ref, error) {
 func refsIn(v any) []Ref {
 	var out []Ref
 	walkStrings(v, func(s string) {
-		for _, m := range refRE.FindAllStringSubmatch(s, -1) {
-			if r, err := parseRef(m[1]); err == nil {
+		for _, m := range findRefs(s) {
+			if r, err := parseRef(s[m[2]:m[3]]); err == nil {
 				out = append(out, r)
 			}
 		}
@@ -74,8 +91,8 @@ func refsIn(v any) []Ref {
 func badRefs(v any) []error {
 	var out []error
 	walkStrings(v, func(s string) {
-		for _, m := range refRE.FindAllStringSubmatch(s, -1) {
-			if _, err := parseRef(m[1]); err != nil {
+		for _, m := range findRefs(s) {
+			if _, err := parseRef(s[m[2]:m[3]]); err != nil {
 				out = append(out, err)
 			}
 		}
@@ -171,9 +188,9 @@ func Eval(v any, resolve Resolver) (cty.Value, error) {
 }
 
 func evalString(s string, resolve Resolver) (cty.Value, error) {
-	ms := refRE.FindAllStringSubmatchIndex(s, -1)
+	ms := findRefs(s)
 	if len(ms) == 0 {
-		return cty.StringVal(s), nil
+		return cty.StringVal(unescape(s)), nil
 	}
 	if len(ms) == 1 && ms[0][0] == 0 && ms[0][1] == len(s) {
 		r, err := parseRef(s[ms[0][2]:ms[0][3]])
@@ -186,7 +203,7 @@ func evalString(s string, resolve Resolver) (cty.Value, error) {
 	last := 0
 	allMarks := cty.ValueMarks{}
 	for _, m := range ms {
-		b.WriteString(s[last:m[0]])
+		b.WriteString(unescape(s[last:m[0]]))
 		last = m[1]
 		r, err := parseRef(s[m[2]:m[3]])
 		if err != nil {
@@ -212,7 +229,7 @@ func evalString(s string, resolve Resolver) (cty.Value, error) {
 			allMarks[m] = struct{}{}
 		}
 	}
-	b.WriteString(s[last:])
+	b.WriteString(unescape(s[last:]))
 	return cty.StringVal(b.String()).WithMarks(allMarks), nil
 }
 

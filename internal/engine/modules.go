@@ -348,7 +348,7 @@ func substitute(v any, f func(Ref) (any, bool, error)) (any, error) {
 }
 
 func substString(s string, f func(Ref) (any, bool, error)) (any, error) {
-	ms := refRE.FindAllStringSubmatchIndex(s, -1)
+	ms := findRefs(s) // escapes ($${) are kept: the result is evaluated later
 	if len(ms) == 0 {
 		return s, nil
 	}
@@ -443,7 +443,7 @@ func navigate(v any, path []string) (any, bool, error) {
 		}
 		return navigate(x[i], path[1:])
 	case string:
-		ms := refRE.FindAllStringSubmatchIndex(x, -1)
+		ms := findRefs(x)
 		if len(ms) == 1 && ms[0][0] == 0 && ms[0][1] == len(x) {
 			r, err := parseRef(x[ms[0][2]:ms[0][3]])
 			if err != nil {
