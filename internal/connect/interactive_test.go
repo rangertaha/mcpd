@@ -367,3 +367,53 @@ func TestForwardAgentPrivateConnection(t *testing.T) {
 		t.Fatalf("pooled connections %d -> %d", pooled, n)
 	}
 }
+
+// SOCKS replies say why a connection failed.
+func TestSocksReplyCodes(t *testing.T) {
+	s := sshtest.Start(t)
+	m, tgt := pinned(t, s)
+	ctx := context.Background()
+	d, _ := ParseDynamic("0")
+	f, err := m.Forward(ctx, tgt, []ForwardSpec{d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	addr := fmt.Sprintf("127.0.0.1:%d", f.Active[0].Port)
+	closed := func() int { // a port with nothing listening
+		l, _ := net.Listen("tcp", "127.0.0.1:0")
+		p := l.Addr().(*net.TCPAddr).Port
+		l.Close()
+		return p
+	}()
+	ask := func(req []byte) byte {
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		c.SetDeadline(time.Now().Add(10 * time.Second))
+		c.Write([]byte{5, 1, 0})
+		io.ReadFull(c, make([]byte, 2))
+		c.Write(req)
+		rep := make([]byte, 10)
+		if _, err := io.ReadFull(c, rep); err != nil {
+			return 0xff // no reply
+		}
+		return rep[1]
+	}
+	connect := binary.BigEndian.AppendUint16([]byte{5, 1, 0, 1, 127, 0, 0, 1}, uint16(closed))
+	if got := ask(connect); got != socksRefused {
+		t.Errorf("closed port: reply %d", got)
+	}
+	if got := ask([]byte{5, 1, 0, 9, 0, 0}); got != socksAddressUnsupported {
+		t.Errorf("bad address type: reply %d", got)
+	}
+	if got := ask([]byte{5, 2, 0, 1, 127, 0, 0, 1, 0, 80}); got != socksCommandUnsupported {
+		t.Errorf("BIND: reply %d", got)
+	}
+	s.NoForward.Store(true)
+	if got := ask(connect); got != socksNotAllowed {
+		t.Errorf("forwarding refused: reply %d", got)
+	}
+}

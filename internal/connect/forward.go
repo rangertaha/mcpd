@@ -232,7 +232,7 @@ func (f *Forwarder) accept(ln net.Listener, s ForwardSpec) {
 			}
 			remote, err := f.dial(host, p)
 			if s.Kind == ForwardDynamic {
-				socksReply(c, err == nil)
+				socksReply(c, socksCode(err))
 			}
 			if err != nil {
 				f.logf("%s: %v", s, err)
@@ -364,8 +364,12 @@ func socksHandshake(c net.Conn) (string, int, error) {
 	if _, err := io.ReadFull(c, req); err != nil {
 		return "", 0, err
 	}
+	if req[0] != 5 {
+		socksReply(c, socksGeneralFailure)
+		return "", 0, fmt.Errorf("request version %d", req[0])
+	}
 	if req[1] != 1 {
-		c.Write([]byte{5, 7, 0, 1, 0, 0, 0, 0, 0, 0})
+		socksReply(c, socksCommandUnsupported)
 		return "", 0, fmt.Errorf("command %d not supported (CONNECT only)", req[1])
 	}
 	var host string
@@ -393,6 +397,7 @@ func socksHandshake(c net.Conn) (string, int, error) {
 		}
 		host = string(b)
 	default:
+		socksReply(c, socksAddressUnsupported)
 		return "", 0, fmt.Errorf("address type %d", req[3])
 	}
 	pb := make([]byte, 2)
@@ -402,10 +407,41 @@ func socksHandshake(c net.Conn) (string, int, error) {
 	return host, int(binary.BigEndian.Uint16(pb)), nil
 }
 
-func socksReply(c net.Conn, ok bool) {
-	code := byte(0)
-	if !ok {
-		code = 5 // connection refused
+// SOCKS5 reply codes (RFC 1928).
+const (
+	socksSucceeded          = 0
+	socksGeneralFailure     = 1
+	socksNotAllowed         = 2
+	socksHostUnreachable    = 4
+	socksRefused            = 5
+	socksCommandUnsupported = 7
+	socksAddressUnsupported = 8
+)
+
+// socksCode maps a dial error to a reply: what the SSH server said
+// about the destination, or a general failure when the link itself
+// failed (not the destination's fault).
+func socksCode(err error) byte {
+	if err == nil {
+		return socksSucceeded
 	}
+	var oce *ssh.OpenChannelError
+	if !errors.As(err, &oce) {
+		return socksGeneralFailure
+	}
+	if oce.Reason == ssh.Prohibited {
+		return socksNotAllowed
+	}
+	msg := strings.ToLower(oce.Message)
+	switch {
+	case strings.Contains(msg, "refused"):
+		return socksRefused
+	case strings.Contains(msg, "unreachable"), strings.Contains(msg, "no route"), strings.Contains(msg, "name"), strings.Contains(msg, "resolve"):
+		return socksHostUnreachable
+	}
+	return socksGeneralFailure
+}
+
+func socksReply(c net.Conn, code byte) {
 	c.Write([]byte{5, code, 0, 1, 0, 0, 0, 0, 0, 0})
 }
