@@ -195,3 +195,47 @@ func TestSessionsHungServer(t *testing.T) {
 		t.Fatal("a cancelled call dropped the session")
 	}
 }
+
+// A Reset while a session is connecting is not lost: the session made
+// with the old settings is discarded and the new settings are used.
+func TestSessionsResetWhileConnecting(t *testing.T) {
+	v, st := vault(t)
+	ctx := context.Background()
+	srv := mcp.NewServer(&mcp.Implementation{Name: "echo"}, nil)
+	mcp.AddTool(srv, &mcp.Tool{Name: "echo"}, func(_ context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+		return &mcp.CallToolResult{}, nil, nil
+	})
+	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
+	var auth atomic.Value
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth.Store(r.Header.Get("X-Key"))
+		h.ServeHTTP(w, r)
+	}))
+	defer hs.Close()
+	st.PutPlugin(ctx, store.Plugin{Name: "echo", Kind: store.KindMCP, URL: hs.URL, Env: map[string]string{"X-Key": "old"}, Enabled: true})
+
+	reading, release := make(chan struct{}), make(chan struct{})
+	var first atomic.Bool
+	get := func(ctx context.Context, name string) (store.Plugin, error) {
+		p, err := st.GetPlugin(ctx, name)
+		if first.CompareAndSwap(false, true) {
+			close(reading)
+			<-release // settings change and Reset happen now
+		}
+		return p, err
+	}
+	s := NewSessions(v, get)
+	defer s.Close()
+	done := make(chan error, 1)
+	go func() { _, err := s.Tools(ctx, "echo"); done <- err }()
+	<-reading
+	st.PutPlugin(ctx, store.Plugin{Name: "echo", Kind: store.KindMCP, URL: hs.URL, Env: map[string]string{"X-Key": "new"}, Enabled: true})
+	s.Reset("echo")
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Call(ctx, "echo", "echo", nil); err != nil || auth.Load() != "new" {
+		t.Fatalf("stale session kept: key %v %v", auth.Load(), err)
+	}
+}

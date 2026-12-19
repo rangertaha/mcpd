@@ -36,6 +36,7 @@ type Sessions struct {
 	connecting map[string]chan struct{} // closed when the connect attempt ends
 	used       map[string]time.Time
 	inflight   map[string]int
+	gen        map[string]uint64 // bumped by Reset: older connects are stale
 	stop       chan struct{}
 	closed     bool
 
@@ -45,7 +46,7 @@ type Sessions struct {
 
 // NewSessions returns a session pool. get looks up an installed plugin.
 func NewSessions(v *Vault, get func(context.Context, string) (store.Plugin, error)) *Sessions {
-	return &Sessions{vault: v, get: get, sessions: map[string]*mcp.ClientSession{}, connecting: map[string]chan struct{}{},
+	return &Sessions{vault: v, get: get, sessions: map[string]*mcp.ClientSession{}, connecting: map[string]chan struct{}{}, gen: map[string]uint64{},
 		used: map[string]time.Time{}, inflight: map[string]int{}}
 }
 
@@ -152,10 +153,18 @@ func (s *Sessions) session(ctx context.Context, server string) (*mcp.ClientSessi
 		}
 		ch := make(chan struct{})
 		s.connecting[server] = ch
+		gen := s.gen[server]
 		s.mu.Unlock()
 		cs, err := s.connect(ctx, server)
 		s.mu.Lock()
 		delete(s.connecting, server)
+		if err == nil && !s.closed && s.gen[server] != gen {
+			// Reset while connecting: the settings it used are stale.
+			s.mu.Unlock()
+			close(ch)
+			cs.Close()
+			continue
+		}
 		if err == nil {
 			if s.closed {
 				cs.Close()
@@ -335,7 +344,12 @@ func broken(err error) bool {
 
 // Reset closes a server's session so the next call reconnects, for
 // example after its plugin settings change.
-func (s *Sessions) Reset(server string) { s.drop(server, nil) }
+func (s *Sessions) Reset(server string) {
+	s.mu.Lock()
+	s.gen[server]++
+	s.mu.Unlock()
+	s.drop(server, nil)
+}
 
 // Close closes every session.
 func (s *Sessions) Close() {
