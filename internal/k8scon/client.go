@@ -93,7 +93,7 @@ func unauthorized(err error) bool {
 var clientTTL = 10 * time.Minute
 
 func probeTLS(ctx context.Context, addr, serverName string) ([]*x509.Certificate, error) {
-	d := &tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true, ServerName: serverName}} //nolint:gosec // the certificate is checked against the pin by the caller
+	d := &tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true, ServerName: serverName}} //nolint:gosec // mcpd:pinned: the certificate is checked against the pin by the caller
 	c, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err

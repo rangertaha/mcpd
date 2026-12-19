@@ -96,6 +96,10 @@ var openWorld = map[string]bool{
 	"server_tools": true, "server_call": true,
 }
 
+// tool registers an agent tool: every tool goes through here, which
+// enforces read_only, records metrics and turns errors into results.
+//
+//mcpd:toolwrapper
 func tool[In any](s *mcp.Server, name, desc string, k kind, fn func(context.Context, *mcp.CallToolRequest, In) (any, error)) {
 	names, _ := toolNames.LoadOrStore(s, &sync.Map{})
 	if _, dup := names.(*sync.Map).LoadOrStore(name, true); dup {

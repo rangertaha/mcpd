@@ -68,10 +68,11 @@ cover:
 vet:
 	go vet ./...
 
-## lint: run staticcheck
+## lint: run staticcheck and mcpd's own checks (internal/lint)
 lint:
 	@command -v $(STATICCHECK) >/dev/null 2>&1 || { echo "staticcheck not found. Install: go install honnef.co/go/tools/cmd/staticcheck@latest"; exit 1; }
 	$(STATICCHECK) ./...
+	go run ./internal/lint/mcpdlint ./...
 
 ## fmt: format all Go files
 fmt:

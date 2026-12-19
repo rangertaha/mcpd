@@ -13,7 +13,7 @@ every target.
 
 ```sh
 make build       # bin/mcpd
-make check       # fmt-check, vet, staticcheck, race tests: run before every PR
+make check       # fmt-check, vet, lint (staticcheck + internal/lint), race tests
 make fuzz        # the fuzzers, 30s each (FUZZTIME=2m make fuzz for longer)
 make snapshot    # deb, rpm and archives into dist/, nothing published
 make diagrams    # re-render docs/diagrams/*.svg from docs/diagrams/src/*.dot
@@ -37,6 +37,23 @@ pre-push hook refuses:
 - code that fails `make check`, or `make fuzz` unless you push with `FAST=1`.
   The race tests always run. The checks run on exactly the commits being
   pushed, in a temporary worktree.
+
+### Lint rules
+
+`make lint` also runs `internal/lint`, checks for mistakes that came back
+more than once:
+
+- in `internal/cli`, results reach stdout only through the `--json`-aware
+  printers (functions marked `//mcpd:stdout`, such as `g.done`);
+- in `internal/server`, every agent tool is registered through `tool`, which
+  enforces read-only mode;
+- `InsecureSkipVerify` only where a pin check replaces verification, marked
+  `mcpd:pinned`;
+- the CLI and the MCP server call `internal/app`, not the store, engine and
+  other core packages directly. Calls that remain are listed in
+  `internal/lint/boundary_allowlist.txt`. That list is edited by hand and only
+  ever shrinks: lower or delete an entry when you move a call into `app`, and
+  never add one.
 
 ## Branches and pull requests
 
