@@ -248,6 +248,9 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 		nr.Action = store.ActionDelete
 		return err
 	}
+	if r.action != ActionPlan {
+		stored.Deposed = "" // cleared in the store; a later commit must not write it back
+	}
 	protected := stored.Protected || lc.PreventDestroy
 	typeChange := ""
 	var typeOld *replaceCtx // the object of the old type, replaced below
@@ -817,6 +820,15 @@ func (r *runState) refresh(ctx context.Context, s store.Resource) (err error) {
 	c := store.Change{Run: r.run, Plan: r.plan, Address: s.Address, Action: store.ActionRead, Status: StatusOK,
 		Before: store.JSON(s.View), Output: nr.Diagnostics}
 	if rr.State.IsNull() {
+		if s.Deposed != "" {
+			// The row also tracks the object a create_before_destroy
+			// replaced: dropping it would leave that object untracked.
+			// The next apply deletes it, then creates this one again.
+			nr.Diagnostics = joinLines(nr.Diagnostics, "the object no longer exists; kept in state until the object it replaced is deleted (next apply)")
+			c.Output = nr.Diagnostics
+			_, err := r.addChange(ctx, c)
+			return err
+		}
 		nr.Diagnostics = joinLines(nr.Diagnostics, "the object no longer exists; removed from state")
 		c.Output = nr.Diagnostics
 		return r.commit(ctx, s.Address, nil, c)

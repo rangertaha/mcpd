@@ -910,12 +910,55 @@ func TestCreateBeforeDestroyDeposed(t *testing.T) {
 	if err := st.PutResource(ctx, r); err != nil {
 		t.Fatal(err)
 	}
+	// Changed outside: the refresh before planning records new state with
+	// nothing to apply, which must not write the cleared note back.
+	if err := os.WriteFile(f2, []byte("new, edited"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	mustApply(t, e, "d")
 	if _, err := os.Stat(f1); !os.IsNotExist(err) {
 		t.Fatalf("deposed object not deleted: %v", err)
 	}
 	if r, _ := st.GetResource(ctx, "d", "resource.b"); r.Deposed != "" || !strings.Contains(r.State, f2) {
 		t.Fatalf("after cleanup: %+v", r)
+	}
+}
+
+// A refresh that finds the replacement gone keeps the row while it still
+// tracks the object create_before_destroy replaced; the next apply
+// deletes that object and creates the replacement again.
+func TestRefreshKeepsDeposed(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	dir := t.TempDir()
+	f1, f2 := filepath.Join(dir, "f1"), filepath.Join(dir, "f2")
+	lc := map[string]any{"create_before_destroy": true}
+	put(t, st, "d", lcSpec(t, map[string]map[string]any{"b": file(f1, "sticky", lc)}))
+	mustApply(t, e, "d")
+	put(t, st, "d", lcSpec(t, map[string]map[string]any{"b": file(f2, "new", lc)}))
+	if rep, _ := e.Execute(ctx, "d", Options{Action: ActionApply}); rep == nil || rep.Status != StatusFailed {
+		t.Fatalf("old delete should fail: %+v", rep)
+	}
+	if err := os.Remove(f2); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := e.Execute(ctx, "d", Options{Action: ActionRefresh}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("refresh: %v %+v", err, rep)
+	}
+	r, err := st.GetResource(ctx, "d", "resource.b")
+	if err != nil || !strings.Contains(r.Deposed, f1) {
+		t.Fatalf("refresh dropped the deposed object: %v %+v", err, r)
+	}
+	r.Deposed = strings.ReplaceAll(r.Deposed, "sticky", "loose")
+	if err := st.PutResource(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	mustApply(t, e, "d")
+	if _, err := os.Stat(f1); !os.IsNotExist(err) {
+		t.Fatalf("deposed object not deleted: %v", err)
+	}
+	if _, err := os.Stat(f2); err != nil {
+		t.Fatalf("replacement not created again: %v", err)
 	}
 }
 
