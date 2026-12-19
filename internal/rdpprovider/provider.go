@@ -268,6 +268,16 @@ func endpoint(v cty.Value) string {
 	return t.Host
 }
 
+// knownAttrs reports whether every named attribute of v is known.
+func knownAttrs(v cty.Value, names ...string) bool {
+	for _, n := range names {
+		if !v.GetAttr(n).IsWhollyKnown() {
+			return false
+		}
+	}
+	return true
+}
+
 // keepPin carries a pin from prior state while the endpoint is the same.
 func keepPin(prior, config cty.Value, pin string, endpointAttrs ...string) cty.Value {
 	v := config.GetAttr(pin)
@@ -316,6 +326,19 @@ func (p *Provider) Plan(_ context.Context, typ string, prior, config cty.Value, 
 		}
 		if !on(config.GetAttr("winrm")) || isTrue(config.GetAttr("winrm_http")) {
 			vals["winrm_cert_pin"] = config.GetAttr("winrm_cert_pin")
+		}
+		// What apply will record, when it can be known now: a host whose
+		// connection settings and pin are known keeps a known connection,
+		// so its rdp_exec and rdp_file are not planned for replacement
+		// (only a pin still to be learned on first contact is unknown).
+		planned := setComputed(config, vals)
+		if knownAttrs(planned, "host", "user", "domain") {
+			vals["id"] = cty.StringVal(hostID(targetOf(planned)))
+		}
+		if !on(config.GetAttr("winrm")) {
+			vals["connection"] = cty.NullVal(wincon.Type)
+		} else if knownAttrs(planned, "host", "winrm_port", "user", "domain", "password_secret", "winrm_http", "winrm_auth", "winrm_cert_pin", "insecure", "timeout") {
+			vals["connection"] = targetOf(planned).Value()
 		}
 		if !prior.IsNull() {
 			same := true

@@ -160,6 +160,16 @@ func (p *Provider) block(typ string) (*tfplugin.Block, error) {
 	return s.Block, nil
 }
 
+// connKnown reports whether every connection setting in v is known.
+func connKnown(v cty.Value) bool {
+	for name := range connect.Type.AttributeTypes() {
+		if v.Type().HasAttribute(name) && !v.GetAttr(name).IsWhollyKnown() {
+			return false
+		}
+	}
+	return true
+}
+
 // targetOf reads a connection from an ssh_host config or a connection attribute.
 func targetOf(v cty.Value) (connect.Target, error) {
 	m := map[string]cty.Value{}
@@ -296,6 +306,16 @@ func (p *Provider) Plan(_ context.Context, typ string, prior, config cty.Value, 
 			bk = cty.UnknownVal(cty.String)
 		}
 		vals["bastion_host_key"] = bk
+		// What apply will record, when it can be known now: with the host
+		// (and bastion) key pinned and the settings known, the connection
+		// is known, so its ssh_exec and ssh_file are not planned for
+		// replacement on a change that keeps the endpoint.
+		planned := setComputed(config, vals)
+		if !hk.IsNull() && connKnown(planned) {
+			if t, err := targetOf(planned); err == nil {
+				vals["id"], vals["connection"] = cty.StringVal(t.String()), t.Value()
+			}
+		}
 		if !prior.IsNull() {
 			same := true
 			for k := range hostAttrs() {

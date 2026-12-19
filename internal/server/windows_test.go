@@ -1,12 +1,15 @@
 package server
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/rangertaha/mcpd/internal/connect/sshtest"
+	"github.com/rangertaha/mcpd/internal/engine"
+	"github.com/rangertaha/mcpd/internal/store"
 	"github.com/rangertaha/mcpd/internal/wincon/wintest"
 )
 
@@ -130,5 +133,76 @@ func TestAgentWindowsHosts(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "destroyed")); err != nil {
 		t.Fatal("destroy_command did not run")
+	}
+}
+
+// Changing an rdp_host setting that keeps its endpoint (a rotated
+// password secret) previews its rdp_exec as it will apply, so an apply
+// held to the preview does not stop halfway.
+func TestWindowsHostChangeKeepsDependents(t *testing.T) {
+	if wintest.PwshPath() == "" {
+		t.Skip("pwsh not installed")
+	}
+	c, a := start(t)
+	ctx := context.Background()
+	rdp := wintest.NewRDP(t)
+	wr := wintest.NewWinRM(t, "admin", "s3cret")
+	host, port := wr.Addr()
+	c.ok("secret_set", map[string]any{"name": "rdp/pw1", "value": "s3cret"})
+	c.ok("secret_set", map[string]any{"name": "rdp/pw2", "value": "s3cret"})
+	spec := func(secret string) map[string]any {
+		return map[string]any{"resources": map[string]any{
+			"win": map[string]any{"type": "rdp_host", "config": map[string]any{"host": host, "port": rdp.Port(), "user": "admin",
+				"password_secret": secret, "winrm_port": port, "winrm_auth": "basic"}},
+			"svc": map[string]any{"type": "rdp_exec", "config": map[string]any{"connection": "${resource.win.connection}", "command": "echo 1", "shell": "cmd"}},
+		}}
+	}
+	c.ok("plan_run", map[string]any{"name": "h", "spec": spec("pw1"), "action": "apply"})
+	c.ok("plan_update", map[string]any{"name": "h", "spec": spec("pw2")})
+	rep, err := a.Engine.Execute(ctx, "h", engine.Options{Action: engine.ActionPlan})
+	if err != nil || rep.Status != engine.StatusOK {
+		t.Fatalf("plan: %v %+v", err, rep)
+	}
+	expect := map[string]string{}
+	for _, n := range rep.Nodes {
+		expect[n.Address] = n.Action
+	}
+	if expect["resource.svc"] == store.ActionReplace {
+		t.Fatalf("preview replaces the exec: %v", expect)
+	}
+	if rep, err := a.Engine.Execute(ctx, "h", engine.Options{Action: engine.ActionApply, Expect: expect}); err != nil || rep.Status != engine.StatusOK {
+		t.Fatalf("apply held to the preview: %v %+v", err, rep)
+	}
+}
+
+// The same for an ssh_host: a setting that keeps the endpoint (a rotated
+// key secret) leaves its ssh_exec as it will apply.
+func TestSSHHostChangeKeepsDependents(t *testing.T) {
+	c, a := start(t)
+	ctx := context.Background()
+	srv := sshtest.Start(t)
+	c.ok("secret_set", map[string]any{"name": "ssh/k1", "value": srv.PrivateKey})
+	c.ok("secret_set", map[string]any{"name": "ssh/k2", "value": srv.PrivateKey})
+	spec := func(secret string) map[string]any {
+		return map[string]any{"resources": map[string]any{
+			"web": map[string]any{"type": "ssh_host", "config": map[string]any{"host": srv.Host, "port": srv.Port, "user": srv.User, "private_key_secret": secret}},
+			"run": map[string]any{"type": "ssh_exec", "config": map[string]any{"connection": "${resource.web.connection}", "command": "echo 1"}},
+		}}
+	}
+	c.ok("plan_run", map[string]any{"name": "s", "spec": spec("k1"), "action": "apply"})
+	c.ok("plan_update", map[string]any{"name": "s", "spec": spec("k2")})
+	rep, err := a.Engine.Execute(ctx, "s", engine.Options{Action: engine.ActionPlan})
+	if err != nil || rep.Status != engine.StatusOK {
+		t.Fatalf("plan: %v %+v", err, rep)
+	}
+	expect := map[string]string{}
+	for _, n := range rep.Nodes {
+		expect[n.Address] = n.Action
+	}
+	if expect["resource.run"] == store.ActionReplace {
+		t.Fatalf("preview replaces the exec: %v", expect)
+	}
+	if rep, err := a.Engine.Execute(ctx, "s", engine.Options{Action: engine.ActionApply, Expect: expect}); err != nil || rep.Status != engine.StatusOK {
+		t.Fatalf("apply held to the preview: %v %+v", err, rep)
 	}
 }
