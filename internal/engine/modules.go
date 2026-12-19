@@ -101,7 +101,16 @@ func expand(ctx context.Context, s *Spec, load Loader, stack []string) (*Spec, e
 				if v == nil {
 					return nil, true, nil
 				}
-				return v, true, nil
+				in := child.Inputs[r.Name]
+				x := moduleExpr{V: v, Sensitive: in.Sensitive}
+				if len(refsIn(v)) > 0 {
+					// Checked when the reference has a value.
+					x.Checks, x.Whole = []inputCheck{{In: in, Name: name + "." + r.Name, V: v}}, true
+				}
+				if !x.Sensitive && len(x.Checks) == 0 {
+					return v, true, nil
+				}
+				return x, true, nil
 			}
 			return nil, false, nil
 		}
@@ -162,6 +171,9 @@ func expand(ctx context.Context, s *Spec, load Loader, stack []string) (*Spec, e
 		for o, ov := range child.Outputs {
 			if outputs[name][o], err = rw(ov.Value); err != nil {
 				return nil, fmt.Errorf("module %s output %s: %w", name, o, err)
+			}
+			if ov.Sensitive {
+				outputs[name][o] = sensitive(outputs[name][o])
 			}
 		}
 		out.Context = mergeContext(out.Context, child.Context)
@@ -295,6 +307,20 @@ func mergeContext(a, b []ContextUse) []ContextUse {
 // inside a longer string is replaced by its text.
 func substitute(v any, f func(Ref) (any, bool, error)) (any, error) {
 	switch x := v.(type) {
+	case moduleExpr:
+		r, err := substitute(x.V, f)
+		if err != nil {
+			return nil, err
+		}
+		checks := make([]inputCheck, len(x.Checks))
+		for i, c := range x.Checks {
+			if c.V, err = substitute(c.V, f); err != nil {
+				return nil, err
+			}
+			checks[i] = c
+		}
+		x.Checks = checks
+		return x.rewrap(r), nil
 	case string:
 		return substString(x, f)
 	case map[string]any:
@@ -349,6 +375,8 @@ func substString(s string, f func(Ref) (any, bool, error)) (any, error) {
 	}
 	var b strings.Builder
 	last := 0
+	secret := false
+	var checks []inputCheck
 	for _, m := range ms {
 		b.WriteString(s[last:m[0]])
 		last = m[1]
@@ -369,6 +397,11 @@ func substString(s string, f func(Ref) (any, bool, error)) (any, error) {
 				return nil, fmt.Errorf("${%s}: %w", r, err)
 			}
 		}
+		if sv, ok := v.(moduleExpr); ok {
+			v = sv.V
+			secret = secret || sv.Sensitive
+			checks = append(checks, sv.Checks...)
+		}
 		t, err := asText(v)
 		if err != nil {
 			return nil, fmt.Errorf("${%s}: %w", r, err)
@@ -376,6 +409,9 @@ func substString(s string, f func(Ref) (any, bool, error)) (any, error) {
 		b.WriteString(t)
 	}
 	b.WriteString(s[last:])
+	if secret || len(checks) > 0 {
+		return moduleExpr{V: b.String(), Sensitive: secret, Checks: checks}, nil
+	}
 	return b.String(), nil
 }
 
@@ -386,6 +422,14 @@ func navigate(v any, path []string) (any, bool, error) {
 		return v, true, nil
 	}
 	switch x := v.(type) {
+	case moduleExpr:
+		// Into part of an input: the input's checks still apply to the
+		// whole value, but the result is just this part.
+		nv, ok, err := navigate(x.V, path)
+		if nv == nil || (!x.Sensitive && len(x.Checks) == 0) {
+			return nv, ok, err
+		}
+		return moduleExpr{V: nv, Sensitive: x.Sensitive, Checks: x.Checks}, ok, err
 	case map[string]any:
 		e, ok := x[path[0]]
 		if !ok {

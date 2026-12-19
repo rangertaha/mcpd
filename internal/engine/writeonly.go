@@ -45,6 +45,8 @@ func literal(v any) bool {
 	switch x := v.(type) {
 	case nil:
 		return false
+	case moduleExpr:
+		return literal(x.V)
 	case string:
 		return !strings.Contains(x, "${")
 	case []any:

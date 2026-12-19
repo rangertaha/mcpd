@@ -125,6 +125,12 @@ func (in *Input) Value(v any) (cty.Value, error) {
 	if err != nil {
 		return cty.NilVal, err
 	}
+	return in.Convert(cv)
+}
+
+// Convert converts a value to the input's type and validates it. Unknown
+// values (known only after apply) are converted but not validated.
+func (in *Input) Convert(cv cty.Value) (cty.Value, error) {
 	ty, err := ParseType(in.Type)
 	if err != nil {
 		return cty.NilVal, err
@@ -139,6 +145,9 @@ func (in *Input) Value(v any) (cty.Value, error) {
 			return cty.NilVal, errors.New("is required")
 		}
 		return cv, nil
+	}
+	if !cv.IsWhollyKnown() {
+		return cv, nil // known after apply: checked then
 	}
 	if len(in.Enum) > 0 {
 		ok := false
@@ -186,6 +195,8 @@ func (in *Input) Value(v any) (cty.Value, error) {
 // UseNumber) into json.Number so FromJSONValue keeps precision.
 func normalizeJSON(v any) any {
 	switch x := v.(type) {
+	case moduleExpr:
+		return x.rewrap(normalizeJSON(x.V))
 	case float64:
 		return json.Number(new(big.Float).SetFloat64(x).Text('g', -1))
 	case int:

@@ -163,3 +163,59 @@ func TestModuleErrors(t *testing.T) {
 		}
 	}
 }
+
+// Sensitivity survives module boundaries, and inputs fed by references
+// are type-checked once the reference has a value.
+func TestModuleSensitivityAndTypes(t *testing.T) {
+	e, st, _ := setup(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	put(t, st, "secretfile", `{
+	  "inputs": {"path": {"type": "string"}, "pw": {"type": "string", "sensitive": true}},
+	  "resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "${var.path}", "content": "pw=${var.pw}"}}},
+	  "outputs": {"content": {"value": "${resource.f.content}", "sensitive": true}, "id": "${resource.f.id}"}
+	}`)
+	put(t, st, "parent", fmt.Sprintf(`{
+	  "modules": {"m": {"plan": "secretfile", "inputs": {"path": %q, "pw": "hunter2"}}},
+	  "outputs": {"leak": "${module.m.content}", "id": "${module.m.id}"}
+	}`, filepath.Join(dir, "f")))
+	rep, err := e.Execute(ctx, "parent", Options{Action: ActionApply})
+	if err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	if rep.Outputs["leak"] != "(sensitive)" || rep.Outputs["id"] == "(sensitive)" {
+		t.Fatalf("outputs %v", rep.Outputs)
+	}
+	// The input reached the node as sensitive: its content is masked in
+	// the report, history and state view. (written is computed by the
+	// provider, which decides its own sensitivity, as in Terraform.)
+	after, _ := rep.Nodes[0].After.(map[string]any)
+	if after["content"] != "(sensitive)" {
+		t.Fatalf("node view: %v", after)
+	}
+	changes, _ := st.Changes(ctx, store.ChangeFilter{Plan: "parent"})
+	views, _ := st.Views(ctx, "parent")
+	for _, x := range []any{changes, views} {
+		b, _ := json.Marshal(x)
+		if strings.Contains(string(b), `"content":"pw=hunter2"`) {
+			t.Fatalf("history or state view shows the secret: %s", b)
+		}
+	}
+	if got := read(t, filepath.Join(dir, "f")); got != "pw=hunter2" {
+		t.Fatalf("file %q", got)
+	}
+
+	// A number input fed a non-number reference fails when evaluated.
+	put(t, st, "numbered", `{
+	  "inputs": {"path": {"type": "string"}, "n": {"type": "number"}},
+	  "resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "${var.path}", "content": "n=${var.n}"}}}
+	}`)
+	put(t, st, "typed", fmt.Sprintf(`{
+	  "resources": {"src": {"type": "mcpdtest_file", "config": {"filename": %q, "content": "not a number"}}},
+	  "modules": {"m": {"plan": "numbered", "inputs": {"path": %q, "n": "${resource.src.content}"}}}
+	}`, filepath.Join(dir, "src"), filepath.Join(dir, "n")))
+	rep, _ = e.Execute(ctx, "typed", Options{Action: ActionApply})
+	if rep == nil || rep.Status == StatusOK || !strings.Contains(fmt.Sprint(rep), "input m.n") {
+		t.Fatalf("bad reference type accepted: %+v", rep)
+	}
+}

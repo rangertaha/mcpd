@@ -85,6 +85,11 @@ func badRefs(v any) []error {
 
 func walkStrings(v any, f func(string)) {
 	switch x := v.(type) {
+	case moduleExpr:
+		walkStrings(x.V, f)
+		for _, c := range x.Checks {
+			walkStrings(c.V, f) // a check depends on what it checks
+		}
 	case string:
 		f(x)
 	case map[string]any:
@@ -124,6 +129,8 @@ func Eval(v any, resolve Resolver) (cty.Value, error) {
 		return cty.NumberIntVal(x), nil
 	case string:
 		return evalString(x, resolve)
+	case moduleExpr:
+		return x.eval(resolve)
 	case map[string]any:
 		m := map[string]cty.Value{}
 		for k, e := range x {
