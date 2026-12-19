@@ -6,6 +6,8 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,5 +127,87 @@ func TestServeLogsTokenFile(t *testing.T) {
 	}
 	if b, err := os.ReadFile(p); err != nil || len(strings.TrimSpace(string(b))) != 64 {
 		t.Fatalf("token file: %q %v", b, err)
+	}
+}
+
+// An agent's open event stream does not hold up shutdown.
+func TestServeShutdownEndsStreams(t *testing.T) {
+	a := openDirs(t, t.TempDir())
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, a, log, "") }()
+	sock := a.Dirs.Socket()
+	for i := 0; !answers(sock); i++ {
+		if i > 300 {
+			t.Fatal("daemon not serving")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	hc := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+	}}}
+	post := func(sid, body string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest("POST", "http://mcpd/mcp", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if sid != "" {
+			req.Header.Set("Mcp-Session-Id", sid)
+		}
+		res, err := hc.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		return res
+	}
+	res := post("", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`)
+	sid := res.Header.Get("Mcp-Session-Id")
+	if sid == "" {
+		t.Fatalf("no session: %s", res.Status)
+	}
+	post(sid, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	req, _ := http.NewRequest("GET", "http://mcpd/mcp", nil)
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Mcp-Session-Id", sid)
+	stream, err := hc.Do(req)
+	if err != nil || stream.StatusCode != http.StatusOK {
+		t.Fatalf("stream: %v %v", err, stream)
+	}
+	defer stream.Body.Close()
+	start := time.Now()
+	stop()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown waited for the event stream")
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("shutdown took %v", d)
+	}
+}
+
+// The bearer scheme is case-insensitive; the token is not.
+func TestBearerScheme(t *testing.T) {
+	h := bearer("0123456789abcdef", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	for auth, want := range map[string]int{
+		"Bearer 0123456789abcdef": 200, "bearer 0123456789abcdef": 200, "BEARER 0123456789abcdef": 200,
+		"Bearer  0123456789abcdef": 200, "Bearer 0123456789ABCDEF": 401, "Basic 0123456789abcdef": 401,
+		"Bearer": 401, "": 401, "Bearer 0123456789abcde": 401, "0123456789abcdef": 401,
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/mcp", nil)
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("%q: %d, want %d", auth, rec.Code, want)
+		}
 	}
 }

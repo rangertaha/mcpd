@@ -78,7 +78,8 @@ func serve(ctx context.Context, a *app.App, log *slog.Logger, listen string) err
 	srv := server.New(a)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Logger: log, SessionTimeout: time.Hour})
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", handler)
+	stopping := make(chan struct{})
+	mux.Handle("/mcp", streamsEnd(stopping, handler))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
 
 	var servers []*http.Server
@@ -165,6 +166,7 @@ func serve(ctx context.Context, a *app.App, log *slog.Logger, listen string) err
 	}
 	_, _ = daemon.SdNotify(false, daemon.SdNotifyStopping)
 	log.Info("shutting down")
+	close(stopping) // end agents' event streams; other requests get the grace period
 	sctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	for _, s := range servers {
@@ -174,14 +176,38 @@ func serve(ctx context.Context, a *app.App, log *slog.Logger, listen string) err
 	return nil
 }
 
+// streamsEnd ends GET requests (an agent's event stream, which stays
+// open while it is connected) when stopping closes, so shutdown does
+// not wait for them; requests doing work keep the grace period.
+func streamsEnd(stopping <-chan struct{}, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			next.ServeHTTP(w, r)
+			return
+		}
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		go func() {
+			select {
+			case <-stopping:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 func bearer(token string, next http.Handler) http.Handler {
-	want := []byte("Bearer " + token)
+	want := []byte(token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/healthz" {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
+		// The scheme is case-insensitive (RFC 7235); the token is not.
+		scheme, got, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+		if !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare([]byte(strings.TrimLeft(got, " ")), want) != 1 {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="mcpd"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
