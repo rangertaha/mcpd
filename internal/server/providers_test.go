@@ -73,9 +73,12 @@ func TestAgentProviderTools(t *testing.T) {
 		t.Fatalf("update: %q", b)
 	}
 	g := filepath.Join(dir, "moved.txt")
-	ref := c.ok("resource_update", map[string]any{"provider": "mcpdtest", "type": "file", "name": "web", "attributes": map[string]any{"filename": g}})
-	if ref["refused"] == nil {
-		t.Fatalf("replace not refused: %v", ref)
+	// Refused as a tool error, so an agent loop does not take it as done.
+	if res, isErr := c.call("resource_update", map[string]any{"provider": "mcpdtest", "type": "file", "name": "web", "attributes": map[string]any{"filename": g}}); !isErr || !strings.Contains(res, "allow_replace") {
+		t.Fatalf("replace not refused as an error: %v %s", isErr, res)
+	}
+	if _, err := os.Stat(g); err == nil {
+		t.Fatal("refused update was applied")
 	}
 	c.ok("resource_update", map[string]any{"provider": "mcpdtest", "type": "file", "name": "web", "attributes": map[string]any{"filename": g}, "allow_replace": true})
 	if b, _ := os.ReadFile(g); string(b) != "two" {

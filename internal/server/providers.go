@@ -242,7 +242,8 @@ func (h *handlers) registerProviders(s *mcp.Server) {
 			}
 			if app.Replaces(ch.Report) && verb == "update" && !in.AllowReplace {
 				_ = ch.Cancel(ctx)
-				return map[string]any{"refused": "this update replaces the resource (destroys and recreates it); call again with allow_replace=true to proceed", "plan": ch.Report}, nil
+				// An error, so an agent loop cannot take it as applied.
+				return nil, fmt.Errorf("refused: this update replaces the resource (destroys and recreates it); nothing was changed. Call again with allow_replace=true to proceed (plan: %s)", ch.Report.Summary)
 			}
 			if !lcChange && noChanges(ch.Report) {
 				_ = ch.Cancel(ctx)
