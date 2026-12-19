@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -169,5 +170,74 @@ func TestSFTPStartNoLeak(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	if n := runtime.NumGoroutine(); n > before+10 {
 		t.Fatalf("goroutines grew from %d to %d over 30 starts", before, n)
+	}
+}
+
+// An abandoned upload never moves into place: a retry that succeeded
+// meanwhile keeps its content. Until it ends, it keeps the connection in
+// use, so the idle reaper cannot cut it off.
+func TestSFTPAbandonedUpload(t *testing.T) {
+	s := sshtest.Start(t)
+	m, tgt := pinned(t, s)
+	dir := t.TempDir()
+	if _, err := m.Upload(context.Background(), tgt, dir+"/f", []byte("v0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.SFTPStall.Store(true)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := m.Upload(ctx, tgt, dir+"/f", []byte("v1"), 0o600); !errors.Is(err, errAbandoned) {
+		t.Fatalf("stalled upload: %v", err)
+	}
+	busy := func() int {
+		for _, i := range m.List() {
+			return i.Busy
+		}
+		return -1
+	}
+	if b := busy(); b < 1 {
+		t.Fatalf("abandoned upload not holding its connection: busy %d", b)
+	}
+	s.SFTPStall.Store(false)
+	if _, err := m.Upload(context.Background(), tgt, dir+"/f", []byte("v2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for busy() != 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if b := busy(); b != 0 {
+		t.Fatalf("connection still busy: %d", b)
+	}
+	if b, _ := os.ReadFile(dir + "/f"); string(b) != "v2" {
+		t.Fatalf("abandoned upload landed over the retry: %q", b)
+	}
+	if left, _ := filepath.Glob(dir + "/f.mcpd-*"); len(left) > 0 {
+		t.Fatalf("temp files left: %v", left)
+	}
+}
+
+// An abandoned upload is not moved into place even when the server
+// recovers: the caller was told it failed.
+func TestSFTPAbandonedUploadNotCommitted(t *testing.T) {
+	s := sshtest.Start(t)
+	m, tgt := pinned(t, s)
+	dir := t.TempDir()
+	if _, err := m.Upload(context.Background(), tgt, dir+"/f", []byte("v0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.SFTPStall.Store(true)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := m.Upload(ctx, tgt, dir+"/f", []byte("v1"), 0o600); !errors.Is(err, errAbandoned) {
+		t.Fatalf("stalled upload: %v", err)
+	}
+	s.SFTPStall.Store(false)
+	time.Sleep(time.Second)
+	if b, _ := os.ReadFile(dir + "/f"); string(b) != "v0" {
+		t.Fatalf("abandoned upload committed: %q", b)
+	}
+	if left, _ := filepath.Glob(dir + "/f.mcpd-*"); len(left) > 0 {
+		t.Fatalf("temp files left: %v", left)
 	}
 }

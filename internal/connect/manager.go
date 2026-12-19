@@ -533,12 +533,14 @@ var errUnresponsive = errors.New("the server stopped answering")
 var sftpProbe = 15 * time.Second
 
 // sftpDo runs fn with the connection's SFTP client, which other calls
-// share. If ctx ends, only this call stops waiting: fn runs on, so its
-// own cleanup still happens. If fn outlasts sftpOp and the server no
+// share. If ctx ends, only this call stops waiting: fn's own context
+// ends, so it stops before committing anything (an upload never moves
+// into place) and cleans up; it keeps the connection in use until it
+// returns, so the idle reaper does not cut it off. If fn outlasts sftpOp and the server no
 // longer answers a quick request, the client is closed and dropped,
 // which ends fn's blocked calls; the next operation starts a new one. A
 // server that still answers is only slow, and is left to finish.
-func sftpDo[T any](ctx context.Context, c *conn, fn func(*sftp.Client) (T, error)) (T, error) {
+func sftpDo[T any](ctx context.Context, m *Manager, c *conn, fn func(context.Context, *sftp.Client) (T, error)) (T, error) {
 	var zero T
 	sc, err := c.sftpClient(ctx)
 	if err != nil {
@@ -548,9 +550,13 @@ func sftpDo[T any](ctx context.Context, c *conn, fn func(*sftp.Client) (T, error
 		v   T
 		err error
 	}
+	opCtx, abandon := context.WithCancel(context.WithoutCancel(ctx))
+	release := m.hold(c)
 	done := make(chan result, 1)
 	go func() {
-		v, err := fn(sc)
+		defer release()
+		defer abandon()
+		v, err := fn(opCtx, sc)
 		done <- result{v, err}
 	}()
 	out := make(chan result, 1)
@@ -578,8 +584,30 @@ func sftpDo[T any](ctx context.Context, c *conn, fn func(*sftp.Client) (T, error
 	case r := <-out:
 		return r.v, r.err
 	case <-ctx.Done():
+		abandon()
 		return zero, fmt.Errorf("file operation on %s: %w: %w", c.target, ctx.Err(), errAbandoned)
 	}
+}
+
+// hold marks c in use until the returned func is called.
+func (m *Manager) hold(c *conn) func() {
+	m.mu.Lock()
+	c.busy++
+	m.mu.Unlock()
+	return m.releaser(c)
+}
+
+// ctxReader fails reads once ctx ends, so an abandoned transfer stops.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r ctxReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
 }
 
 // answers says whether the server replies to a cheap request in time.
@@ -802,7 +830,7 @@ func (m *Manager) upload(ctx context.Context, t Target, path string, content []b
 	}
 	defer release()
 	tmp := fmt.Sprintf("%s.mcpd-%s", path, nonce())
-	fi, err := sftpDo(ctx, c, func(sc *sftp.Client) (*FileInfo, error) {
+	fi, err := sftpDo(ctx, m, c, func(ctx context.Context, sc *sftp.Client) (*FileInfo, error) {
 		f, err := sc.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 		if err != nil {
 			return nil, fmt.Errorf("%s:%s: %w", t, tmp, err)
@@ -814,12 +842,19 @@ func (m *Manager) upload(ctx context.Context, t Target, path string, content []b
 			_ = sc.Remove(tmp)
 			return nil, fmt.Errorf("chmod %s:%s: %w", t, path, err)
 		}
-		if _, err := f.Write(content); err != nil {
+		// In chunks, so an abandoned upload stops early.
+		if _, err := io.Copy(f, ctxReader{ctx, bytes.NewReader(content)}); err != nil {
 			f.Close()
 			_ = sc.Remove(tmp)
 			return nil, fmt.Errorf("write %s:%s: %w", t, path, err)
 		}
 		if err := f.Close(); err != nil {
+			_ = sc.Remove(tmp)
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			// Abandoned: never move into place, where it could overwrite
+			// a newer upload made since.
 			_ = sc.Remove(tmp)
 			return nil, err
 		}
@@ -854,7 +889,7 @@ func (m *Manager) download(ctx context.Context, t Target, path string, max int64
 		return nil, nil, err
 	}
 	defer release()
-	r, err := sftpDo(ctx, c, func(sc *sftp.Client) (downloaded, error) {
+	r, err := sftpDo(ctx, m, c, func(ctx context.Context, sc *sftp.Client) (downloaded, error) {
 		st, err := sc.Stat(path)
 		if err != nil {
 			return downloaded{}, fmt.Errorf("%s:%s: %w", t, path, err)
@@ -870,7 +905,7 @@ func (m *Manager) download(ctx context.Context, t Target, path string, max int64
 			return downloaded{}, fmt.Errorf("%s:%s: %w", t, path, err)
 		}
 		defer f.Close()
-		b, err := io.ReadAll(io.LimitReader(f, max+1))
+		b, err := io.ReadAll(io.LimitReader(ctxReader{ctx, f}, max+1))
 		if err != nil {
 			return downloaded{}, err
 		}
@@ -889,7 +924,7 @@ func (m *Manager) Stat(ctx context.Context, t Target, path string) (*FileInfo, e
 		return nil, err
 	}
 	defer release()
-	return sftpDo(ctx, c, func(sc *sftp.Client) (*FileInfo, error) {
+	return sftpDo(ctx, m, c, func(_ context.Context, sc *sftp.Client) (*FileInfo, error) {
 		st, err := sc.Stat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -908,7 +943,10 @@ func (m *Manager) Remove(ctx context.Context, t Target, path string) error {
 		return err
 	}
 	defer release()
-	_, err = sftpDo(ctx, c, func(sc *sftp.Client) (struct{}, error) {
+	_, err = sftpDo(ctx, m, c, func(ctx context.Context, sc *sftp.Client) (struct{}, error) {
+		if err := ctx.Err(); err != nil {
+			return struct{}{}, err
+		}
 		if err := sc.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return struct{}{}, fmt.Errorf("%s:%s: %w", t, path, err)
 		}
