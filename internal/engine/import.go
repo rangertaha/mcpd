@@ -181,7 +181,9 @@ func (e *Engine) trackedAt(ctx context.Context, spec *Spec, plan string, n *Node
 		var st struct {
 			ID any `json:"id"`
 		}
-		if json.Unmarshal([]byte(r.State), &st) != nil || st.ID == nil || fmt.Sprint(st.ID) != id {
+		d := json.NewDecoder(strings.NewReader(r.State))
+		d.UseNumber() // a numeric id keeps every digit
+		if d.Decode(&st) != nil || st.ID == nil || fmt.Sprint(st.ID) != id {
 			continue
 		}
 		if r.Plugin != key && declared(spec, r.Plugin) && !sameConfig(spec, r.Plugin, key) {

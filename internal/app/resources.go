@@ -554,11 +554,15 @@ func (a *App) ResourceImport(ctx context.Context, r ResourceRequest, cat *catalo
 	if err != nil {
 		return rep, err
 	}
+	// Values as the provider holds them: numbers keep every digit, and
+	// text such as a script's ${HOSTNAME} stays text, not a reference.
 	var st map[string]any
-	if err := json.Unmarshal([]byte(res.State), &st); err != nil {
+	d := json.NewDecoder(strings.NewReader(res.State))
+	d.UseNumber()
+	if err := d.Decode(&st); err != nil {
 		return rep, err
 	}
-	attrs := catalog.Settable(cat.Resource, st)
+	attrs, _ := catalog.LiteralDeep(catalog.Settable(cat.Resource, st)).(map[string]any)
 	for k, v := range r.Attrs {
 		attrs[k] = v
 	}

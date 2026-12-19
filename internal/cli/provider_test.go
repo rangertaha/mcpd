@@ -206,3 +206,19 @@ func TestOutputFormatChecked(t *testing.T) {
 	}
 	e.ok("", "p", "mcpdtest", "file", "list", "-o", "text")
 }
+
+// Importing an object whose text holds ${...} keeps it as text: the
+// next update has nothing to change instead of failing on a reference.
+func TestImportLiteralDollarBrace(t *testing.T) {
+	e := newEnv(t)
+	e.ok("", "plugin", "install", buildTestProvider(t), "--name", "mcpdtest")
+	imp := filepath.Join(t.TempDir(), "init.sh")
+	os.WriteFile(imp, []byte("echo ${HOSTNAME} ${resource.x.id}"), 0o644)
+	e.ok("", "p", "mcpdtest", "file", "import", "--ref", "i", "--id", imp)
+	if out := e.ok("", "p", "mcpdtest", "file", "update", "--ref", "i", "--yes"); !strings.Contains(out, "No changes") {
+		t.Fatalf("after import: %s", out)
+	}
+	if b, _ := os.ReadFile(imp); string(b) != "echo ${HOSTNAME} ${resource.x.id}" {
+		t.Fatalf("file changed: %q", b)
+	}
+}

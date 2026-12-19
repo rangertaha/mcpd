@@ -437,3 +437,21 @@ func scalarValue(kind, s string) (any, error) {
 // (a shell script's ${HOME}, a template) is kept as written, never read
 // as a reference. secret://NAME is the only reference a person writes.
 func Literal(s string) string { return strings.ReplaceAll(s, "${", "$${") }
+
+// LiteralDeep applies Literal to every string in a decoded value, such
+// as values read back from state to become configuration.
+func LiteralDeep(v any) any {
+	switch x := v.(type) {
+	case string:
+		return Literal(x)
+	case map[string]any:
+		for k, e := range x {
+			x[k] = LiteralDeep(e)
+		}
+	case []any:
+		for i, e := range x {
+			x[i] = LiteralDeep(e)
+		}
+	}
+	return v
+}
