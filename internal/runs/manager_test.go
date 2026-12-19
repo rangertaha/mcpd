@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"strings"
 	"context"
 	"errors"
 	"sync"
@@ -126,6 +127,17 @@ func TestNoQueueCancelAndLookup(t *testing.T) {
 	rep, err := m.Wait(context.Background(), j1.ID)
 	if err != nil || rep.Status != engine.StatusCancelled {
 		t.Fatalf("cancel running: %v %+v", err, rep)
+	}
+	// Finished: cancelling again says nothing was cancelled. Run ids take
+	// the r prefix, as run_get does.
+	if s, _, err := m.Get("r1"); err != nil || s.ID != j1.ID {
+		t.Fatalf("lookup by r1: %+v %v", s, err)
+	}
+	if err := m.Cancel("r1"); err == nil || !strings.Contains(err.Error(), "already finished") {
+		t.Fatalf("cancel finished: %v", err)
+	}
+	if _, _, err := m.Get("1x"); err == nil {
+		t.Fatal("1x read as run 1")
 	}
 	if _, _, err := m.Get("zzz"); err == nil {
 		t.Fatal("unknown job")

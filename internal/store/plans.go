@@ -446,10 +446,19 @@ func hostname() string {
 // ListRuns returns recent runs across plans, newest first, optionally
 // only those with status.
 func (s *Store) ListRuns(ctx context.Context, status string, limit int) ([]Run, error) {
+	return s.FindRuns(ctx, "", status, limit)
+}
+
+// FindRuns lists runs, newest first, of one plan and/or with one status
+// (empty: any), without their logs.
+func (s *Store) FindRuns(ctx context.Context, plan, status string, limit int) ([]Run, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	q := s.with(ctx).Omit("log").Order("id DESC").Limit(limit)
+	if plan != "" {
+		q = q.Where("plan = ?", plan)
+	}
 	if status != "" {
 		q = q.Where("status = ?", status)
 	}

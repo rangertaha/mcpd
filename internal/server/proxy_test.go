@@ -155,3 +155,15 @@ func TestSchemaPage(t *testing.T) {
 		t.Fatal("bad cursor accepted")
 	}
 }
+
+// run_list filters by status within a plan too.
+func TestRunListPlanStatus(t *testing.T) {
+	c, _ := start(t)
+	c.ok("plan_run", map[string]any{"name": "p", "spec": map[string]any{"outputs": map[string]any{"n": 1}}, "action": "plan"})
+	if all := c.ok("run_list", map[string]any{"plan": "p"})["runs"].([]any); len(all) != 1 {
+		t.Fatalf("runs: %v", all)
+	}
+	if failed := c.ok("run_list", map[string]any{"plan": "p", "status": "failed"})["runs"].([]any); len(failed) != 0 {
+		t.Fatalf("status ignored: %v", failed)
+	}
+}

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -201,8 +203,8 @@ func (m *Manager) job(id string) (*Job, error) {
 	if j, ok := m.jobs[id]; ok {
 		return j, nil
 	}
-	var run int64
-	if _, err := fmt.Sscanf(id, "%d", &run); err == nil {
+	// A run id, as run_get takes it: 34 or r34.
+	if run, err := strconv.ParseInt(strings.TrimPrefix(id, "r"), 10, 64); err == nil {
 		if j, ok := m.byRun[run]; ok {
 			return j, nil
 		}
@@ -225,11 +227,21 @@ func snapshot(j *Job) Job {
 	return Job{ID: j.ID, Plan: j.Plan, Action: j.Action, State: j.State, Run: j.Run, Queued: j.Queued, Started: j.Started, Finished: j.Finished, Error: j.Error}
 }
 
-// Cancel cancels a queued or running job.
+// Cancel cancels a queued or running job. A job that has finished is
+// not cancelled, and saying so matters: its apply may have committed.
 func (m *Manager) Cancel(id string) error {
 	j, err := m.job(id)
 	if err != nil {
 		return err
+	}
+	m.mu.Lock()
+	done, status := j.State == Done, ""
+	if j.report != nil {
+		status = " (" + j.report.Status + ")"
+	}
+	m.mu.Unlock()
+	if done {
+		return fmt.Errorf("job %s already finished%s; nothing was cancelled: see run_get", j.ID, status)
 	}
 	j.cancel()
 	return nil

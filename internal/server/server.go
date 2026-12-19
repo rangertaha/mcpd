@@ -524,13 +524,7 @@ func (h *handlers) register(s *mcp.Server) {
 		})
 	tool(s, "run_list", "List runs: jobs in this daemon and recorded runs, newest first.", readOnly,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in runListIn) (any, error) {
-			var runs []store.Run
-			var err error
-			if in.Plan != "" {
-				runs, err = a.Store.Runs(ctx, in.Plan, in.Limit)
-			} else {
-				runs, err = a.Store.ListRuns(ctx, in.Status, in.Limit)
-			}
+			runs, err := a.Store.FindRuns(ctx, in.Plan, in.Status, in.Limit)
 			if err != nil {
 				return nil, err
 			}
