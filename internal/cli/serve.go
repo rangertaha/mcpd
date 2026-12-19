@@ -88,6 +88,9 @@ func serve(ctx context.Context, a *app.App, log *slog.Logger, listen string) err
 	// The lock says whether the socket is ours: only its holder may
 	// remove a leftover socket, and only it removes the socket at
 	// shutdown, so a second serve never takes a live daemon's socket.
+	if err := a.Dirs.EnsureRuntime(); err != nil {
+		return err
+	}
 	sock := a.Dirs.Socket()
 	unlock, err := lockServe(sock + ".lock")
 	if errors.Is(err, errServing) {

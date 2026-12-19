@@ -3,6 +3,7 @@ package paths
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -95,5 +96,64 @@ func TestEnsureReadOnly(t *testing.T) {
 	}
 	if err := d.Ensure(); err != nil {
 		t.Fatalf("read-only loose dir: %v", err)
+	}
+}
+
+// The CLI does not create the runtime directory (only the daemon, which
+// may be another user, needs it); the daemon's keeps group access, so
+// members of its group can reach the socket, and loses the rest.
+func TestEnsureRuntime(t *testing.T) {
+	base := t.TempDir()
+	d := Dirs{Config: base + "/c", State: base + "/s", Cache: base + "/k", Runtime: base + "/r"}
+	if err := d.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(d.Runtime); !os.IsNotExist(err) {
+		t.Fatalf("Ensure created the runtime directory: %v", err)
+	}
+	if err := d.EnsureRuntime(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(d.Runtime, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.EnsureRuntime(); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(d.Runtime); fi.Mode().Perm() != 0o750 {
+		t.Fatalf("runtime dir is %o, want 750", fi.Mode().Perm())
+	}
+	if err := os.Chmod(d.Runtime, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.EnsureRuntime(); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(d.Runtime); fi.Mode().Perm() != 0o750 {
+		t.Fatalf("group access removed: %o", fi.Mode().Perm())
+	}
+}
+
+// Root is refused a state directory that belongs to another user (the
+// service's), so it never leaves files there that user cannot open; a
+// root-owned or missing one is fine, and other users are not checked.
+func TestRootRefusedOthersState(t *testing.T) {
+	base := t.TempDir()
+	d := Dirs{Config: base + "/c", State: base + "/s", Cache: base + "/k", Runtime: base + "/r"}
+	if err := d.Ensure(); err != nil { // not root: never checked
+		t.Fatal(err)
+	}
+	geteuid = func() int { return 0 }
+	defer func() { geteuid = os.Geteuid }()
+	if os.Getuid() == 0 {
+		t.Skip("running as root: the state directory is root's")
+	}
+	err := d.Ensure()
+	if err == nil || !strings.Contains(err.Error(), "sudo -u") {
+		t.Fatalf("root on another user's state: %v", err)
+	}
+	fresh := Dirs{Config: base + "/c2", State: base + "/s2", Cache: base + "/k2", Runtime: base + "/r2"}
+	if err := fresh.checkOwner(); err != nil {
+		t.Fatalf("missing state dir: %v", err)
 	}
 }
