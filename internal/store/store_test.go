@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -587,5 +588,17 @@ func TestLivenessWithoutProc(t *testing.T) {
 	}
 	if alive, known := liveness(Run{Host: host, PID: os.Getpid()}, host); alive || known {
 		t.Fatalf("existing PID: alive %v known %v", alive, known)
+	}
+}
+
+// Only "no such process" means gone: access denied (a live elevated or
+// other user's process on Windows) leaves it to the heartbeat.
+func TestNoProcessClassification(t *testing.T) {
+	denied := &os.SyscallError{Syscall: "OpenProcess", Err: syscall.Errno(5)} // ERROR_ACCESS_DENIED
+	if noProcess(denied) || noProcess(syscall.EPERM) || noProcess(nil) {
+		t.Fatal("a live process counted as gone")
+	}
+	if !noProcess(&os.SyscallError{Syscall: "OpenProcess", Err: errNoSuchProcess.(syscall.Errno)}) || !noProcess(os.ErrProcessDone) {
+		t.Fatal("a missing process not counted as gone")
 	}
 }

@@ -85,12 +85,19 @@ func liveness(r Run, host string) (alive, known bool) {
 	return procStart(r.PID) == r.ProcStart, true
 }
 
-// pidGone says whether no process has this PID. Only a definite answer
-// counts: a permission error means the process exists.
+// pidGone says whether no process has this PID. Only a definite "no
+// such process" counts: any other error (access denied for an elevated or
+// another user's process, on Windows) means it may exist, and the
+// heartbeat decides.
 func pidGone(pid int) bool {
 	p, err := os.FindProcess(pid)
 	if err != nil {
-		return true
+		return noProcess(err)
 	}
-	return errors.Is(p.Signal(syscall.Signal(0)), os.ErrProcessDone)
+	return noProcess(p.Signal(syscall.Signal(0)))
+}
+
+// noProcess says whether err means the process does not exist.
+func noProcess(err error) bool {
+	return err != nil && (errors.Is(err, os.ErrProcessDone) || errors.Is(err, errNoSuchProcess))
 }
