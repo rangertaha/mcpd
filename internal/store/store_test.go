@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func open(t *testing.T) *Store {
@@ -409,5 +411,49 @@ func TestPruneAndViews(t *testing.T) {
 	vs, err := s.Views(ctx, "p")
 	if err != nil || len(vs) != 1 || vs[0].State != "" || vs[0].Private != nil || vs[0].View != `{"v":1}` {
 		t.Fatalf("views %+v %v", vs, err)
+	}
+}
+
+// Daemon startup reclaims runs whose process is gone, and leaves runs
+// that other live processes own alone.
+func TestInterruptedOnlyDeadRuns(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	for _, n := range []string{"live", "dead", "stale"} {
+		if err := s.CreatePlan(ctx, Plan{Name: n, Spec: "{}"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live, _ := s.StartRun(ctx, "live", "apply") // this process: alive
+	dead, _ := s.StartRun(ctx, "dead", "apply")
+	stale, _ := s.StartRun(ctx, "stale", "apply")
+	for p, r := range map[string]int64{"live": live, "dead": dead, "stale": stale} {
+		if err := s.LockPlan(ctx, p, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A process that has exited.
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	s.with(ctx).Model(&Run{}).Where("id = ?", dead).Update("pid", cmd.Process.Pid)
+	// Another host's run that stopped sending heartbeats.
+	s.with(ctx).Model(&Run{}).Where("id = ?", stale).Updates(map[string]any{"host": "elsewhere", "heartbeat_at": time.Now().Add(-time.Hour)})
+
+	n, err := s.Interrupted(ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("interrupted %d %v", n, err)
+	}
+	for p, want := range map[string]int64{"live": live, "dead": 0, "stale": 0} {
+		if got, _ := s.GetPlan(ctx, p); got.LockedBy != want {
+			t.Errorf("%s locked by %d, want %d", p, got.LockedBy, want)
+		}
+	}
+	if r, _ := s.GetRun(ctx, live); r.Status != "running" {
+		t.Fatalf("live run %s", r.Status)
+	}
+	if err := s.Heartbeat(ctx, live); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -56,6 +56,7 @@ func (e *Engine) Import(ctx context.Context, plan, name, id string) (*Report, er
 		return nil, err
 	}
 	defer e.Store.UnlockPlan(context.WithoutCancel(ctx), plan, run)
+	defer e.keepAlive(ctx, run)()
 	start := time.Now()
 	r := &runState{e: e, spec: spec, graph: g, plan: plan, run: run, action: ActionImport, vars: vars, par: 1,
 		provs: map[string]*provEntry{}, results: map[string]*NodeResult{}, used: map[string]any{}}

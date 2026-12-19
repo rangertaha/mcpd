@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"syscall"
 	"time"
 
 	"gorm.io/gorm"
@@ -72,6 +75,11 @@ type Run struct {
 	Context    JSON      `json:"context,omitempty" gorm:"type:text"` // context entries the run read, with versions
 	StartedAt  time.Time `json:"started_at"`
 	FinishedAt time.Time `json:"finished_at,omitzero"`
+	// The process running it, and when it last said it was alive: how
+	// the daemon tells a crashed run from one another process is running.
+	Host        string    `json:"host,omitempty"`
+	PID         int       `json:"pid,omitempty" gorm:"column:pid"`
+	HeartbeatAt time.Time `json:"heartbeat_at,omitzero"`
 }
 
 // CreatePlan inserts a new plan. It fails if the name is taken.
@@ -227,7 +235,8 @@ func (s *Store) Resources(ctx context.Context, plan string) ([]Resource, error) 
 
 // StartRun records the start of a run and returns its id.
 func (s *Store) StartRun(ctx context.Context, plan, action string) (int64, error) {
-	r := Run{Plan: plan, Action: action, Status: "running", StartedAt: time.Now().UTC()}
+	now := time.Now().UTC()
+	r := Run{Plan: plan, Action: action, Status: "running", StartedAt: now, Host: hostname(), PID: os.Getpid(), HeartbeatAt: now}
 	err := s.with(ctx).Create(&r).Error
 	return r.ID, err
 }
@@ -239,19 +248,64 @@ func (s *Store) FinishRun(ctx context.Context, id int64, status, summary, log st
 	}), "run", "")
 }
 
-// Interrupted marks runs left running by a crashed process and releases
-// their plan locks. Only the daemon calls it, at startup.
+// HeartbeatEvery is how often a running run records that it is alive;
+// StaleAfter is how long without one before it counts as dead.
+var (
+	HeartbeatEvery = 20 * time.Second
+	StaleAfter     = 2 * time.Minute
+)
+
+// Heartbeat records that a run is still going.
+func (s *Store) Heartbeat(ctx context.Context, run int64) error {
+	return s.with(ctx).Model(&Run{}).Where("id = ? AND status = ?", run, "running").Update("heartbeat_at", time.Now().UTC()).Error
+}
+
+// Interrupted marks runs whose process is gone as interrupted and
+// releases their plan locks. A run counts as gone when its process no
+// longer exists on this host, or when it has not sent a heartbeat for
+// StaleAfter. Runs other live processes (the CLI, stdio servers) own are
+// left alone. The daemon calls it at startup.
 func (s *Store) Interrupted(ctx context.Context) (int64, error) {
 	var n int64
+	host, cutoff := hostname(), time.Now().UTC().Add(-StaleAfter)
 	err := s.with(ctx).Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&Run{}).Where("status = ?", "running").Updates(map[string]any{"status": "interrupted", "finished_at": time.Now().UTC()})
-		if res.Error != nil {
-			return res.Error
+		var running []Run
+		if err := tx.Omit("log").Where("status = ?", "running").Find(&running).Error; err != nil {
+			return err
 		}
-		n = res.RowsAffected
-		return tx.Model(&Plan{}).Where("locked_by <> 0").Update("locked_by", 0).Error
+		var dead []int64
+		for _, r := range running {
+			gone := r.HeartbeatAt.Before(cutoff)
+			if r.Host == host && r.PID > 0 && !alive(r.PID) {
+				gone = true
+			}
+			if gone {
+				dead = append(dead, r.ID)
+			}
+		}
+		if len(dead) > 0 {
+			res := tx.Model(&Run{}).Where("id IN ?", dead).Updates(map[string]any{"status": "interrupted", "finished_at": time.Now().UTC()})
+			if res.Error != nil {
+				return res.Error
+			}
+			n = res.RowsAffected
+		}
+		// Release locks held by runs that are no longer running.
+		return tx.Model(&Plan{}).Where("locked_by <> 0 AND locked_by NOT IN (?)",
+			tx.Model(&Run{}).Select("id").Where("status = ?", "running")).Update("locked_by", 0).Error
 	})
 	return n, err
+}
+
+func hostname() string {
+	h, _ := os.Hostname()
+	return h
+}
+
+// alive reports whether a process exists.
+func alive(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 // ListRuns returns recent runs across plans, newest first, optionally

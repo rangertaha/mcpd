@@ -151,6 +151,7 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		return rep, err
 	}
 	defer e.Store.UnlockPlan(context.WithoutCancel(ctx), name, run)
+	defer e.keepAlive(ctx, run)()
 
 	par := o.Parallelism
 	if par <= 0 {
@@ -620,4 +621,23 @@ func (e *Engine) TestProvider(ctx context.Context, plan, provider string) error 
 	defer r.releaseProviders()
 	_, _, err = r.provider(ctx, provider)
 	return err
+}
+
+// keepAlive records heartbeats for a run until the returned func is
+// called, so a daemon starting meanwhile does not take it for dead.
+func (e *Engine) keepAlive(ctx context.Context, run int64) func() {
+	done := make(chan struct{})
+	go func() {
+		t := time.NewTicker(store.HeartbeatEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				_ = e.Store.Heartbeat(context.WithoutCancel(ctx), run)
+			}
+		}
+	}()
+	return func() { close(done) }
 }
