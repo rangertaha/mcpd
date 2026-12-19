@@ -176,7 +176,7 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		o.OnStart(run)
 	}
 	start := time.Now()
-	rep := &Report{Run: run, Plan: name, Action: o.Action}
+	rep := &Report{Run: run, Plan: name, Action: o.Action, Nodes: []NodeResult{}}
 	if err := e.Store.LockPlan(ctx, name, run); err != nil {
 		rep.Status, rep.Errors = StatusFailed, []string{err.Error()}
 		_ = e.Store.FinishRun(context.WithoutCancel(ctx), run, StatusFailed, err.Error(), "", "")

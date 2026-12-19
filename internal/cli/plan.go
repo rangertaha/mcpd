@@ -142,7 +142,7 @@ func planCmd(g *globals) *cli.Command {
 				}
 				out := map[string]any{"name": p.Name, "description": p.Description, "status": p.Status, "outputs": p.Outputs, "updated": p.UpdatedAt}
 				if spec, err := engine.Parse([]byte(p.Spec)); err == nil {
-					var nodes []string
+					nodes := []string{} // [] in --json when empty
 					for n, r := range spec.Resources {
 						nodes = append(nodes, "resource."+n+"  ("+r.Type+")")
 					}

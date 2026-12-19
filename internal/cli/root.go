@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"reflect"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -109,7 +110,56 @@ plan in one request. People use the same operations from this CLI.`,
 	root.Commands = []*cli.Command{serveCmd(g), mcpCmd(g), initCmd(g), versionCmd(g),
 		configCmd(g), connectCmd(g), forwardCmd(g), pluginCmd(g), providerCmd(g, g.app, ctx), secretCmd(g), contextCmd(g), planCmd(g), runCmd(g), stateCmd(g), manCmd(root)}
 	applyAliases(root)
+	groupActions(root)
 	return root
+}
+
+// groupActions gives every command that only groups others an action:
+// with no arguments it shows the group's help, "help [COMMAND...]" shows
+// the help of the command named, and anything else is an unknown
+// command. Without it urfave reports these as missing help topics.
+func groupActions(c *cli.Command) {
+	if len(c.Commands) > 0 && c.Action == nil {
+		c.Action = groupAction
+	}
+	for _, sub := range c.Commands {
+		groupActions(sub)
+	}
+}
+
+func groupAction(ctx context.Context, cmd *cli.Command) error {
+	args := cmd.Args().Slice()
+	if len(args) == 0 {
+		return showHelp(ctx, cmd)
+	}
+	if args[0] != "help" {
+		if cmd.Name == "provider" {
+			return fmt.Errorf("unknown provider %q; see mcpd plugin list", args[0])
+		}
+		return fmt.Errorf("unknown command %q (see %s --help)", args[0], cmd.FullName())
+	}
+	target := cmd
+	for _, a := range args[1:] {
+		next := target.Command(a)
+		if next == nil {
+			return fmt.Errorf("unknown command %q (see %s --help)", a, target.FullName())
+		}
+		target = next
+	}
+	return showHelp(ctx, target)
+}
+
+// showHelp prints a command's help as --help does.
+func showHelp(ctx context.Context, cmd *cli.Command) error {
+	lineage := cmd.Lineage()
+	switch {
+	case len(lineage) == 1:
+		return cli.ShowRootCommandHelp(cmd)
+	case len(cmd.VisibleCommands()) > 0:
+		return cli.ShowSubcommandHelp(cmd)
+	default:
+		return cli.ShowCommandHelp(ctx, lineage[1], cmd.Name)
+	}
 }
 
 func stdin(g *globals) io.Reader { return g.stdin }
@@ -184,6 +234,9 @@ func (g *globals) with(ctx context.Context, fn func(context.Context, *app.App) e
 }
 
 func (g *globals) printJSON(v any) error {
+	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Slice && rv.IsNil() {
+		v = []any{} // an empty list, not null
+	}
 	enc := json.NewEncoder(g.stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
