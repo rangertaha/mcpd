@@ -601,7 +601,7 @@ func (h *handlers) register(s *mcp.Server) {
 		})
 
 	// --- plugins ---
-	tool(s, "plugin_list", "List installed Terraform providers and MCP servers. The built-in mcp provider is always available.", readOnly,
+	tool(s, "plugin_list", "List installed Terraform providers and MCP servers. The built-in providers ("+strings.Join(app.Builtins(), ", ")+") are always available and not listed.", readOnly,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in pluginListIn) (any, error) {
 			ps, err := a.Store.ListPlugins(ctx, in.Kind, in.Query)
 			if err != nil {
