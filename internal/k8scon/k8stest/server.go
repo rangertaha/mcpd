@@ -298,7 +298,9 @@ func (s *Server) exec(w http.ResponseWriter, r *http.Request, command []string, 
 		s.status(c, &mu, 127)
 		return
 	}
+	readDone := make(chan struct{})
 	go func() {
+		defer close(readDone)
 		for {
 			_, msg, err := c.ReadMessage()
 			if err != nil || len(msg) == 0 {
@@ -330,6 +332,13 @@ func (s *Server) exec(w http.ResponseWriter, r *http.Request, command []string, 
 	mu.Lock()
 	_ = c.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
 	mu.Unlock()
+	// Wait for the client's close reply, as the API server does: closing
+	// with its frames (pings) unread would reset the connection and drop
+	// output it has not read yet.
+	select {
+	case <-readDone:
+	case <-time.After(5 * time.Second):
+	}
 }
 
 func (s *Server) status(c *websocket.Conn, mu *sync.Mutex, code int) {
