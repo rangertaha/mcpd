@@ -1,9 +1,11 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // procID identifies a process beyond its PID, which is reused across
@@ -62,7 +64,16 @@ func procStart(pid int) int64 {
 // dead, or unknown (decide by heartbeat). Only a full identity match
 // within the same boot and PID namespace is trusted.
 func liveness(r Run, host string) (alive, known bool) {
-	if r.Host != host || r.PID <= 0 || r.Boot == "" || self.Boot == "" {
+	if r.Host != host || r.PID <= 0 {
+		return false, false
+	}
+	if r.Boot == "" || self.Boot == "" {
+		// No boot id (no /proc: macOS, BSD). A PID that no longer exists
+		// is a dead run; one that exists may be reused, so the heartbeat
+		// decides.
+		if pidGone(r.PID) {
+			return false, true
+		}
 		return false, false
 	}
 	if r.Boot != self.Boot {
@@ -72,4 +83,14 @@ func liveness(r Run, host string) (alive, known bool) {
 		return false, false // another container or namespace: cannot see it
 	}
 	return procStart(r.PID) == r.ProcStart, true
+}
+
+// pidGone says whether no process has this PID. Only a definite answer
+// counts: a permission error means the process exists.
+func pidGone(pid int) bool {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return true
+	}
+	return errors.Is(p.Signal(syscall.Signal(0)), os.ErrProcessDone)
 }

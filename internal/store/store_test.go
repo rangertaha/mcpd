@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -567,5 +568,24 @@ func TestInterruptedProcessIdentity(t *testing.T) {
 		if gone := r.Status == "interrupted"; gone != c.gone {
 			t.Errorf("%s: interrupted=%v, want %v", name, gone, c.gone)
 		}
+	}
+}
+
+// Without a boot id (no /proc), a run whose PID no longer exists is
+// dead; one whose PID exists is left to the heartbeat.
+func TestLivenessWithoutProc(t *testing.T) {
+	saved := self
+	self = procID{}
+	defer func() { self = saved }()
+	host := hostname()
+	gone := exec.Command("true")
+	if err := gone.Run(); err != nil {
+		t.Skip("no true(1)")
+	}
+	if alive, known := liveness(Run{Host: host, PID: gone.Process.Pid}, host); alive || !known {
+		t.Fatalf("exited PID: alive %v known %v", alive, known)
+	}
+	if alive, known := liveness(Run{Host: host, PID: os.Getpid()}, host); alive || known {
+		t.Fatalf("existing PID: alive %v known %v", alive, known)
 	}
 }
