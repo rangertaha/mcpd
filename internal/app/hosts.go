@@ -182,7 +182,7 @@ type HostExec struct {
 }
 
 // psQuote quotes s as a PowerShell literal string.
-func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+func psQuote(s string) string { return wincon.PSQuote(s) }
 
 // Exec runs one command on a host.
 func (a *App) Exec(ctx context.Context, h Host, r HostExec) (*connect.ExecResult, error) {

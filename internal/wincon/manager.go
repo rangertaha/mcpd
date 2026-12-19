@@ -353,7 +353,33 @@ func (m *Manager) exec(ctx context.Context, t Target, r ExecRequest) (*ExecResul
 }
 
 // psQuote quotes s as a PowerShell literal string.
-func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+// PSQuote makes s a PowerShell single-quoted literal. PowerShell treats
+// U+2018, U+2019, U+201A and U+201B as single quotes too, so each of the
+// five is doubled: doubling any one of them yields it literally.
+func PSQuote(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	b.WriteByte('\'')
+	for _, r := range s {
+		if IsPSQuote(r) {
+			b.WriteRune(r)
+		}
+		b.WriteRune(r)
+	}
+	b.WriteByte('\'')
+	return b.String()
+}
+
+// IsPSQuote reports whether PowerShell reads r as a single quote.
+func IsPSQuote(r rune) bool {
+	switch r {
+	case '\'', '\u2018', '\u2019', '\u201A', '\u201B':
+		return true
+	}
+	return false
+}
+
+func psQuote(s string) string { return PSQuote(s) }
 
 // FileInfo describes a remote file.
 type FileInfo struct {
