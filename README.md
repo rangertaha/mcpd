@@ -2,7 +2,7 @@
 
 [![License: GPL v3+](https://img.shields.io/github/license/rangertaha/mcpd)](LICENSE)
 
-**The MCP orchestrator: thousands of tools, a handful of calls, far fewer tokens.**
+**Model Context Protocol orchestration layer for AI agents and their human operators.**
 
 A Terraform-compatible control plane for AI agents: run any Terraform provider
 and MCP server through one MCP server and one consistent CLI, with state,
