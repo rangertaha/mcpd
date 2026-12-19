@@ -994,6 +994,9 @@ func (h *handlers) savePlan(ctx context.Context, in planPutIn, mode app.SaveMode
 	}
 	res, err := h.a.SavePlan(ctx, app.DefaultAgent, app.SavePlanRequest{Name: in.Name, Spec: raw, Description: in.Description,
 		Mode: mode, IfVersion: in.IfVersion, Force: in.Force})
+	if errors.Is(err, app.ErrBreaksUsers) {
+		return res, fmt.Errorf("%w; set force to save anyway", err)
+	}
 	if err != nil {
 		return res, err
 	}

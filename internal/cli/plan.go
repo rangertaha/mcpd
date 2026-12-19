@@ -51,7 +51,9 @@ func planCmd(g *globals) *cli.Command {
 					mode = app.SaveCreate
 				}
 				return g.with(ctx, func(ctx context.Context, a *app.App) error {
-					if _, err := a.SavePlan(ctx, app.LocalPerson(), app.SavePlanRequest{Name: args[0], Spec: raw, Description: desc, Mode: mode, Force: force}); err != nil {
+					if _, err := a.SavePlan(ctx, app.LocalPerson(), app.SavePlanRequest{Name: args[0], Spec: raw, Description: desc, Mode: mode, Force: force}); errors.Is(err, app.ErrBreaksUsers) {
+						return fmt.Errorf("%w (--force to save anyway)", err)
+					} else if err != nil {
 						return err
 					}
 					return g.done(map[string]any{"plan": args[0], use + "d": true}, "%sd plan %s", use, args[0])

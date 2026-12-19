@@ -22,6 +22,18 @@ const (
 	SaveUpsert SaveMode = "upsert"
 )
 
+// ErrBreaksUsers refuses a save that would stop plans using this one as
+// a module from expanding; SavePlanRequest.Force overrides it. Front
+// ends add how to override in their own terms.
+var ErrBreaksUsers = errors.New("plans using it would break")
+
+// breaksUsers keeps the engine's message and matches ErrBreaksUsers.
+type breaksUsers struct{ err error }
+
+func (e breaksUsers) Error() string        { return e.err.Error() }
+func (e breaksUsers) Unwrap() error        { return e.err }
+func (e breaksUsers) Is(target error) bool { return target == ErrBreaksUsers }
+
 // SavePlanRequest saves a plan document.
 type SavePlanRequest struct {
 	Name string          `json:"name"`
@@ -95,10 +107,7 @@ func (a *App) SavePlan(ctx context.Context, actor Actor, req SavePlanRequest) (S
 		}
 		if !req.Force {
 			if err := a.Engine.CheckUsers(ctx, req.Name, req.Spec); err != nil {
-				if actor.IsAgent() {
-					return res, fmt.Errorf("%w; set force to save anyway", err)
-				}
-				return res, fmt.Errorf("%w (--force to save anyway)", err)
+				return res, breaksUsers{err}
 			}
 		}
 		desc := req.Description

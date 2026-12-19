@@ -73,8 +73,9 @@ func TestSavePlanModes(t *testing.T) {
 	}
 }
 
-// The refusal says how to override in the asker's own terms.
-func TestSavePlanForceHint(t *testing.T) {
+// A refused save is ErrBreaksUsers with the engine's reason; how to
+// override is for each front end to say.
+func TestSavePlanBreaksUsersTyped(t *testing.T) {
 	ctx := context.Background()
 	a := open(t)
 	in := json.RawMessage(`{"inputs":{"name":{"type":"string"}}}`)
@@ -87,21 +88,15 @@ func TestSavePlanForceHint(t *testing.T) {
 		}
 	}
 	breaking := SavePlanRequest{Name: "c", Spec: json.RawMessage(`{}`), Mode: SaveUpdate}
-	_, errAgent := a.SavePlan(ctx, DefaultAgent, breaking)
-	_, errPerson := a.SavePlan(ctx, LocalPerson(), breaking)
-	if errAgent == nil || errPerson == nil {
-		t.Fatalf("breaking update saved: %v / %v", errAgent, errPerson)
+	_, err := a.SavePlan(ctx, DefaultAgent, breaking)
+	if !errors.Is(err, ErrBreaksUsers) || !strings.Contains(err.Error(), "would break plan b") {
+		t.Fatalf("breaking update: %v", err)
 	}
-	if want := "set force"; !contains(errAgent.Error(), want) {
-		t.Errorf("agent hint: %v", errAgent)
-	}
-	if want := "--force"; !contains(errPerson.Error(), want) {
-		t.Errorf("person hint: %v", errPerson)
+	if strings.Contains(err.Error(), "force") {
+		t.Fatalf("the core names a front end's override: %v", err)
 	}
 	breaking.Force = true
 	if _, err := a.SavePlan(ctx, LocalPerson(), breaking); err != nil {
 		t.Fatalf("forced: %v", err)
 	}
 }
-
-func contains(s, sub string) bool { return strings.Contains(s, sub) }

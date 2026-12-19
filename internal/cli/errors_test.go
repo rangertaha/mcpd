@@ -290,4 +290,10 @@ func TestPlanValidateLikeSave(t *testing.T) {
 	if code, out := run(`{"resources":{}}`, "plan", "validate", "-f", "-"); code != 0 {
 		t.Fatalf("valid document: %d %s", code, out)
 	}
+	// A refused breaking update names the CLI's override.
+	run(`{"inputs":{"name":{"type":"string"}}}`, "plan", "create", "c", "-f", "-")
+	run(`{"modules":{"c":{"plan":"c","inputs":{"name":"x"}}}}`, "plan", "create", "b", "-f", "-")
+	if code, out := run(`{}`, "plan", "update", "c", "-f", "-"); code == 0 || !strings.Contains(out, "would break plan b") || !strings.Contains(out, "--force") {
+		t.Fatalf("breaking update: %d %s", code, out)
+	}
 }
