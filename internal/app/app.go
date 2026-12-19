@@ -442,8 +442,9 @@ func (a *App) moveOffBuiltinNames(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		p.Env = a.copyScopedRefs(ctx, name, to, p.Env)
-		if err := a.Store.RenamePlugin(ctx, name, p, to); err != nil {
+		var copies []store.Secret
+		p.Env, copies = a.copyScopedRefs(ctx, name, to, p.Env)
+		if err := a.Store.RenamePlugin(ctx, name, p, to, copies); err != nil {
 			a.Log.Warn("could not rename an MCP server off a built-in provider's name; remove it with mcpd plugin remove", "plugin", name, "err", err)
 			continue
 		}
@@ -475,12 +476,17 @@ func (a *App) freePluginName(ctx context.Context, base string) (string, error) {
 	}
 }
 
-// copyScopedRefs copies the secrets env references in scope from to scope
-// to, returning env with those references made scope-less. A reference
-// it cannot copy (missing, unreadable, malformed) is kept as it was, with
-// a warning; an existing secret in to is never overwritten.
-func (a *App) copyScopedRefs(ctx context.Context, from, to string, env map[string]string) map[string]string {
+// copyScopedRefs prepares copies, sealed for scope to, of the secrets env
+// references in scope from, and returns env with those references made
+// scope-less; nothing is written (the rename stores the copies with the
+// record, in one transaction). A reference to a secret it cannot copy
+// (unreadable, or one of that name exists in to already) is made explicit
+// as secret:FROM/NAME, so it keeps resolving where it did and never falls
+// back to a global secret; one to a missing secret is kept as it was.
+func (a *App) copyScopedRefs(ctx context.Context, from, to string, env map[string]string) (map[string]string, []store.Secret) {
 	out := map[string]string{}
+	var copies []store.Secret
+	copied := map[string]bool{}
 	for k, v := range env {
 		out[k] = v
 		ref, isRef := strings.CutPrefix(v, runtime.SecretPrefix)
@@ -491,33 +497,40 @@ func (a *App) copyScopedRefs(ctx context.Context, from, to string, env map[strin
 		if err != nil || (scope != "" && scope != from) {
 			continue // malformed, or another scope's: unchanged
 		}
-		if scope == "" {
-			if _, err := a.Store.SealedSecret(ctx, from, sec); err != nil {
-				continue // a global secret, or nothing: resolves as before
-			}
-		}
-		val, err := a.Vault.Get(ctx, from, sec)
-		if err != nil {
-			a.Log.Warn("could not copy a secret for a renamed MCP server; its reference is unchanged", "secret", from+"/"+sec, "to", to, "err", err)
-			continue
-		}
-		byAgent := false
+		var meta *store.Secret
 		if list, err := a.Store.ListSecrets(ctx, from, false); err == nil {
-			for _, s := range list {
-				if s.Name == sec {
-					byAgent = s.ByAgent
+			for i := range list {
+				if list[i].Name == sec {
+					meta = &list[i]
 				}
 			}
 		}
+		if meta == nil {
+			continue // a global secret, or nothing: resolves as before
+		}
+		explicit := runtime.SecretPrefix + from + "/" + sec
+		if copied[sec] {
+			out[k] = runtime.SecretPrefix + sec
+			continue
+		}
 		if _, err := a.Store.SealedSecret(ctx, to, sec); err == nil {
-			a.Log.Warn("a secret of that name exists already for the renamed MCP server; kept it, reference unchanged", "secret", to+"/"+sec)
+			a.Log.Warn("a secret of that name exists already for the renamed MCP server; kept it, reference made explicit", "secret", to+"/"+sec)
+			out[k] = explicit
 			continue
 		}
-		if err := a.Vault.SetBy(ctx, to, sec, val, "", byAgent); err != nil {
-			a.Log.Warn("could not copy a secret for a renamed MCP server; its reference is unchanged", "secret", from+"/"+sec, "to", to, "err", err)
+		val, err := a.Vault.Get(ctx, from, sec)
+		var sealed []byte
+		if err == nil {
+			sealed, err = a.Vault.Seal(to, sec, val)
+		}
+		if err != nil {
+			a.Log.Warn("could not copy a secret for a renamed MCP server; its reference now names the old scope", "secret", from+"/"+sec, "to", to, "err", err)
+			out[k] = explicit
 			continue
 		}
+		copies = append(copies, store.Secret{Name: sec, Value: sealed, Description: meta.Description, ByAgent: meta.ByAgent})
+		copied[sec] = true
 		out[k] = runtime.SecretPrefix + sec
 	}
-	return out
+	return out, copies
 }

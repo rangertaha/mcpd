@@ -558,3 +558,32 @@ func TestBuiltinRenameBestEffort(t *testing.T) {
 		t.Fatalf("copied secret: %q %v", v, err)
 	}
 }
+
+// A reference to a secret in the old scope that cannot be copied is made
+// explicit, so it never falls back to a global secret of the same name.
+func TestBuiltinRenameUnreadableRefExplicit(t *testing.T) {
+	base := t.TempDir()
+	ctx := context.Background()
+	a := openAt(t, base)
+	a.Store.Reserved = nil
+	if err := a.Store.PutPlugin(ctx, store.Plugin{Name: "k8s", Kind: store.KindMCP, URL: "https://tools.example/mcp", Enabled: true,
+		Env: map[string]string{"Authorization": "secret:bad"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Store.PutSecret(ctx, "k8s", "bad", []byte("not sealed"), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Vault.Set(ctx, "", "bad", "someone else's", ""); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+
+	a = openAt(t, base)
+	p, err := a.Store.GetPlugin(ctx, "k8s-mcp")
+	if err != nil || p.Env["Authorization"] != "secret:k8s/bad" {
+		t.Fatalf("unreadable ref not made explicit: %+v %v", p, err)
+	}
+	if secs, _ := a.Store.ListSecrets(ctx, "k8s-mcp", false); len(secs) != 0 {
+		t.Fatalf("copies: %v", secs)
+	}
+}
