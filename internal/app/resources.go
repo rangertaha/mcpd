@@ -446,7 +446,7 @@ func (a *App) ResourceChange(ctx context.Context, verb string, r ResourceRequest
 	if err != nil {
 		return nil, err
 	}
-	if _, err := a.Engine.Prepare(ctx, raw); err != nil {
+	if _, err := a.Engine.PrepareAs(ctx, name, raw); err != nil {
 		return nil, err
 	}
 	// Preview against the stored plan without saving the change: a new

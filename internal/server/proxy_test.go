@@ -368,3 +368,52 @@ func TestAgentShortSecretRefused(t *testing.T) {
 	}
 	c.ok("secret_set", map[string]any{"name": "pin", "value": "1234"})
 }
+
+// Module cycles and self-use are refused when the plan is saved, and an
+// update that would break a plan using this one as a module is refused
+// unless forced.
+func TestModuleSaveChecks(t *testing.T) {
+	c, a := start(t)
+	ctx := context.Background()
+	empty := map[string]any{}
+	c.ok("plan_create", map[string]any{"name": "ca", "spec": empty})
+	c.ok("plan_create", map[string]any{"name": "cb", "spec": map[string]any{"modules": map[string]any{"a": map[string]any{"plan": "ca"}}}})
+	res, isErr := c.call("plan_update", map[string]any{"name": "ca", "spec": map[string]any{"modules": map[string]any{"b": map[string]any{"plan": "cb"}}}})
+	if !isErr || !strings.Contains(res, "plan ca uses itself (ca > cb > ca)") {
+		t.Fatalf("cycle saved: %s", res)
+	}
+	if p, _ := a.Store.GetPlan(ctx, "ca"); p.Spec != "{}" {
+		t.Fatalf("ca changed: %s", p.Spec)
+	}
+	self := map[string]any{"modules": map[string]any{"me": map[string]any{"plan": "self"}}}
+	if res, isErr := c.call("plan_create", map[string]any{"name": "self", "spec": self}); !isErr || !strings.Contains(res, "uses itself (self > self)") {
+		t.Fatalf("self-use created: %s", res)
+	}
+	if res, isErr := c.call("plan_run", map[string]any{"name": "self", "action": "plan", "spec": self}); !isErr || !strings.Contains(res, "uses itself") {
+		t.Fatalf("self-use via plan_run: %s", res)
+	}
+
+	base := map[string]any{"inputs": map[string]any{"name": map[string]any{"type": "string"}}}
+	c.ok("plan_create", map[string]any{"name": "base", "spec": base})
+	c.ok("plan_create", map[string]any{"name": "mid", "spec": map[string]any{"modules": map[string]any{"b": map[string]any{"plan": "base", "inputs": map[string]any{"name": "x"}}}}})
+	c.ok("plan_create", map[string]any{"name": "top", "spec": map[string]any{"modules": map[string]any{"m": map[string]any{"plan": "mid"}}}})
+	if res, isErr := c.call("plan_update", map[string]any{"name": "base", "spec": empty}); !isErr || !strings.Contains(res, "would break plan mid") || !strings.Contains(res, `no input "name"`) {
+		t.Fatalf("breaking update saved: %s", res)
+	}
+	if res, isErr := c.call("plan_run", map[string]any{"name": "base", "action": "plan", "spec": empty}); !isErr || !strings.Contains(res, "would break plan") {
+		t.Fatalf("breaking plan_run saved: %s", res)
+	}
+	// A change that keeps the input is fine; a forced one is saved.
+	c.ok("plan_update", map[string]any{"name": "base", "spec": map[string]any{"description": "same", "inputs": base["inputs"]}})
+	c.ok("plan_update", map[string]any{"name": "base", "spec": empty, "force": true})
+	// Transitive: top is checked through mid.
+	c.ok("plan_update", map[string]any{"name": "base", "spec": base, "force": true})
+	if err := a.Engine.CheckUsers(ctx, "base", []byte(`{}`)); err == nil || !strings.Contains(err.Error(), "would break plan") {
+		t.Fatalf("CheckUsers: %v", err)
+	}
+
+	res, isErr = c.call("plan_run", map[string]any{"name": "nevermade", "action": "apply", "if_version": 1, "spec": empty})
+	if !isErr || !strings.Contains(res, `plan "nevermade" does not exist (expected version 1)`) || !strings.Contains(res, "conflict") {
+		t.Fatalf("nevermade: %s", res)
+	}
+}

@@ -354,6 +354,62 @@ func (e *Engine) Prepare(ctx context.Context, raw []byte) (*Spec, error) {
 	return Expand(ctx, s, e.loader())
 }
 
+// PrepareAs is Prepare for a spec about to be saved as plan name: the
+// modules see the new spec for that plan, so a module that leads back
+// to it (or the plan using itself) is refused now, not at run time.
+func (e *Engine) PrepareAs(ctx context.Context, name string, raw []byte) (*Spec, error) {
+	s, err := Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	return expandAs(ctx, name, s, e.loaderWith(name, s))
+}
+
+// loaderWith is loader, with plan name read as s.
+func (e *Engine) loaderWith(name string, s *Spec) Loader {
+	load := e.loader()
+	return func(ctx context.Context, plan string) (*Spec, error) {
+		if plan == name {
+			return s, nil
+		}
+		return load(ctx, plan)
+	}
+}
+
+// CheckUsers checks that every saved plan using plan name as a module,
+// directly or through others, still expands with raw as name's spec.
+func (e *Engine) CheckUsers(ctx context.Context, name string, raw []byte) error {
+	s, err := Parse(raw)
+	if err != nil {
+		return err
+	}
+	load := e.loaderWith(name, s)
+	seen := map[string]bool{name: true}
+	queue := []string{name}
+	for len(queue) > 0 {
+		users, err := e.ModuleUsers(ctx, queue[0])
+		if err != nil {
+			return err
+		}
+		queue = queue[1:]
+		for _, u := range users {
+			if seen[u] {
+				continue
+			}
+			seen[u] = true
+			queue = append(queue, u)
+			us, err := load(ctx, u)
+			if err != nil {
+				return fmt.Errorf("would break plan %s: %w", u, err)
+			}
+			if _, err := expandAs(ctx, u, us, load); err != nil {
+				return fmt.Errorf("would break plan %s: %w", u, err)
+			}
+		}
+	}
+	return nil
+}
+
 func edges(spec *Spec, g *Graph) []store.Edge {
 	explicit := map[string]map[string]bool{}
 	add := func(addr string, ds []string) {

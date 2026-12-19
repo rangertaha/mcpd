@@ -24,7 +24,17 @@ type Loader func(ctx context.Context, plan string) (*Spec, error)
 // substituted as expressions, so references across module boundaries
 // become ordinary dependencies. A spec without modules is returned as is.
 func Expand(ctx context.Context, s *Spec, load Loader) (*Spec, error) {
-	out, err := expand(ctx, s, load, nil)
+	return expandAs(ctx, "", s, load)
+}
+
+// expandAs is Expand for the saved plan name (if any), so a module that
+// leads back to it is refused as a cycle.
+func expandAs(ctx context.Context, name string, s *Spec, load Loader) (*Spec, error) {
+	var stack []string
+	if name != "" {
+		stack = []string{name}
+	}
+	out, err := expand(ctx, s, load, stack)
 	if err != nil {
 		return nil, err
 	}

@@ -181,7 +181,8 @@ type planPutIn struct {
 	Name        string `json:"name" jsonschema:"plan name"`
 	Description string `json:"description,omitempty" jsonschema:"kept when not given"`
 	Spec        any    `json:"spec" jsonschema:"plan document: {variables, providers, data, resources, outputs}"`
-	IfVersion   int64  `json:"if_version,omitempty" jsonschema:"only save if the plan is at this version (from plan_get), so another agent's edit is not overwritten"`
+	IfVersion   int64  `json:"if_version,omitempty" jsonschema:"only save if the plan is at this version (from plan_get), so another agent's edit is not overwritten; 0 or omitted: no check"`
+	Force       bool   `json:"force,omitempty" jsonschema:"save even if plans using this one as a module would no longer work with it"`
 }
 
 type planDeleteIn struct {
@@ -197,7 +198,8 @@ type runIn struct {
 	Name        string         `json:"name" jsonschema:"plan name"`
 	Description string         `json:"description,omitempty" jsonschema:"kept when not given"`
 	Spec        any            `json:"spec,omitempty" jsonschema:"plan document; when given, the plan is created or updated first"`
-	IfVersion   int64          `json:"if_version,omitempty" jsonschema:"with spec: only save if the plan is at this version (from plan_get)"`
+	IfVersion   int64          `json:"if_version,omitempty" jsonschema:"with spec: only save if the plan is at this version (from plan_get); 0 or omitted: no check"`
+	Force       bool           `json:"force,omitempty" jsonschema:"with spec: save even if plans using this one as a module would no longer work with it"`
 	Action      string         `json:"action" jsonschema:"plan (preview), apply, destroy or refresh"`
 	Inputs      map[string]any `json:"inputs,omitempty" jsonschema:"values for the plan's inputs (see its signature in plan_get)"`
 	Variables   map[string]any `json:"variables,omitempty" jsonschema:"same as inputs (older name)"`
@@ -380,7 +382,7 @@ func (h *handlers) register(s *mcp.Server) {
 		})
 	tool(s, "plan_create", "Create a plan from a spec. Fails if the name exists (use plan_update or plan_run).", write,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in planPutIn) (any, error) {
-			v, err := h.validate(ctx, in.Spec)
+			v, err := h.validateAs(ctx, in.Name, in.Spec)
 			if err != nil {
 				return nil, err
 			}
@@ -393,7 +395,7 @@ func (h *handlers) register(s *mcp.Server) {
 		})
 	tool(s, "plan_update", "Replace a plan's spec (and description). Nothing runs until plan_run.", write,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in planPutIn) (any, error) {
-			v, err := h.validate(ctx, in.Spec)
+			v, err := h.validateAs(ctx, in.Name, in.Spec)
 			if err != nil {
 				return nil, err
 			}
@@ -401,6 +403,11 @@ func (h *handlers) register(s *mcp.Server) {
 			cur, err := a.Store.GetPlan(ctx, in.Name)
 			if err != nil {
 				return nil, err
+			}
+			if !in.Force {
+				if err := a.Engine.CheckUsers(ctx, in.Name, raw); err != nil {
+					return nil, fmt.Errorf("%w; set force to save anyway", err)
+				}
 			}
 			if err := a.Store.UpdatePlanIf(ctx, store.Plan{Name: in.Name, Description: keepDesc(in.Description, cur), Spec: string(raw)}, in.IfVersion); err != nil {
 				return nil, err
@@ -444,14 +451,14 @@ func (h *handlers) register(s *mcp.Server) {
 				return nil, fmt.Errorf("%w (read-only mode allows action plan on stored plans only)", errReadOnly)
 			}
 			if in.Spec != nil {
-				if _, err := h.validate(ctx, in.Spec); err != nil {
+				if _, err := h.validateAs(ctx, in.Name, in.Spec); err != nil {
 					return nil, err
 				}
 				raw, _ := specJSON(in.Spec)
 				p := store.Plan{Name: in.Name, Description: in.Description, Spec: string(raw)}
 				if cur, err := a.Store.GetPlan(ctx, in.Name); errors.Is(err, store.ErrNotFound) {
-					if in.IfVersion > 0 { // read at that version, deleted since: not ours to recreate
-						return nil, fmt.Errorf("plan %q was deleted after version %d was read; re-read it (%w)", in.Name, in.IfVersion, store.ErrConflict)
+					if in.IfVersion > 0 { // expected to exist (deleted since, or never made): not ours to create
+						return nil, fmt.Errorf("plan %q does not exist (expected version %d); re-read it (%w)", in.Name, in.IfVersion, store.ErrConflict)
 					}
 					err = a.Store.CreatePlan(ctx, p)
 					if err != nil {
@@ -460,6 +467,11 @@ func (h *handlers) register(s *mcp.Server) {
 				} else if err != nil {
 					return nil, err
 				} else {
+					if !in.Force {
+						if err := a.Engine.CheckUsers(ctx, in.Name, raw); err != nil {
+							return nil, fmt.Errorf("%w; set force to save anyway", err)
+						}
+					}
 					p.Description = keepDesc(in.Description, cur)
 					if err := a.Store.UpdatePlanIf(ctx, p, in.IfVersion); err != nil {
 						return nil, err
@@ -1030,11 +1042,22 @@ func keepDesc(given string, cur store.Plan) string {
 }
 
 func (h *handlers) validate(ctx context.Context, v any) (any, error) {
+	return h.validateAs(ctx, "", v)
+}
+
+// validateAs checks a spec about to be saved as plan name (none: only
+// checked): modules leading back to that plan are refused as cycles.
+func (h *handlers) validateAs(ctx context.Context, name string, v any) (any, error) {
 	raw, err := specJSON(v)
 	if err != nil {
 		return nil, err
 	}
-	spec, err := h.a.Engine.Prepare(ctx, raw)
+	var spec *engine.Spec
+	if name == "" {
+		spec, err = h.a.Engine.Prepare(ctx, raw)
+	} else {
+		spec, err = h.a.Engine.PrepareAs(ctx, name, raw)
+	}
 	if err != nil {
 		return nil, err
 	}

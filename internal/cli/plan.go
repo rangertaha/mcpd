@@ -35,6 +35,7 @@ func planCmd(g *globals) *cli.Command {
 	var file, desc, status string
 
 	put := func(use, short string, create bool) *cli.Command {
+		var force bool
 		c := &cli.Command{
 			Name:      use,
 			ArgsUsage: "NAME -f FILE",
@@ -53,10 +54,15 @@ func planCmd(g *globals) *cli.Command {
 					desc = spec.Description
 				}
 				return g.with(ctx, func(ctx context.Context, a *app.App) error {
-					if spec, err := a.Engine.Prepare(ctx, raw); err != nil {
+					if spec, err := a.Engine.PrepareAs(ctx, args[0], raw); err != nil {
 						return err
 					} else if err := a.CheckSpecSecrets(ctx, spec); err != nil {
 						return err
+					}
+					if !create && !force {
+						if err := a.Engine.CheckUsers(ctx, args[0], raw); err != nil {
+							return fmt.Errorf("%w (--force to save anyway)", err)
+						}
 					}
 					p := store.Plan{Name: args[0], Description: desc, Spec: string(raw)}
 					if create {
@@ -73,6 +79,9 @@ func planCmd(g *globals) *cli.Command {
 		}
 		c.Flags = append(c.Flags, &cli.StringFlag{Name: "file", Aliases: []string{"f"}, Usage: "plan document (JSON), - for stdin", Destination: &file})
 		c.Flags = append(c.Flags, &cli.StringFlag{Name: "description", Usage: "description (default: the spec's)", Destination: &desc})
+		if !create {
+			c.Flags = append(c.Flags, &cli.BoolFlag{Name: "force", Usage: "save even if plans using this one as a module would no longer work with it", Destination: &force})
+		}
 		return c
 	}
 
