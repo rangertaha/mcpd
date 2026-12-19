@@ -2,10 +2,12 @@ package wincon
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/masterzen/winrm"
 	"github.com/zclconf/go-cty/cty"
 
 	"github.com/rangertaha/mcpd/internal/wincon/wintest"
@@ -150,6 +152,22 @@ func TestWinRM(t *testing.T) {
 	if err != nil || string(got) != string(data) || info.SHA256 != Sum(data) {
 		t.Fatalf("download: %q %v", got, err)
 	}
+	// Output past the cap is cut, and says so.
+	if res, err := m.Exec(ctx, tg, ExecRequest{Command: "'x' * 3000000", MaxOutput: 1000}); err != nil || len(res.Stdout) != 1000 || !res.Truncated {
+		t.Fatalf("cap: %d bytes, truncated=%v, %v", len(res.Stdout), res.Truncated, err)
+	}
+	// Larger than the 1 MiB command output cap once base64 encoded.
+	big := make([]byte, 2<<20)
+	for i := range big {
+		big[i] = byte(i * 7)
+	}
+	bigPath := dir + "/big.bin"
+	if err := os.WriteFile(bigPath, big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := m.Download(ctx, tg, bigPath, 0); err != nil || len(got) != len(big) || Sum(got) != Sum(big) {
+		t.Fatalf("big download: %d bytes, %v", len(got), err)
+	}
 	if _, _, err := m.Download(ctx, tg, path, 2); err == nil || !strings.Contains(err.Error(), "limit") {
 		t.Fatalf("limit: %v", err)
 	}
@@ -186,5 +204,26 @@ func TestWinRM(t *testing.T) {
 	m.Close()
 	if _, err := m.Exec(ctx, tg, ExecRequest{Command: "'x'"}); err == nil {
 		t.Fatal("closed manager ran a command")
+	}
+}
+
+// Building a client must not change the library's shared defaults: an
+// NTLM client would otherwise make later basic-auth clients use NTLM.
+func TestClientParamsAreCopies(t *testing.T) {
+	before := *winrm.DefaultParameters
+	m := New(secrets(map[string]string{"pw": "x"}), time.Minute)
+	defer m.Close()
+	var seen string
+	for _, tg := range []Target{
+		{Host: "h", User: "u", PasswordSecret: "pw", Auth: "ntlm", Timeout: "5s"},
+		{Host: "h", User: "u", PasswordSecret: "pw", Auth: "basic", Timeout: "90s"},
+	} {
+		if _, err := m.newClient(context.Background(), tg, true, &seen); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after := *winrm.DefaultParameters
+	if after.Timeout != before.Timeout || (after.TransportDecorator == nil) != (before.TransportDecorator == nil) {
+		t.Fatalf("defaults changed: %+v -> %+v", before, after)
 	}
 }

@@ -162,18 +162,25 @@ func pinConfig(pin string, insecure, tofu bool, seen *string) *tls.Config {
 	}
 }
 
+// httpMargin is how much longer HTTP requests may take than a WinRM
+// operation.
+const httpMargin = 30 * time.Second
+
 func (m *Manager) newClient(ctx context.Context, t Target, tofu bool, seen *string) (*winrm.Client, error) {
 	pw, err := m.secret(ctx, t.PasswordSecret)
 	if err != nil {
 		return nil, fmt.Errorf("password: %w", err)
 	}
 	timeout, _ := t.timeout()
-	ep := &winrm.Endpoint{Host: t.Host, Port: t.port(), HTTPS: !t.HTTP, Timeout: timeout}
+	// The HTTP timeout must outlast WinRM's operation timeout, or long-poll
+	// receives race it and long commands fail at random.
+	ep := &winrm.Endpoint{Host: t.Host, Port: t.port(), HTTPS: !t.HTTP, Timeout: timeout + httpMargin}
 	if !t.HTTP {
 		ep.Insecure = true // chain checks are replaced by the pin in TLSConfig
 		ep.TLSConfig = pinConfig(t.CertPin, t.Insecure, tofu, seen)
 	}
-	params := winrm.DefaultParameters
+	p := *winrm.DefaultParameters // a copy: the default is a shared pointer
+	params := &p
 	params.Timeout = "PT" + strconv.Itoa(int(timeout.Seconds())) + "S"
 	user := t.User
 	if t.Auth != "basic" {
@@ -228,6 +235,9 @@ type ExecRequest struct {
 	Shell   string // powershell (default) or cmd
 	Stdin   string
 	Timeout time.Duration
+	// MaxOutput is how many bytes of stdout and of stderr are kept
+	// (default 1 MiB).
+	MaxOutput int
 }
 
 // ExecResult is a command's outcome; a non-zero exit is not an error.
@@ -243,21 +253,23 @@ type ExecResult struct {
 }
 
 type capped struct {
-	bytes.Buffer
+	buf  bytes.Buffer // a named field: an embedded Buffer's ReadFrom would let io.Copy skip the cap
 	max  int
 	over bool
 }
 
 func (c *capped) Write(p []byte) (int, error) {
-	if room := c.max - c.Len(); room < len(p) {
+	if room := c.max - c.buf.Len(); room < len(p) {
 		c.over = true
 		if room > 0 {
-			c.Buffer.Write(p[:room])
+			c.buf.Write(p[:room])
 		}
 		return len(p), nil
 	}
-	return c.Buffer.Write(p)
+	return c.buf.Write(p)
 }
+
+func (c *capped) String() string { return c.buf.String() }
 
 // Check connects over HTTPS, accepting the certificate on this first
 // contact, runs a trivial command and returns the certificate's pin.
@@ -306,7 +318,11 @@ func (m *Manager) exec(ctx context.Context, t Target, r ExecRequest) (*ExecResul
 		ctx, cancel = context.WithTimeout(ctx, r.Timeout)
 		defer cancel()
 	}
-	stdout, stderr := &capped{max: 1 << 20}, &capped{max: 1 << 20}
+	limit := r.MaxOutput
+	if limit <= 0 {
+		limit = 1 << 20
+	}
+	stdout, stderr := &capped{max: limit}, &capped{max: limit}
 	res := &ExecResult{Target: t.String(), Command: r.Command}
 	begin := time.Now()
 	var stdin *strings.Reader
@@ -380,17 +396,25 @@ func (m *Manager) Download(ctx context.Context, t Target, path string, max int64
 	}
 	script := fmt.Sprintf(`$ErrorActionPreference='Stop'; $p=%s; $n=(Get-Item -LiteralPath $p).Length; `+
 		`if ($n -gt %d) { [Console]::Error.WriteLine("file is $n bytes; the limit is %d"); exit 3 }; `+
-		`[Convert]::ToBase64String([IO.File]::ReadAllBytes($p))`, psQuote(path), max, max)
-	res, err := m.Exec(ctx, t, ExecRequest{Command: script})
+		`"$n"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($p))`, psQuote(path), max, max)
+	// Room for the whole file in base64, plus the length line.
+	res, err := m.Exec(ctx, t, ExecRequest{Command: script, MaxOutput: int(max/3+1)*4 + 64})
 	if err != nil {
 		return nil, nil, err
 	}
 	if res.ExitCode != 0 {
 		return nil, nil, fmt.Errorf("%s:%s: %s", t, path, strings.TrimSpace(res.Stderr))
 	}
-	b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(res.Stdout))
+	if res.Truncated {
+		return nil, nil, fmt.Errorf("%s:%s: the file was cut off in transfer", t, path)
+	}
+	size, data, _ := strings.Cut(strings.TrimSpace(res.Stdout), "\n")
+	b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(data))
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s:%s: %w", t, path, err)
+	}
+	if n, err := strconv.ParseInt(strings.TrimSpace(size), 10, 64); err != nil || n != int64(len(b)) {
+		return nil, nil, fmt.Errorf("%s:%s: got %d bytes of %s", t, path, len(b), strings.TrimSpace(size))
 	}
 	return b, &FileInfo{Target: t.String(), Path: path, Size: int64(len(b)), SHA256: Sum(b)}, nil
 }
