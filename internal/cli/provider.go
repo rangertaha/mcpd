@@ -27,8 +27,13 @@ func wantsProviders(args []string) bool {
 			return true
 		}
 	}
+	help := false
 	for _, a := range args {
 		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		if a == "help" && !help { // mcpd help p ...
+			help = true
 			continue
 		}
 		return a == "p" || a == "provider" || a == "man"

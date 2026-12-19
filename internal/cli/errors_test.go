@@ -3,6 +3,9 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -116,5 +119,83 @@ func TestCLIConsistency(t *testing.T) {
 	}
 	if out := must("config", "unset", "listen"); !strings.Contains(out, "(none)") {
 		t.Errorf("unset: %s", out)
+	}
+}
+
+// help works at every level, unknown commands and providers say so, and
+// --json output is always valid JSON with [] for empty lists and one
+// shape for a context entry.
+func TestHelpAndJSONShapes(t *testing.T) {
+	base := t.TempDir()
+	for k, v := range map[string]string{"MCPD_CONFIG_DIR": base + "/c", "MCPD_STATE_DIR": base + "/s", "MCPD_CACHE_DIR": base + "/k",
+		"MCPD_RUNTIME_DIR": base + "/r", "MCPD_SECRET_KEY": "", "CREDENTIALS_DIRECTORY": ""} {
+		t.Setenv(k, v)
+	}
+	mcpd := func(stdin string, args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := runCLIContext(context.Background(), append([]string{"mcpd"}, args...), strings.NewReader(stdin), &out, &errb)
+		return code, out.String(), errb.String()
+	}
+	for _, c := range [][]string{{"help"}, {"help", "config"}, {"plan", "help"}, {"help", "plan", "apply"}, {"plan"}, {"help", "p", "ssh"}, {"p", "ssh", "help"}} {
+		if code, out, errs := mcpd("", c...); code != 0 || !strings.Contains(out, "NAME:") {
+			t.Errorf("mcpd %s: %d %s%s", strings.Join(c, " "), code, out, errs)
+		}
+	}
+	for args, want := range map[string]string{
+		"bogus":         `unknown command "bogus" (see mcpd --help)`,
+		"provider list": `unknown provider "list"; see mcpd plugin list`,
+		"p nosuch":      `unknown provider "nosuch"`,
+		"help nope":     `unknown command "nope"`,
+		"plan nope":     `unknown command "nope" (see mcpd plan --help)`,
+	} {
+		if code, _, errs := mcpd("", strings.Fields(args)...); code == 0 || !strings.Contains(errs, want) || strings.Contains(errs, "help topic") {
+			t.Errorf("mcpd %s: %d %s", args, code, errs)
+		}
+	}
+
+	jsonOf := func(args ...string) any {
+		t.Helper()
+		code, out, errs := mcpd("", append([]string{"--json"}, args...)...)
+		var v any
+		if code != 0 || json.Unmarshal([]byte(out), &v) != nil {
+			t.Fatalf("mcpd --json %s: %d %q %s", strings.Join(args, " "), code, out, errs)
+		}
+		return v
+	}
+	if v := jsonOf("config", "get", "listen"); fmt.Sprint(v) != "map[default:<nil> key:listen value:<nil>]" {
+		t.Errorf("config get unset: %v", v)
+	}
+	if code, _, errs := mcpd("", "config", "set", "listen", "127.0.0.1:18111"); code != 0 {
+		t.Fatal(errs)
+	}
+	if v := jsonOf("config", "get", "listen").(map[string]any); v["value"] != "127.0.0.1:18111" {
+		t.Errorf("config get: %v", v)
+	}
+	for _, c := range [][]string{{"context", "list"}, {"plugin", "list", "--kind", "mcp"}, {"secret", "list"}, {"forward", "list"}, {"run", "list"}, {"plan", "list"}} {
+		if v, ok := jsonOf(c...).([]any); !ok || len(v) != 0 {
+			t.Errorf("mcpd --json %s: %v, want []", strings.Join(c, " "), v)
+		}
+	}
+	if code, _, errs := mcpd("{}", "plan", "create", "tiny", "-f", "-"); code != 0 {
+		t.Fatal(errs)
+	}
+	if v := jsonOf("plan", "show", "tiny").(map[string]any); fmt.Sprint(v["nodes"]) != "[]" || v["nodes"] == nil {
+		t.Errorf("plan show nodes: %v", v["nodes"])
+	}
+	if code, _, errs := mcpd("", "context", "set", "_", "k", "v", "--description", "d"); code != 0 {
+		t.Fatal(errs)
+	}
+	keys := func(m map[string]any) string {
+		var ks []string
+		for k := range m {
+			ks = append(ks, k)
+		}
+		sort.Strings(ks)
+		return strings.Join(ks, ",")
+	}
+	got := jsonOf("context", "get", "_", "k").(map[string]any)
+	listed := jsonOf("context", "list").([]any)[0].(map[string]any)
+	if keys(got) != keys(listed) || got["description"] != "d" || listed["locked"] != false {
+		t.Errorf("context get %v vs list %v", got, listed)
 	}
 }

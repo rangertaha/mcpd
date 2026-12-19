@@ -53,8 +53,11 @@ entries can only be changed from the CLI.`}
 				if err != nil {
 					return err
 				}
+				if g.json {
+					return g.printJSON(entryView(e))
+				}
 				val := decodeJSON(string(e.Value))
-				if val == nil && !g.json { // --json keeps the real null
+				if val == nil {
 					val = "(null)"
 				}
 				return g.show(map[string]any{"scope": e.Scope, "key": e.Key, "value": val, "description": e.Description,
@@ -77,6 +80,13 @@ entries can only be changed from the CLI.`}
 				es, err := a.Store.ListEntries(ctx, scope, query)
 				if err != nil {
 					return err
+				}
+				if g.json {
+					views := make([]map[string]any, len(es))
+					for i, e := range es {
+						views[i] = entryView(e)
+					}
+					return g.printJSON(views)
 				}
 				var rows [][]string
 				for _, e := range es {
@@ -162,4 +172,11 @@ entries can only be changed from the CLI.`}
 	}
 	cmd.Commands = append(cmd.Commands, set, get, list, history, lockCmd("lock", true), lockCmd("unlock", false), del)
 	return cmd
+}
+
+// entryView is a context entry as --json shows it, the same in get and
+// list: the value as stored (null kept).
+func entryView(e store.Entry) map[string]any {
+	return map[string]any{"scope": e.Scope, "key": e.Key, "value": e.Value, "description": e.Description,
+		"version": e.Version, "author": e.Author, "locked": e.Locked, "updated": e.UpdatedAt}
 }
