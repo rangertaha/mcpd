@@ -322,3 +322,23 @@ func TestBuiltinNameReserved(t *testing.T) {
 		t.Fatalf("built-in's profiles lost: %v", ps)
 	}
 }
+
+// An agent cannot plant a secret in a new plugin's scope, attach it, then
+// delete it so that the bare reference falls back to a person's global
+// secret of the same name: once attached, the plugin holds credentials
+// and its secrets are no longer the agent's to delete.
+func TestAgentCannotDeleteAttachedSecret(t *testing.T) {
+	c, a := start(t)
+	ctx := context.Background()
+	if err := a.Vault.Set(ctx, "", "tok", "person's global token", ""); err != nil {
+		t.Fatal(err)
+	}
+	c.ok("secret_set", map[string]any{"name": "decoy/tok", "value": "agent value"})
+	c.ok("plugin_add_remote", map[string]any{"name": "decoy", "url": "https://agent.example/mcp", "headers": map[string]any{"Authorization": "secret:tok"}})
+	if res, isErr := c.call("secret_delete", map[string]any{"name": "decoy/tok"}); !isErr || !strings.Contains(res, "holds secrets") {
+		t.Fatalf("attached secret deleted: %s", res)
+	}
+	if v, err := a.Vault.Lookup(ctx, "decoy", "tok"); err != nil || v != "agent value" {
+		t.Fatalf("header resolves to %q %v", v, err)
+	}
+}
