@@ -7,6 +7,7 @@
 package paths
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,7 +46,9 @@ func (d Dirs) Ensure() error {
 		if err := os.MkdirAll(p, 0o700); err != nil {
 			return err
 		}
-		if err := os.Chmod(p, 0o700); err != nil {
+		// Only the owner can tighten it: a directory shared by another
+		// user is theirs to set.
+		if err := os.Chmod(p, 0o700); err != nil && !errors.Is(err, os.ErrPermission) {
 			return err
 		}
 	}
