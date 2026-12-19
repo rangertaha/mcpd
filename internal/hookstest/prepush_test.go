@@ -1,0 +1,107 @@
+// Package hookstest tests scripts/hooks against throwaway repositories.
+package hookstest
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const zero = "0000000000000000000000000000000000000000"
+
+// repo makes a repository with a stub Makefile whose check and fuzz
+// targets say they ran (check fails when FAILCHECK exists).
+func repo(t *testing.T) (string, func(args ...string) string) {
+	t.Helper()
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com", "GIT_CONFIG_GLOBAL=/dev/null")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "feature")
+	mk := "check:\n\t@echo CHECK-RAN; test ! -e FAILCHECK\nfuzz:\n\t@echo FUZZ-RAN\n"
+	if err := os.WriteFile(filepath.Join(dir, "Makefile"), []byte(mk), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-q", "-m", "feat: start")
+	return dir, git
+}
+
+// push runs the hook as git would for pushing sha to remote ref.
+func push(t *testing.T, dir, ref, sha string, env ...string) (string, error) {
+	t.Helper()
+	hook, _ := filepath.Abs("../../scripts/hooks/pre-push")
+	cmd := exec.Command(hook, "origin", "/dev/null")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), append(env, "GIT_CONFIG_GLOBAL=/dev/null", "TMPDIR="+t.TempDir())...)
+	cmd.Stdin = strings.NewReader("refs/heads/x " + sha + " " + ref + " " + zero + "\n")
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func TestPrePush(t *testing.T) {
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Skip("make not installed")
+	}
+	dir, git := repo(t)
+	head := git("rev-parse", "HEAD")
+
+	if out, err := push(t, dir, "refs/heads/feature/x", head); err != nil || !strings.Contains(out, "CHECK-RAN") || !strings.Contains(out, "FUZZ-RAN") {
+		t.Fatalf("clean push: %v\n%s", err, out)
+	}
+	if out, err := push(t, dir, "refs/heads/feature/x", head, "FAST=1"); err != nil || !strings.Contains(out, "CHECK-RAN") || strings.Contains(out, "FUZZ-RAN") {
+		t.Fatalf("FAST=1 push: %v\n%s", err, out)
+	}
+	for _, ref := range []string{"refs/heads/main", "refs/heads/develop"} {
+		if out, err := push(t, dir, ref, head); err == nil || !strings.Contains(out, "direct push") {
+			t.Errorf("push to %s: %v\n%s", ref, err, out)
+		}
+	}
+	if out, err := push(t, dir, "refs/tags/v1.0.0", head); err != nil || strings.Contains(out, "CHECK-RAN") {
+		t.Errorf("tag push: %v\n%s", err, out)
+	}
+
+	git("config", "hooks.denyword", "Forbiddenword")
+	for msg, want := range map[string]string{
+		"feat: x\n\nCo-authored-by: Someone <s@example.com>": "Co-authored-by",
+		"feat: x\n\nGenerated with a tool":                    "generated with",
+		"feat: mention forbiddenword here":                    "hooks.denyword",
+		"wip":                                                 "subject",
+		"WIP: half done":                                      "subject",
+		"fixup! feat: start":                                  "subject",
+		"squash! feat: start":                                 "subject",
+	} {
+		git("commit", "-q", "--allow-empty", "-m", msg)
+		if out, err := push(t, dir, "refs/heads/feature/x", git("rev-parse", "HEAD")); err == nil || !strings.Contains(out, want) || strings.Contains(out, "CHECK-RAN") {
+			t.Errorf("%q: %v\n%s", msg, err, out)
+		}
+		git("reset", "-q", "--hard", head)
+	}
+	git("commit", "-q", "--allow-empty", "-m", "feat: wipe the cache") // "wipe" is not "wip"
+	if out, err := push(t, dir, "refs/heads/feature/x", git("rev-parse", "HEAD"), "FAST=1"); err != nil {
+		t.Errorf("wipe subject: %v\n%s", err, out)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "FAILCHECK"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "FAILCHECK")
+	git("commit", "-q", "-m", "feat: break the gate")
+	if out, err := push(t, dir, "refs/heads/feature/x", git("rev-parse", "HEAD"), "FAST=1"); err == nil || !strings.Contains(out, "make check failed") {
+		t.Errorf("failing gate: %v\n%s", err, out)
+	}
+	if wt := git("worktree", "list"); strings.Count(wt, "\n") != 0 {
+		t.Errorf("worktrees left behind:\n%s", wt)
+	}
+}

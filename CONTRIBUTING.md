@@ -22,6 +22,22 @@ make diagrams    # re-render docs/diagrams/*.svg from docs/diagrams/src/*.dot
 Tests never reach real clouds or the network: providers, SSH, WinRM and
 Kubernetes are faked in process. Keep it that way.
 
+### Hooks
+
+Run `make hooks` once per clone. It points git at `scripts/hooks`, whose
+pre-push hook refuses:
+
+- a direct push to `main` or `develop` (they move only through merged pull
+  requests);
+- a commit with a `Co-authored-by` trailer or "generated with" in its message;
+- a commit whose message contains a word you have listed with
+  `git config --add hooks.denyword WORD` (words your commits must never
+  contain; kept in your local git config, not in the repository);
+- a `wip`, `fixup!` or `squash!` subject;
+- code that fails `make check`, or `make fuzz` unless you push with `FAST=1`.
+  The race tests always run. The checks run on exactly the commits being
+  pushed, in a temporary worktree.
+
 ## Branches and pull requests
 
 - `main` holds released code; `develop` collects finished work.
