@@ -41,6 +41,8 @@ type Server struct {
 	ptys       []PTY
 	resizes    [][2]uint32
 	wg         sync.WaitGroup
+	conns      []net.Conn  // open client connections, closed at cleanup
+	closing    atomic.Bool // set at cleanup: stalled handlers give up
 }
 
 // Start runs a server until the test ends.
@@ -87,10 +89,32 @@ func Start(t testing.TB) *Server {
 			if err != nil {
 				return
 			}
-			go s.serve(c, cfg)
+			s.mu.Lock()
+			s.conns = append(s.conns, c)
+			s.mu.Unlock()
+			s.wg.Add(1)
+			go func() { defer s.wg.Done(); s.serve(c, cfg) }()
 		}
 	}()
-	t.Cleanup(func() { s.ln.Close(); s.wg.Wait() })
+	// Every connection and session handler is done before the test's
+	// cleanup goes on (its temp directories are removed next), so none
+	// writes files after the test.
+	t.Cleanup(func() {
+		s.closing.Store(true)
+		s.ln.Close()
+		s.mu.Lock()
+		for _, c := range s.conns {
+			c.Close()
+		}
+		s.mu.Unlock()
+		done := make(chan struct{})
+		go func() { s.wg.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Log("sshtest: handlers still running 10s after close")
+		}
+	})
 	return s
 }
 
@@ -115,7 +139,8 @@ func (s *Server) serve(c net.Conn, cfg *ssh.ServerConfig) {
 			if err != nil {
 				continue
 			}
-			go s.session(ch, creqs)
+			s.wg.Add(1)
+			go func() { defer s.wg.Done(); s.session(ch, creqs) }()
 		case "direct-tcpip":
 			if s.NoForward.Load() {
 				nc.Reject(ssh.Prohibited, "administratively prohibited")
@@ -238,7 +263,7 @@ func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request) {
 			s.mu.Lock()
 			s.sftpChans = append(s.sftpChans, ch)
 			s.mu.Unlock()
-			srv, err := sftp.NewServer(stallRW{ch, &s.SFTPStall})
+			srv, err := sftp.NewServer(stallRW{ch, &s.SFTPStall, &s.closing})
 			if err != nil {
 				return
 			}
@@ -291,11 +316,11 @@ func (s *Server) KillSFTP() {
 // stallRW stops reading requests while stall is set, as a hung server.
 type stallRW struct {
 	ssh.Channel
-	stall *atomic.Bool
+	stall, closing *atomic.Bool
 }
 
 func (r stallRW) Read(p []byte) (int, error) {
-	for r.stall.Load() {
+	for r.stall.Load() && !r.closing.Load() {
 		time.Sleep(10 * time.Millisecond)
 	}
 	return r.Channel.Read(p)
