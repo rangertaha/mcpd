@@ -228,8 +228,10 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 	lc := n.lifecycle()
 	protected := stored.Protected || lc.PreventDestroy
 	typeChange := ""
+	var typeOld *replaceCtx // the object of the old type, replaced below
 	if stored.Address != "" && (stored.Type != n.Type || stored.Plugin != key) {
-		// The node changed type or provider: delete the old object first.
+		// The node changed type or provider: the old object is replaced
+		// by one of the new type, once that one plans cleanly.
 		if protected {
 			nr.Action = store.ActionReplace
 			return errProtected(nr.Address, "replace")
@@ -242,10 +244,13 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 				nr.Action = store.ActionReplace
 				return err
 			}
-			if err := r.destroyWith(ctx, stored, nil); err != nil {
+			old, err := r.replaceCtxFor(ctx, stored)
+			if err != nil {
 				nr.Action = store.ActionReplace
 				return err
 			}
+			old.nr = nr
+			typeOld = old
 		}
 		stored = store.Resource{}
 	}
@@ -346,6 +351,18 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 	planned := pr.Planned
 	private = pr.Private
 	var deposed *replaceCtx // create_before_destroy: the old object, deleted after the create
+	if typeOld != nil {
+		// The new type planned cleanly (above): now the old object goes,
+		// before the create or, with create_before_destroy, after it.
+		if lc.CreateBeforeDestroy {
+			deposed = typeOld
+		} else {
+			if err := r.destroyWith(ctx, store.Resource{}, typeOld); err != nil {
+				return err
+			}
+			_ = r.e.Store.DeleteResource(context.WithoutCancel(ctx), r.plan, nr.Address)
+		}
+	}
 	if nr.Action == store.ActionReplace && !prior.IsNull() {
 		old := &replaceCtx{prov: prov, typ: n.Type, prior: prior, private: stored.Private, b: b, sens: sens, nr: nr}
 		if lc.CreateBeforeDestroy {
@@ -401,8 +418,9 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 		} else {
 			// The create failed part way and left a new object. Delete
 			// it, so the old object and its state stay as they were.
-			partial := *deposed
-			partial.prior, partial.private = res.State, res.Private
+			// The new object is of the new type and provider, which
+			// differ from the old one's after a type change.
+			partial := replaceCtx{prov: prov, typ: n.Type, prior: res.State, private: res.Private, b: b, sens: sens, nr: nr}
 			if derr := r.destroyWith(ctx, store.Resource{}, &partial); derr == nil {
 				_, _ = r.e.Store.AddChange(context.WithoutCancel(ctx), store.Change{Run: r.run, Plan: r.plan, Address: nr.Address, Action: nr.Action,
 					Status: StatusFailed, Before: jsonOf(nr.Before), Output: nr.Diagnostics, Error: applyErr.Error()})
@@ -515,21 +533,29 @@ func (r *runState) destroy(ctx context.Context, s store.Resource) (err error) {
 // destroyWith deletes a stored resource, or the old object of a resource
 // being replaced (rc). Stored deletions commit the state removal and the
 // change in one transaction.
+// replaceCtxFor loads a stored object with its own provider and schema.
+func (r *runState) replaceCtxFor(ctx context.Context, s store.Resource) (*replaceCtx, error) {
+	prov, _, err := r.provider(ctx, s.Plugin)
+	if err != nil {
+		return nil, err
+	}
+	schema, ok := prov.Schema().Resources[s.Type]
+	if !ok {
+		return nil, fmt.Errorf("provider %s has no resource type %q", s.Plugin, s.Type)
+	}
+	prior, err := r.prior(ctx, prov, s, schema.Block)
+	if err != nil {
+		return nil, err
+	}
+	return &replaceCtx{prov: prov, typ: s.Type, prior: prior, private: s.Private, b: schema.Block}, nil
+}
+
 func (r *runState) destroyWith(ctx context.Context, s store.Resource, rc *replaceCtx) error {
 	if rc == nil {
-		prov, _, err := r.provider(ctx, s.Plugin)
-		if err != nil {
+		var err error
+		if rc, err = r.replaceCtxFor(ctx, s); err != nil {
 			return err
 		}
-		schema, ok := prov.Schema().Resources[s.Type]
-		if !ok {
-			return fmt.Errorf("provider %s has no resource type %q", s.Plugin, s.Type)
-		}
-		prior, err := r.prior(ctx, prov, s, schema.Block)
-		if err != nil {
-			return err
-		}
-		rc = &replaceCtx{prov: prov, typ: s.Type, prior: prior, private: s.Private, b: schema.Block}
 	}
 	null := cty.NullVal(rc.b.ImpliedType())
 	dp, err := rc.prov.Plan(ctx, rc.typ, rc.prior, null, rc.private)

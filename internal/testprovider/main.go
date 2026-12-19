@@ -223,3 +223,18 @@ func (e *echo) Read(ctx context.Context, req datasource.ReadRequest, r *datasour
 	m.Output = types.StringValue(fmt.Sprintf("echo: %s", m.Input.ValueString()))
 	r.Diagnostics.Append(r.State.Set(ctx, &m)...)
 }
+
+// ModifyPlan is a test hook: content starting with "plan-fail" fails at
+// plan time.
+func (f *fileRes) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, r *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+	var m fileModel
+	r.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
+	if strings.HasPrefix(m.Content.ValueString(), "plan-fail") {
+		r.Diagnostics.AddError("plan failed", "test hook")
+	}
+}
+
+var _ resource.ResourceWithModifyPlan = (*fileRes)(nil)

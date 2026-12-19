@@ -466,3 +466,56 @@ func TestCancelBeforeLockFinishesRun(t *testing.T) {
 		t.Fatalf("run left %q: %v", r.Status, err)
 	}
 }
+
+// A type or provider change plans the new object before touching the
+// old one, and keeps create_before_destroy.
+func TestProviderChangePlansFirst(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a")
+	put(t, st, "p", lcSpec(t, map[string]map[string]any{"a": file(a, "1", nil)}))
+	mustApply(t, e, "p")
+	moved := func(content string, cbd bool) {
+		n := file(filepath.Join(dir, "b"), content, nil)
+		n["provider"] = "alt"
+		if cbd {
+			n["lifecycle"] = map[string]any{"create_before_destroy": true}
+		}
+		b, _ := json.Marshal(map[string]any{"providers": map[string]any{"alt": map[string]any{"plugin": "mcpdtest"}}, "resources": map[string]any{"a": n}})
+		put(t, st, "p", string(b))
+	}
+	// The new object fails to plan: the old one is untouched.
+	moved("plan-fail", false)
+	if rep, _ := e.Execute(ctx, "p", Options{Action: ActionApply}); rep.Status == StatusOK {
+		t.Fatal("failed plan reported ok")
+	}
+	if _, err := os.Stat(a); err != nil {
+		t.Fatal("old object deleted before the new one planned")
+	}
+	if r, err := st.GetResource(ctx, "p", "resource.a"); err != nil || r.Plugin != "mcpdtest" {
+		t.Fatalf("old state lost: %v %+v", err, r)
+	}
+	// create_before_destroy: a failed create leaves the old object.
+	moved("partial-fail", true)
+	if rep, _ := e.Execute(ctx, "p", Options{Action: ActionApply}); rep.Status == StatusOK {
+		t.Fatal("failed create reported ok")
+	}
+	if _, err := os.Stat(a); err != nil {
+		t.Fatal("create_before_destroy deleted the old object before creating")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "b")); err == nil {
+		t.Fatal("partial replacement left behind")
+	}
+	// And a good change replaces it.
+	moved("2", true)
+	if rep, _ := e.Execute(ctx, "p", Options{Action: ActionApply}); rep.Status != StatusOK {
+		t.Fatalf("%+v", rep)
+	}
+	if _, err := os.Stat(a); err == nil {
+		t.Fatal("old object kept")
+	}
+	if r, _ := st.GetResource(ctx, "p", "resource.a"); r.Plugin != "alt" {
+		t.Fatalf("not replaced: %+v", r)
+	}
+}
