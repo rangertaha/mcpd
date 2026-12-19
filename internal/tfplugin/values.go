@@ -58,6 +58,12 @@ func decode(b *Block, raw []byte) (cty.Value, error) {
 	if len(raw) == 0 {
 		return cty.NullVal(ty), nil
 	}
+	// Providers may send JSON instead of msgpack (DynamicValue.json).
+	// The type is an object, so msgpack starts with a map, nil or
+	// extension byte (0x80 and up); JSON with "{" or "null" (below).
+	if raw[0] < 0x80 {
+		return ctyjson.Unmarshal(raw, ty)
+	}
 	return msgpack.Unmarshal(raw, ty)
 }
 

@@ -32,6 +32,9 @@ func undv6(d *pb.DynamicValue) []byte {
 	if d == nil {
 		return nil
 	}
+	if len(d.Msgpack) == 0 && len(d.Json) > 0 {
+		return d.Json // decode tells the two apart
+	}
 	return d.Msgpack
 }
 
