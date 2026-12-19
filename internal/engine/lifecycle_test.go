@@ -829,7 +829,9 @@ func TestChangesOnlyThroughScrubber(t *testing.T) {
 			if !strings.Contains(line, "Store.Commit(") && !strings.Contains(line, "Store.AddChange(") {
 				continue
 			}
-			if !strings.Contains(line, "return r.e.Store.") || f != "engine.go" {
+			wrapper := strings.Contains(line, "return r.e.Store.AddChange(context.WithoutCancel(ctx), c)") ||
+				strings.Contains(line, "r.e.Store.Commit(context.WithoutCancel(ctx), r.plan, address, put, c)")
+			if !wrapper || f != "engine.go" {
 				t.Errorf("%s:%d records a change without scrubbing; use r.commit or r.addChange", f, i+1)
 			}
 		}
@@ -937,5 +939,19 @@ func TestNestedBlockRefSensitive(t *testing.T) {
 	}
 	if got := r.scrub("db.internal refused hunter22"); got != "db.internal refused (sensitive)" {
 		t.Fatalf("scrubbed: %q", got)
+	}
+}
+
+// Commits are retried on a busy database, and only then.
+func TestCommitBusyClassified(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"database is locked (5) (SQLITE_BUSY)": true,
+		"sqlite: SQLITE_BUSY":                  true,
+		`plan "x": not found`:                  false,
+		"UNIQUE constraint failed":             false,
+	} {
+		if got := busy(errors.New(msg)); got != want {
+			t.Errorf("%q: busy=%v", msg, got)
+		}
 	}
 }

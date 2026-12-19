@@ -671,7 +671,29 @@ func (r *runState) addChange(ctx context.Context, c store.Change) (int64, error)
 // through addChange or commit.
 func (r *runState) commit(ctx context.Context, address string, put *store.Resource, c store.Change) error {
 	c.Error, c.Output = r.scrub(c.Error), r.scrub(c.Output)
-	return r.e.Store.Commit(context.WithoutCancel(ctx), r.plan, address, put, c)
+	var err error
+	// The object has changed already: a database busy with other writers
+	// (the daemon and a CLI run) is waited out rather than losing track of
+	// it. A rolled-back commit is safe to repeat.
+	for attempt := 0; attempt < commitTries; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
+		}
+		if err = r.e.Store.Commit(context.WithoutCancel(ctx), r.plan, address, put, c); err == nil || !busy(err) {
+			return err
+		}
+	}
+	return err
+}
+
+// commitTries bounds the attempts to record a change while the database
+// is busy (each already waits busy_timeout).
+const commitTries = 4
+
+// busy reports whether err is the database being locked by another writer.
+func busy(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "database is locked") || strings.Contains(msg, "SQLITE_BUSY")
 }
 
 // resolve resolves one reference; see resolver.

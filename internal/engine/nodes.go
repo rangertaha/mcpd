@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/zclconf/go-cty/cty"
@@ -484,11 +485,16 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 		State: string(state), View: string(jsonOf(after)), Private: res.Private, DependsOn: r.graph.Deps[nr.Address], Tainted: tainted,
 		Protected: protected, Deposed: depRec,
 	}, c)
+	if err != nil {
+		// The provider made the change but it is not recorded: say what
+		// to do, or the next apply makes another one.
+		err = fmt.Errorf("%s was changed (id %s) but could not be recorded: %w; if it is missing from state, adopt it with mcpd plan import %s %s %s",
+			nr.Address, idOf(res.State), err, r.plan, strings.TrimPrefix(nr.Address, "resource."), idOf(res.State))
+		r.logf("%v", err)
+		return errors.Join(applyErr, err)
+	}
 	if applyErr != nil {
 		return applyErr
-	}
-	if err != nil {
-		return err
 	}
 	r.setValue(nr.Address, res.State)
 	if depRec != "" {
