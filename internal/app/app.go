@@ -416,9 +416,13 @@ func RedactURL(raw string) string { return runtime.RedactURL(raw) }
 // would shadow the built-in: its record is dropped (only the record; the
 // profiles and secrets under the name are the built-in's). An MCP server
 // does not shadow it, but cannot keep the name: it is renamed to
-// NAME-mcp (or NAME-mcp-N), keeping everything, and the secrets it
-// references in the old scope are copied to the new one (the originals
-// stay, as the built-in may use them).
+// NAME-mcp (or NAME-mcp-N, a name with no record and no secrets), keeping
+// everything, and the secrets it references in the old scope are copied
+// to the new one (the originals stay, as the built-in may use them).
+//
+// It is best effort: a row or a secret it cannot move is left as it is,
+// with a warning, so that mcpd always opens. Only a database failure
+// stops it.
 func (a *App) moveOffBuiltinNames(ctx context.Context) error {
 	for _, name := range builtinNames {
 		p, err := a.Store.GetPlugin(ctx, name)
@@ -434,58 +438,86 @@ func (a *App) moveOffBuiltinNames(ctx context.Context) error {
 			a.Log.Warn("removed a provider record that shadowed a built-in provider; its profiles and secrets were kept", "plugin", name)
 			continue
 		}
-		to := name + "-mcp"
-		for i := 2; ; i++ {
-			if _, err := a.Store.GetPlugin(ctx, to); errors.Is(err, store.ErrNotFound) {
-				break
-			} else if err != nil {
-				return err
-			}
-			to = fmt.Sprintf("%s-mcp-%d", name, i)
-		}
-		env := map[string]string{}
-		for k, v := range p.Env {
-			ref, isRef := strings.CutPrefix(v, runtime.SecretPrefix)
-			if !isRef {
-				env[k] = v
-				continue
-			}
-			scope, sec, err := runtime.SplitName(ref)
-			if err != nil {
-				return err
-			}
-			if scope != "" && scope != name {
-				env[k] = v // another scope's: unchanged
-				continue
-			}
-			if scope == "" {
-				if _, err := a.Store.SealedSecret(ctx, name, sec); errors.Is(err, store.ErrNotFound) {
-					env[k] = v // a global secret
-					continue
-				}
-			}
-			val, err := a.Vault.Get(ctx, name, sec)
-			if err != nil {
-				return fmt.Errorf("copying secret %s/%s for %s: %w", name, sec, to, err)
-			}
-			byAgent := false
-			if list, err := a.Store.ListSecrets(ctx, name, false); err == nil {
-				for _, s := range list {
-					if s.Name == sec {
-						byAgent = s.ByAgent
-					}
-				}
-			}
-			if err := a.Vault.SetBy(ctx, to, sec, val, "", byAgent); err != nil {
-				return err
-			}
-			env[k] = runtime.SecretPrefix + sec
-		}
-		p.Env = env
-		if err := a.Store.RenamePlugin(ctx, name, p, to); err != nil {
+		to, err := a.freePluginName(ctx, name+"-mcp")
+		if err != nil {
 			return err
+		}
+		p.Env = a.copyScopedRefs(ctx, name, to, p.Env)
+		if err := a.Store.RenamePlugin(ctx, name, p, to); err != nil {
+			a.Log.Warn("could not rename an MCP server off a built-in provider's name; remove it with mcpd plugin remove", "plugin", name, "err", err)
+			continue
 		}
 		a.Log.Warn("renamed an MCP server off a built-in provider's name", "from", name, "to", to)
 	}
 	return nil
+}
+
+// freePluginName returns base, or base-N, the first with neither a plugin
+// record nor secrets in its scope.
+func (a *App) freePluginName(ctx context.Context, base string) (string, error) {
+	for i := 1; ; i++ {
+		to := base
+		if i > 1 {
+			to = fmt.Sprintf("%s-%d", base, i)
+		}
+		if _, err := a.Store.GetPlugin(ctx, to); err == nil {
+			continue
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return "", err
+		}
+		secs, err := a.Store.ListSecrets(ctx, to, false)
+		if err != nil {
+			return "", err
+		}
+		if len(secs) == 0 {
+			return to, nil
+		}
+	}
+}
+
+// copyScopedRefs copies the secrets env references in scope from to scope
+// to, returning env with those references made scope-less. A reference
+// it cannot copy (missing, unreadable, malformed) is kept as it was, with
+// a warning; an existing secret in to is never overwritten.
+func (a *App) copyScopedRefs(ctx context.Context, from, to string, env map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range env {
+		out[k] = v
+		ref, isRef := strings.CutPrefix(v, runtime.SecretPrefix)
+		if !isRef {
+			continue
+		}
+		scope, sec, err := runtime.SplitName(ref)
+		if err != nil || (scope != "" && scope != from) {
+			continue // malformed, or another scope's: unchanged
+		}
+		if scope == "" {
+			if _, err := a.Store.SealedSecret(ctx, from, sec); err != nil {
+				continue // a global secret, or nothing: resolves as before
+			}
+		}
+		val, err := a.Vault.Get(ctx, from, sec)
+		if err != nil {
+			a.Log.Warn("could not copy a secret for a renamed MCP server; its reference is unchanged", "secret", from+"/"+sec, "to", to, "err", err)
+			continue
+		}
+		byAgent := false
+		if list, err := a.Store.ListSecrets(ctx, from, false); err == nil {
+			for _, s := range list {
+				if s.Name == sec {
+					byAgent = s.ByAgent
+				}
+			}
+		}
+		if _, err := a.Store.SealedSecret(ctx, to, sec); err == nil {
+			a.Log.Warn("a secret of that name exists already for the renamed MCP server; kept it, reference unchanged", "secret", to+"/"+sec)
+			continue
+		}
+		if err := a.Vault.SetBy(ctx, to, sec, val, "", byAgent); err != nil {
+			a.Log.Warn("could not copy a secret for a renamed MCP server; its reference is unchanged", "secret", from+"/"+sec, "to", to, "err", err)
+			continue
+		}
+		out[k] = runtime.SecretPrefix + sec
+	}
+	return out
 }

@@ -1,0 +1,21 @@
+// title: Guardrails
+// desc: Before a change runs, mcpd checks read_only mode, the plugin and secret policy for agents, a person's protection on a resource, lifecycle rules (prevent_destroy, ignore_changes, replace_triggered_by) and the action the caller previewed. create_before_destroy creates the replacement first, records the old object as deposed and deletes it after; a failed delete is retried by the next apply.
+digraph guardrails {
+  bgcolor="transparent"; rankdir=TB; nodesep=0.3; ranksep=0.35;
+  fontname="Helvetica"; fontsize=12; fontcolor="#6b7280";
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, penwidth=1.4, fillcolor="#fee2e2", color="#dc2626", fontcolor="#7f1d1d"];
+  edge [color="#6b7280", fontcolor="#6b7280", fontname="Helvetica", fontsize=9, arrowsize=0.7];
+
+  change [label="a change: create, update, replace or delete", fillcolor="#dbeafe", color="#3b82f6", fontcolor="#1e3a8a"];
+  ro [label="read_only\nagents may only read"];
+  pol [label="plugin and secret policy\nagents cannot change plugins\nthat hold a person's credentials"];
+  prot [label="protected resource\nset by resource_protect or a person"];
+  lc [label="lifecycle\nprevent_destroy · ignore_changes\nreplace_triggered_by"];
+  exp [label="expect\nonly the previewed action runs"];
+  cbd [label="create_before_destroy\nnew first · old kept as deposed\ndeleted after, retried if it fails", fillcolor="#ede9fe", color="#8b5cf6", fontcolor="#4c1d95"];
+  ok [label="change runs and is committed", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+
+  change -> ro -> pol -> prot -> lc -> exp -> ok;
+  exp -> cbd [style=dashed, label="replace"];
+  cbd -> ok;
+}

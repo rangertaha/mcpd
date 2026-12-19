@@ -1,0 +1,31 @@
+// title: Without and with mcpd
+// desc: Left, an agent talks to many MCP servers and cloud APIs directly, each with its own tools, credentials and no shared state. Right, the agent talks to mcpd alone, which runs the Terraform providers and MCP servers behind one MCP server, with state, locks and sealed secrets.
+digraph landscape {
+  bgcolor="transparent"; rankdir=LR; nodesep=0.25; ranksep=0.5; compound=true;
+  fontname="Helvetica"; fontsize=12; fontcolor="#6b7280";
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, penwidth=1.4];
+  edge [color="#6b7280", fontcolor="#6b7280", fontname="Helvetica", fontsize=9, arrowsize=0.7];
+
+  subgraph cluster_without {
+    label="Without mcpd"; color="#9ca3af"; style="rounded,dashed";
+    a1 [label="AI agent", fillcolor="#dbeafe", color="#3b82f6", fontcolor="#1e3a8a"];
+    s1 [label="MCP server A", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+    s2 [label="MCP server B", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+    s3 [label="MCP server C", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+    c1 [label="cloud API", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+    h1 [label="hosts (ssh)", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+    a1 -> {s1 s2 s3 c1 h1} [label=""];
+    note1 [shape=note, label="every tool listed to the agent\ncredentials in each client\nno shared state: rediscover each time", fillcolor="#fee2e2", color="#dc2626", fontcolor="#7f1d1d"];
+  }
+
+  subgraph cluster_with {
+    label="With mcpd"; color="#9ca3af"; style="rounded,dashed";
+    a2 [label="AI agent", fillcolor="#dbeafe", color="#3b82f6", fontcolor="#1e3a8a"];
+    m [label="mcpd\none MCP server\nplans · state · locks · sealed secrets", fillcolor="#ede9fe", color="#8b5cf6", fontcolor="#4c1d95"];
+    t [label="Terraform providers", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+    s [label="MCP servers", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+    h [label="hosts · pods", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+    a2 -> m [label="search, then\none plan per change"];
+    m -> {t s h};
+  }
+}

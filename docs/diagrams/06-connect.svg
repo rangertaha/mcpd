@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+ "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg role="img" aria-labelledby="06-connect-title 06-connect-desc" width="721pt" height="243pt"
+ viewBox="0.00 0.00 721.00 243.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<title id="06-connect-title">Connections and port forwarding</title>
+<desc id="06-connect-desc">mcpd connect and forward, and the agents' shell and file tools, reach hosts and pods a plan manages with stored credentials and pinned keys: SSH (through bastions if set), WinRM for Windows hosts, and the Kubernetes API for pods. Idle connections are closed. AWS SSM is planned and not built yet.</desc>
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 239.25)">
+<title>connect</title>
+<!-- person -->
+<g id="node1" class="node">
+<title>person</title>
+<path fill="#dbeafe" stroke="#3b82f6" stroke-width="1.4" d="M112,-155C112,-155 31.5,-155 31.5,-155 25.5,-155 19.5,-149 19.5,-143 19.5,-143 19.5,-131 19.5,-131 19.5,-125 25.5,-119 31.5,-119 31.5,-119 112,-119 112,-119 118,-119 124,-125 124,-131 124,-131 124,-143 124,-143 124,-149 118,-155 112,-155"/>
+<text xml:space="preserve" text-anchor="middle" x="71.75" y="-140.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#1e3a8a">person</text>
+<text xml:space="preserve" text-anchor="middle" x="71.75" y="-126.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#1e3a8a">mcpd c · mcpd f</text>
+</g>
+<!-- mgr -->
+<g id="node3" class="node">
+<title>mgr</title>
+<path fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.4" d="M360.5,-132.25C360.5,-132.25 191.5,-132.25 191.5,-132.25 185.5,-132.25 179.5,-126.25 179.5,-120.25 179.5,-120.25 179.5,-95.75 179.5,-95.75 179.5,-89.75 185.5,-83.75 191.5,-83.75 191.5,-83.75 360.5,-83.75 360.5,-83.75 366.5,-83.75 372.5,-89.75 372.5,-95.75 372.5,-95.75 372.5,-120.25 372.5,-120.25 372.5,-126.25 366.5,-132.25 360.5,-132.25"/>
+<text xml:space="preserve" text-anchor="middle" x="276" y="-117.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">connection managers</text>
+<text xml:space="preserve" text-anchor="middle" x="276" y="-104.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">stored credentials · pinned keys</text>
+<text xml:space="preserve" text-anchor="middle" x="276" y="-90.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">idle connections closed</text>
+</g>
+<!-- person&#45;&gt;mgr -->
+<g id="edge1" class="edge">
+<title>person&#45;&gt;mgr</title>
+<path fill="none" stroke="#6b7280" d="M124.57,-129.57C138.72,-127.54 154.58,-125.27 170.55,-122.98"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="170.82,-125.41 177.41,-121.99 170.13,-120.56 170.82,-125.41"/>
+</g>
+<!-- agent -->
+<g id="node2" class="node">
+<title>agent</title>
+<path fill="#dbeafe" stroke="#3b82f6" stroke-width="1.4" d="M131.5,-97C131.5,-97 12,-97 12,-97 6,-97 0,-91 0,-85 0,-85 0,-73 0,-73 0,-67 6,-61 12,-61 12,-61 131.5,-61 131.5,-61 137.5,-61 143.5,-67 143.5,-73 143.5,-73 143.5,-85 143.5,-85 143.5,-91 137.5,-97 131.5,-97"/>
+<text xml:space="preserve" text-anchor="middle" x="71.75" y="-82.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#1e3a8a">AI agent</text>
+<text xml:space="preserve" text-anchor="middle" x="71.75" y="-68.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#1e3a8a">shell_* · file_* · pod_list</text>
+</g>
+<!-- agent&#45;&gt;mgr -->
+<g id="edge2" class="edge">
+<title>agent&#45;&gt;mgr</title>
+<path fill="none" stroke="#6b7280" d="M144.06,-89.22C152.68,-90.46 161.61,-91.74 170.59,-93.03"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="170.05,-95.43 177.33,-94 170.75,-90.58 170.05,-95.43"/>
+</g>
+<!-- ssh -->
+<g id="node4" class="node">
+<title>ssh</title>
+<path fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.4" d="M566.25,-235.25C566.25,-235.25 420.5,-235.25 420.5,-235.25 414.5,-235.25 408.5,-229.25 408.5,-223.25 408.5,-223.25 408.5,-198.75 408.5,-198.75 408.5,-192.75 414.5,-186.75 420.5,-186.75 420.5,-186.75 566.25,-186.75 566.25,-186.75 572.25,-186.75 578.25,-192.75 578.25,-198.75 578.25,-198.75 578.25,-223.25 578.25,-223.25 578.25,-229.25 572.25,-235.25 566.25,-235.25"/>
+<text xml:space="preserve" text-anchor="middle" x="493.38" y="-220.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">SSH</text>
+<text xml:space="preserve" text-anchor="middle" x="493.38" y="-207.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">shells · files · &#45;L/&#45;D forwards</text>
+<text xml:space="preserve" text-anchor="middle" x="493.38" y="-193.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">bastions</text>
+</g>
+<!-- mgr&#45;&gt;ssh -->
+<g id="edge3" class="edge">
+<title>mgr&#45;&gt;ssh</title>
+<path fill="none" stroke="#6b7280" d="M324.1,-132.95C349,-145.89 380.2,-161.73 408.5,-175 413.93,-177.54 419.58,-180.12 425.27,-182.67"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="424.27,-184.9 431.66,-185.5 426.26,-180.42 424.27,-184.9"/>
+</g>
+<!-- winrm -->
+<g id="node5" class="node">
+<title>winrm</title>
+<path fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.4" d="M558.75,-164.25C558.75,-164.25 428,-164.25 428,-164.25 422,-164.25 416,-158.25 416,-152.25 416,-152.25 416,-127.75 416,-127.75 416,-121.75 422,-115.75 428,-115.75 428,-115.75 558.75,-115.75 558.75,-115.75 564.75,-115.75 570.75,-121.75 570.75,-127.75 570.75,-127.75 570.75,-152.25 570.75,-152.25 570.75,-158.25 564.75,-164.25 558.75,-164.25"/>
+<text xml:space="preserve" text-anchor="middle" x="493.38" y="-149.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">WinRM</text>
+<text xml:space="preserve" text-anchor="middle" x="493.38" y="-136.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">HTTPS, certificate pinned</text>
+<text xml:space="preserve" text-anchor="middle" x="493.38" y="-122.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">PowerShell sessions</text>
+</g>
+<!-- mgr&#45;&gt;winrm -->
+<g id="edge5" class="edge">
+<title>mgr&#45;&gt;winrm</title>
+<path fill="none" stroke="#6b7280" d="M373.03,-122.27C384.5,-123.97 396.14,-125.7 407.43,-127.38"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="406.8,-129.76 414.09,-128.37 407.52,-124.92 406.8,-129.76"/>
+</g>
+<!-- k8s -->
+<g id="node6" class="node">
+<title>k8s</title>
+<path fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.4" d="M541.88,-94C541.88,-94 444.88,-94 444.88,-94 438.88,-94 432.88,-88 432.88,-82 432.88,-82 432.88,-70 432.88,-70 432.88,-64 438.88,-58 444.88,-58 444.88,-58 541.88,-58 541.88,-58 547.88,-58 553.88,-64 553.88,-70 553.88,-70 553.88,-82 553.88,-82 553.88,-88 547.88,-94 541.88,-94"/>
+<text xml:space="preserve" text-anchor="middle" x="493.38" y="-79.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">Kubernetes API</text>
+<text xml:space="preserve" text-anchor="middle" x="493.38" y="-65.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">exec · port&#45;forward</text>
+</g>
+<!-- mgr&#45;&gt;k8s -->
+<g id="edge7" class="edge">
+<title>mgr&#45;&gt;k8s</title>
+<path fill="none" stroke="#6b7280" d="M373.03,-93.73C390.23,-91.18 407.82,-88.56 424.04,-86.15"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="424.32,-88.59 430.89,-85.14 423.6,-83.74 424.32,-88.59"/>
+</g>
+<!-- ssm -->
+<g id="node7" class="node">
+<title>ssm</title>
+<path fill="#f3f4f6" stroke="#9ca3af" stroke-width="1.4" stroke-dasharray="5,2" d="M515.62,-36C515.62,-36 471.12,-36 471.12,-36 465.12,-36 459.12,-30 459.12,-24 459.12,-24 459.12,-12 459.12,-12 459.12,-6 465.12,0 471.12,0 471.12,0 515.62,0 515.62,0 521.62,0 527.62,-6 527.62,-12 527.62,-12 527.62,-24 527.62,-24 527.62,-30 521.62,-36 515.62,-36"/>
+<text xml:space="preserve" text-anchor="middle" x="493.38" y="-21.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#374151">AWS SSM</text>
+<text xml:space="preserve" text-anchor="middle" x="493.38" y="-7.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#374151">(planned)</text>
+</g>
+<!-- mgr&#45;&gt;ssm -->
+<g id="edge9" class="edge">
+<title>mgr&#45;&gt;ssm</title>
+<path fill="none" stroke="#6b7280" stroke-dasharray="5,2" d="M327.37,-83.18C351.64,-71.59 381.31,-57.97 408.5,-47 422.12,-41.5 437.22,-36.08 450.81,-31.44"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="451.34,-33.85 457.18,-29.29 449.77,-29.21 451.34,-33.85"/>
+</g>
+<!-- lin -->
+<g id="node8" class="node">
+<title>lin</title>
+<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M691,-229C691,-229 636,-229 636,-229 630,-229 624,-223 624,-217 624,-217 624,-205 624,-205 624,-199 630,-193 636,-193 636,-193 691,-193 691,-193 697,-193 703,-199 703,-205 703,-205 703,-217 703,-217 703,-223 697,-229 691,-229"/>
+<text xml:space="preserve" text-anchor="middle" x="663.5" y="-214.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">Linux hosts</text>
+<text xml:space="preserve" text-anchor="middle" x="663.5" y="-200.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">ssh_host</text>
+</g>
+<!-- ssh&#45;&gt;lin -->
+<g id="edge4" class="edge">
+<title>ssh&#45;&gt;lin</title>
+<path fill="none" stroke="#6b7280" d="M578.93,-211C591.31,-211 603.68,-211 614.95,-211"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="614.84,-213.45 621.84,-211 614.84,-208.55 614.84,-213.45"/>
+</g>
+<!-- win -->
+<g id="node9" class="node">
+<title>win</title>
+<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M700.75,-158C700.75,-158 626.25,-158 626.25,-158 620.25,-158 614.25,-152 614.25,-146 614.25,-146 614.25,-134 614.25,-134 614.25,-128 620.25,-122 626.25,-122 626.25,-122 700.75,-122 700.75,-122 706.75,-122 712.75,-128 712.75,-134 712.75,-134 712.75,-146 712.75,-146 712.75,-152 706.75,-158 700.75,-158"/>
+<text xml:space="preserve" text-anchor="middle" x="663.5" y="-143.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">Windows hosts</text>
+<text xml:space="preserve" text-anchor="middle" x="663.5" y="-129.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">rdp_host</text>
+</g>
+<!-- winrm&#45;&gt;win -->
+<g id="edge6" class="edge">
+<title>winrm&#45;&gt;win</title>
+<path fill="none" stroke="#6b7280" d="M571.06,-140C582.65,-140 594.43,-140 605.51,-140"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="605.32,-142.45 612.32,-140 605.32,-137.55 605.32,-142.45"/>
+</g>
+<!-- pods -->
+<g id="node10" class="node">
+<title>pods</title>
+<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M690.25,-94C690.25,-94 636.75,-94 636.75,-94 630.75,-94 624.75,-88 624.75,-82 624.75,-82 624.75,-70 624.75,-70 624.75,-64 630.75,-58 636.75,-58 636.75,-58 690.25,-58 690.25,-58 696.25,-58 702.25,-64 702.25,-70 702.25,-70 702.25,-82 702.25,-82 702.25,-88 696.25,-94 690.25,-94"/>
+<text xml:space="preserve" text-anchor="middle" x="663.5" y="-79.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">pods</text>
+<text xml:space="preserve" text-anchor="middle" x="663.5" y="-65.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">k8s_cluster</text>
+</g>
+<!-- k8s&#45;&gt;pods -->
+<g id="edge8" class="edge">
+<title>k8s&#45;&gt;pods</title>
+<path fill="none" stroke="#6b7280" d="M554.12,-76C574.43,-76 596.81,-76 615.93,-76"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="615.68,-78.45 622.68,-76 615.68,-73.55 615.68,-78.45"/>
+</g>
+</g>
+</svg>

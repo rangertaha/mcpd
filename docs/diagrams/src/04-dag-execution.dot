@@ -1,0 +1,25 @@
+// title: How a plan runs
+// desc: A run takes the plan's lock, then walks its resources as a DAG, in parallel where dependencies allow. For each node it reads current state (refresh), plans the change, checks lifecycle rules and the change the caller previewed, applies it and commits state and history together. Destroy and refresh are runs too. Outputs are saved after a clean apply, and the lock is released.
+digraph dag {
+  bgcolor="transparent"; rankdir=LR; nodesep=0.3; ranksep=0.4;
+  fontname="Helvetica"; fontsize=12; fontcolor="#6b7280";
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, penwidth=1.4, fillcolor="#ede9fe", color="#8b5cf6", fontcolor="#4c1d95"];
+  edge [color="#6b7280", fontcolor="#6b7280", fontname="Helvetica", fontsize=9, arrowsize=0.7];
+
+  lock [label="start run\nlock the plan"];
+  subgraph cluster_node {
+    label="each node, dependencies first, in parallel"; color="#9ca3af"; style="rounded,dashed";
+    refresh [label="refresh\nread current state\n(leftover deposed objects\ncleaned up first)"];
+    plan [label="plan\nproposed change"];
+    check [label="lifecycle and expect\nprevent_destroy · ignore_changes\npreviewed action", fillcolor="#fee2e2", color="#dc2626", fontcolor="#7f1d1d"];
+    apply [label="apply"];
+    commit [label="commit\nstate + history", fillcolor="#fef3c7", color="#d97706", fontcolor="#78350f"];
+    refresh -> plan -> check -> apply -> commit;
+  }
+  stop [label="plan action stops here\n(preview)", fillcolor="#dbeafe", color="#3b82f6", fontcolor="#1e3a8a"];
+  out [label="outputs saved\nlock released"];
+
+  lock -> refresh;
+  check -> stop [style=dashed, label="plan"];
+  commit -> out;
+}

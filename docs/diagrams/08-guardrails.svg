@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+ "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg role="img" aria-labelledby="08-guardrails-title 08-guardrails-desc" width="324pt" height="533pt"
+ viewBox="0.00 0.00 324.00 533.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<title id="08-guardrails-title">Guardrails</title>
+<desc id="08-guardrails-desc">Before a change runs, mcpd checks read_only mode, the plugin and secret policy for agents, a person's protection on a resource, lifecycle rules (prevent_destroy, ignore_changes, replace_triggered_by) and the action the caller previewed. create_before_destroy creates the replacement first, records the old object as deposed and deletes it after; a failed delete is retried by the next apply.</desc>
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 528.75)">
+<title>guardrails</title>
+<!-- change -->
+<g id="node1" class="node">
+<title>change</title>
+<path fill="#dbeafe" stroke="#3b82f6" stroke-width="1.4" d="M304.12,-524.75C304.12,-524.75 72.12,-524.75 72.12,-524.75 66.12,-524.75 60.12,-518.75 60.12,-512.75 60.12,-512.75 60.12,-500.75 60.12,-500.75 60.12,-494.75 66.12,-488.75 72.12,-488.75 72.12,-488.75 304.12,-488.75 304.12,-488.75 310.12,-488.75 316.12,-494.75 316.12,-500.75 316.12,-500.75 316.12,-512.75 316.12,-512.75 316.12,-518.75 310.12,-524.75 304.12,-524.75"/>
+<text xml:space="preserve" text-anchor="middle" x="188.12" y="-503.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#1e3a8a">a change: create, update, replace or delete</text>
+</g>
+<!-- ro -->
+<g id="node2" class="node">
+<title>ro</title>
+<path fill="#fee2e2" stroke="#dc2626" stroke-width="1.4" d="M244.5,-461.75C244.5,-461.75 131.75,-461.75 131.75,-461.75 125.75,-461.75 119.75,-455.75 119.75,-449.75 119.75,-449.75 119.75,-437.75 119.75,-437.75 119.75,-431.75 125.75,-425.75 131.75,-425.75 131.75,-425.75 244.5,-425.75 244.5,-425.75 250.5,-425.75 256.5,-431.75 256.5,-437.75 256.5,-437.75 256.5,-449.75 256.5,-449.75 256.5,-455.75 250.5,-461.75 244.5,-461.75"/>
+<text xml:space="preserve" text-anchor="middle" x="188.12" y="-446.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">read_only</text>
+<text xml:space="preserve" text-anchor="middle" x="188.12" y="-433.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">agents may only read</text>
+</g>
+<!-- change&#45;&gt;ro -->
+<g id="edge1" class="edge">
+<title>change&#45;&gt;ro</title>
+<path fill="none" stroke="#6b7280" d="M188.12,-488.11C188.12,-482.62 188.12,-476.46 188.12,-470.54"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="190.58,-470.66 188.13,-463.66 185.68,-470.66 190.58,-470.66"/>
+</g>
+<!-- pol -->
+<g id="node3" class="node">
+<title>pol</title>
+<path fill="#fee2e2" stroke="#dc2626" stroke-width="1.4" d="M271.5,-398.75C271.5,-398.75 104.75,-398.75 104.75,-398.75 98.75,-398.75 92.75,-392.75 92.75,-386.75 92.75,-386.75 92.75,-362.25 92.75,-362.25 92.75,-356.25 98.75,-350.25 104.75,-350.25 104.75,-350.25 271.5,-350.25 271.5,-350.25 277.5,-350.25 283.5,-356.25 283.5,-362.25 283.5,-362.25 283.5,-386.75 283.5,-386.75 283.5,-392.75 277.5,-398.75 271.5,-398.75"/>
+<text xml:space="preserve" text-anchor="middle" x="188.12" y="-384.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">plugin and secret policy</text>
+<text xml:space="preserve" text-anchor="middle" x="188.12" y="-370.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">agents cannot change plugins</text>
+<text xml:space="preserve" text-anchor="middle" x="188.12" y="-357.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">that hold a person&#39;s credentials</text>
+</g>
+<!-- ro&#45;&gt;pol -->
+<g id="edge2" class="edge">
+<title>ro&#45;&gt;pol</title>
+<path fill="none" stroke="#6b7280" d="M188.12,-425.08C188.12,-419.68 188.12,-413.56 188.12,-407.51"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="190.58,-407.89 188.13,-400.89 185.68,-407.89 190.58,-407.89"/>
+</g>
+<!-- prot -->
+<g id="node4" class="node">
+<title>prot</title>
+<path fill="#fee2e2" stroke="#dc2626" stroke-width="1.4" d="M283.12,-323.25C283.12,-323.25 93.12,-323.25 93.12,-323.25 87.12,-323.25 81.12,-317.25 81.12,-311.25 81.12,-311.25 81.12,-299.25 81.12,-299.25 81.12,-293.25 87.12,-287.25 93.12,-287.25 93.12,-287.25 283.12,-287.25 283.12,-287.25 289.12,-287.25 295.12,-293.25 295.12,-299.25 295.12,-299.25 295.12,-311.25 295.12,-311.25 295.12,-317.25 289.12,-323.25 283.12,-323.25"/>
+<text xml:space="preserve" text-anchor="middle" x="188.12" y="-308.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">protected resource</text>
+<text xml:space="preserve" text-anchor="middle" x="188.12" y="-294.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">set by resource_protect or a person</text>
+</g>
+<!-- pol&#45;&gt;prot -->
+<g id="edge3" class="edge">
+<title>pol&#45;&gt;prot</title>
+<path fill="none" stroke="#6b7280" d="M188.12,-349.6C188.12,-343.92 188.12,-337.83 188.12,-332.07"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="190.58,-332.45 188.13,-325.45 185.68,-332.45 190.58,-332.45"/>
+</g>
+<!-- lc -->
+<g id="node5" class="node">
+<title>lc</title>
+<path fill="#fee2e2" stroke="#dc2626" stroke-width="1.4" d="M277.5,-260.25C277.5,-260.25 98.75,-260.25 98.75,-260.25 92.75,-260.25 86.75,-254.25 86.75,-248.25 86.75,-248.25 86.75,-223.75 86.75,-223.75 86.75,-217.75 92.75,-211.75 98.75,-211.75 98.75,-211.75 277.5,-211.75 277.5,-211.75 283.5,-211.75 289.5,-217.75 289.5,-223.75 289.5,-223.75 289.5,-248.25 289.5,-248.25 289.5,-254.25 283.5,-260.25 277.5,-260.25"/>
+<text xml:space="preserve" text-anchor="middle" x="188.12" y="-245.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">lifecycle</text>
+<text xml:space="preserve" text-anchor="middle" x="188.12" y="-232.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">prevent_destroy · ignore_changes</text>
+<text xml:space="preserve" text-anchor="middle" x="188.12" y="-218.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">replace_triggered_by</text>
+</g>
+<!-- prot&#45;&gt;lc -->
+<g id="edge4" class="edge">
+<title>prot&#45;&gt;lc</title>
+<path fill="none" stroke="#6b7280" d="M188.12,-286.58C188.12,-281.18 188.12,-275.06 188.12,-269.01"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="190.58,-269.39 188.13,-262.39 185.68,-269.39 190.58,-269.39"/>
+</g>
+<!-- exp -->
+<g id="node6" class="node">
+<title>exp</title>
+<path fill="#fee2e2" stroke="#dc2626" stroke-width="1.4" d="M269.62,-184.75C269.62,-184.75 106.62,-184.75 106.62,-184.75 100.62,-184.75 94.62,-178.75 94.62,-172.75 94.62,-172.75 94.62,-160.75 94.62,-160.75 94.62,-154.75 100.62,-148.75 106.62,-148.75 106.62,-148.75 269.62,-148.75 269.62,-148.75 275.62,-148.75 281.62,-154.75 281.62,-160.75 281.62,-160.75 281.62,-172.75 281.62,-172.75 281.62,-178.75 275.62,-184.75 269.62,-184.75"/>
+<text xml:space="preserve" text-anchor="middle" x="188.12" y="-169.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">expect</text>
+<text xml:space="preserve" text-anchor="middle" x="188.12" y="-156.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">only the previewed action runs</text>
+</g>
+<!-- lc&#45;&gt;exp -->
+<g id="edge5" class="edge">
+<title>lc&#45;&gt;exp</title>
+<path fill="none" stroke="#6b7280" d="M188.12,-211.1C188.12,-205.42 188.12,-199.33 188.12,-193.57"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="190.58,-193.95 188.13,-186.95 185.68,-193.95 190.58,-193.95"/>
+</g>
+<!-- cbd -->
+<g id="node7" class="node">
+<title>cbd</title>
+<path fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.4" d="M174.25,-111.5C174.25,-111.5 12,-111.5 12,-111.5 6,-111.5 0,-105.5 0,-99.5 0,-99.5 0,-75 0,-75 0,-69 6,-63 12,-63 12,-63 174.25,-63 174.25,-63 180.25,-63 186.25,-69 186.25,-75 186.25,-75 186.25,-99.5 186.25,-99.5 186.25,-105.5 180.25,-111.5 174.25,-111.5"/>
+<text xml:space="preserve" text-anchor="middle" x="93.12" y="-97.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">create_before_destroy</text>
+<text xml:space="preserve" text-anchor="middle" x="93.12" y="-83.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">new first · old kept as deposed</text>
+<text xml:space="preserve" text-anchor="middle" x="93.12" y="-70.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">deleted after, retried if it fails</text>
+</g>
+<!-- exp&#45;&gt;cbd -->
+<g id="edge7" class="edge">
+<title>exp&#45;&gt;cbd</title>
+<path fill="none" stroke="#6b7280" stroke-dasharray="5,2" d="M166.57,-148.16C155.38,-139.04 141.42,-127.65 128.69,-117.26"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="130.31,-115.42 123.33,-112.89 127.21,-119.22 130.31,-115.42"/>
+<text xml:space="preserve" text-anchor="middle" x="165.63" y="-127.2" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#6b7280">replace</text>
+</g>
+<!-- ok -->
+<g id="node8" class="node">
+<title>ok</title>
+<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M235.75,-36C235.75,-36 76.5,-36 76.5,-36 70.5,-36 64.5,-30 64.5,-24 64.5,-24 64.5,-12 64.5,-12 64.5,-6 70.5,0 76.5,0 76.5,0 235.75,0 235.75,0 241.75,0 247.75,-6 247.75,-12 247.75,-12 247.75,-24 247.75,-24 247.75,-30 241.75,-36 235.75,-36"/>
+<text xml:space="preserve" text-anchor="middle" x="156.12" y="-14.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">change runs and is committed</text>
+</g>
+<!-- exp&#45;&gt;ok -->
+<g id="edge6" class="edge">
+<title>exp&#45;&gt;ok</title>
+<path fill="none" stroke="#6b7280" d="M194.27,-148.34C200.65,-127.34 208.28,-91.33 197.12,-63 194.14,-55.42 189.17,-48.38 183.7,-42.24"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="185.78,-40.87 179.16,-37.52 182.24,-44.27 185.78,-40.87"/>
+</g>
+<!-- cbd&#45;&gt;ok -->
+<g id="edge8" class="edge">
+<title>cbd&#45;&gt;ok</title>
+<path fill="none" stroke="#6b7280" d="M115.51,-62.35C121.46,-56.01 127.87,-49.16 133.81,-42.82"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="135.52,-44.58 138.52,-37.8 131.94,-41.23 135.52,-44.58"/>
+</g>
+</g>
+</svg>
