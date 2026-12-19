@@ -424,31 +424,47 @@ func (a *App) ResourceChange(ctx context.Context, verb string, r ResourceRequest
 	if _, err := a.Engine.Prepare(ctx, raw); err != nil {
 		return nil, err
 	}
+	// Preview against the stored plan without saving the change: a new
+	// spec is saved only when the change is committed, and only if nobody
+	// changed the plan in between.
 	p := store.Plan{Name: name, Description: fmt.Sprintf("%s %s", r.Type, r.Name), Spec: string(raw)}
-	if exists {
-		err = a.Store.UpdatePlan(ctx, p)
-	} else {
-		err = a.Store.CreatePlan(ctx, p)
-	}
-	if err != nil {
-		return nil, err
-	}
-	restore := func(ctx context.Context) error {
-		ctx = context.WithoutCancel(ctx)
-		if !exists {
-			return a.Store.DeletePlan(ctx, name)
+	if !exists {
+		if err := a.Store.CreatePlan(ctx, store.Plan{Name: name, Description: p.Description, Spec: "{}"}); err != nil {
+			return nil, err
 		}
-		return a.Store.UpdatePlan(ctx, old)
+		if old, err = a.Store.GetPlan(ctx, name); err != nil {
+			return nil, err
+		}
 	}
-	rep, err := a.Engine.Execute(ctx, name, engine.Options{Action: engine.ActionPlan})
+	cancel := func(ctx context.Context) error {
+		if exists {
+			return nil
+		}
+		ctx = context.WithoutCancel(ctx)
+		if res, _ := a.Store.Resources(ctx, name); len(res) > 0 {
+			return nil
+		}
+		return a.Store.DeletePlan(ctx, name)
+	}
+	rep, err := a.Engine.Execute(ctx, name, engine.Options{Action: engine.ActionPlan, Spec: raw})
 	if err != nil || rep.Status != engine.StatusOK {
-		_ = restore(ctx)
+		_ = cancel(ctx)
 		if err == nil {
 			err = reportErr(rep)
 		}
 		return &Change{Report: rep}, err
 	}
 	commit := func(ctx context.Context) (*engine.Report, error) {
+		cur, err := a.Store.GetPlan(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		if cur.Spec != old.Spec {
+			return nil, fmt.Errorf("%s %q changed since this plan was made; run the command again", r.Type, r.Name)
+		}
+		if err := a.Store.UpdatePlan(ctx, p); err != nil {
+			return nil, err
+		}
 		rep, err := a.Engine.Execute(ctx, name, engine.Options{Action: engine.ActionApply})
 		if err != nil {
 			return rep, err
@@ -461,7 +477,7 @@ func (a *App) ResourceChange(ctx context.Context, verb string, r ResourceRequest
 		}
 		return rep, nil
 	}
-	return &Change{Report: rep, Commit: commit, Cancel: restore}, nil
+	return &Change{Report: rep, Commit: commit, Cancel: cancel}, nil
 }
 
 // Replaces reports whether a planned change replaces (destroys and

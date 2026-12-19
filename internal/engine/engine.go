@@ -66,6 +66,9 @@ type Options struct {
 	// Slots, if set, is a budget shared by concurrent runs: each provider
 	// operation holds one slot.
 	Slots chan struct{}
+	// Spec, if set, is planned or applied instead of the stored spec (the
+	// plan must exist): previewing a change before it is saved.
+	Spec []byte
 	// ReadOnly runs for a read-only caller, as if ctx were marked with
 	// ReadOnly (for runs started on another context, like queued jobs).
 	ReadOnly bool
@@ -114,7 +117,11 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 	if err != nil {
 		return nil, err
 	}
-	spec, err := Parse([]byte(p.Spec))
+	raw := []byte(p.Spec)
+	if o.Spec != nil {
+		raw = o.Spec
+	}
+	spec, err := Parse(raw)
 	if err != nil {
 		return nil, err
 	}
