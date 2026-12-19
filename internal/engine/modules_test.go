@@ -312,3 +312,36 @@ func TestDestroyAfterModuleDeleted(t *testing.T) {
 		t.Fatalf("state left: %+v", res)
 	}
 }
+
+// A module's provider fed by a sensitive input is recorded with the
+// expression itself, so destroy can configure it after the module is
+// gone; never as "(sensitive)", never as the resolved value.
+func TestModuleProviderSensitiveRecorded(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	f := filepath.Join(t.TempDir(), "f")
+	put(t, st, "cloud", `{"inputs": {"key": {"type": "string", "sensitive": true}},
+	  "providers": {"mcpdtest": {"config": {"prefix": "${var.key}"}}},
+	  "resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "`+f+`", "content": "x"}}}}`)
+	put(t, st, "app", `{"modules": {"m": {"plan": "cloud", "inputs": {"key": "${secret.token}"}}}}`)
+	if rep, err := e.Execute(ctx, "app", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	res, err := st.Resources(ctx, "app")
+	if err != nil || len(res) != 1 {
+		t.Fatalf("%v %+v", err, res)
+	}
+	decl := res[0].ProviderDecl
+	if !strings.Contains(decl, "${secret.token}") || strings.Contains(decl, "(sensitive)") {
+		t.Fatalf("recorded provider: %s", decl)
+	}
+	if b, _ := os.ReadFile(f); strings.Contains(decl, strings.TrimSuffix(string(b), "x")) && len(b) > 1 {
+		t.Fatalf("resolved value recorded: %s", decl)
+	}
+	if err := st.DeletePlan(ctx, "cloud"); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := e.Execute(ctx, "app", Options{Action: ActionDestroy}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("destroy: %v %+v", err, rep)
+	}
+}

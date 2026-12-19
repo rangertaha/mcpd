@@ -741,8 +741,35 @@ func (r *runState) decl(key string) string {
 			p.Plugin = key
 		}
 	}
+	// Recorded to configure the provider later (a destroy after its module
+	// or alias is gone), so keep the expressions themselves: a sensitive
+	// module value would otherwise marshal as "(sensitive)". They are the
+	// parent's references (${var.X}, ${secret.X}) as stored in its spec,
+	// never resolved values.
+	p.Config, _ = unwrapExprs(p.Config).(map[string]any)
 	b, _ := json.Marshal(p)
 	return string(b)
+}
+
+// unwrapExprs replaces module expressions with the expression written.
+func unwrapExprs(v any) any {
+	switch x := v.(type) {
+	case moduleExpr:
+		return unwrapExprs(x.V)
+	case map[string]any:
+		m := make(map[string]any, len(x))
+		for k, e := range x {
+			m[k] = unwrapExprs(e)
+		}
+		return m
+	case []any:
+		l := make([]any, len(x))
+		for i, e := range x {
+			l[i] = unwrapExprs(e)
+		}
+		return l
+	}
+	return v
 }
 
 // ModuleUsers lists the saved plans that use plan name as a module.
