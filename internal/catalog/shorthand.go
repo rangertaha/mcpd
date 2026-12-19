@@ -148,11 +148,25 @@ func (p *parser) members(end byte) (*node, error) {
 			return nil, err
 		}
 		n.obj = append(n.obj, [2]any{key, v})
-		if p.peek() == ',' {
-			p.pos++
+		if err := p.separator(end); err != nil {
+			return nil, err
 		}
 	}
 	return n, nil
+}
+
+// separator consumes the comma after a member or item. Anything else
+// must be the closing bracket (or the end of a top-level value).
+func (p *parser) separator(end byte) error {
+	switch c := p.peek(); {
+	case c == ',':
+		p.pos++
+		return nil
+	case p.pos >= len(p.s), end != 0 && c == end:
+		return nil
+	default:
+		return p.errf("unexpected %q", c)
+	}
 }
 
 func (p *parser) items(end byte) (*node, error) {
@@ -163,8 +177,8 @@ func (p *parser) items(end byte) (*node, error) {
 			return nil, err
 		}
 		n.list = append(n.list, v)
-		if p.peek() == ',' {
-			p.pos++
+		if err := p.separator(end); err != nil {
+			return nil, err
 		}
 	}
 	return n, nil
