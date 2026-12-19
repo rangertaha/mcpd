@@ -49,8 +49,10 @@ pre-push hook refuses:
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org):
   `fix: ...`, `feat: ...`, `docs: ...`, `build: ...`. Say what changed and why
   in the body. Every bug fix comes with a test that fails without it.
-- In the pull request, say what changed, why, and how you tested it (the
-  `make check` and `make fuzz` results).
+- Pull requests follow the template in `.github/pull_request_template.md`:
+  what changed, why, the test that fails on the old code, the gate results, the
+  surfaces touched (CLI, agent tools, docs), existing data and crash or
+  concurrency between steps, and the root cause when it fixes an earlier fix.
 
 ## Releases
 
