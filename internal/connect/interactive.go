@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -38,11 +39,30 @@ type SessionOptions struct {
 // to the local terminal, and returns its exit status. Cancelling ctx
 // ends the session.
 func (m *Manager) Interactive(ctx context.Context, t Target, term Term, o SessionOptions) (int, error) {
-	c, release, err := m.acquire(ctx, t)
-	if err != nil {
-		return -1, err
+	var c *conn
+	if o.ForwardAgent {
+		// A connection of its own: the agent handler is per connection,
+		// and on a shared one the host could keep using the local agent
+		// after this session, through other users' sessions.
+		if err := t.Validate(); err != nil {
+			return -1, err
+		}
+		start := time.Now()
+		dc, err := m.dial(ctx, t, false)
+		m.observe("dial", start, err)
+		if err != nil {
+			return -1, err
+		}
+		defer dc.close()
+		c = dc
+	} else {
+		pc, release, err := m.acquire(ctx, t)
+		if err != nil {
+			return -1, err
+		}
+		defer release()
+		c = pc
 	}
-	defer release()
 	sess, err := c.client.NewSession()
 	if err != nil {
 		return -1, fmt.Errorf("session on %s: %w", t, err)

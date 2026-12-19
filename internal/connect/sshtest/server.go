@@ -257,7 +257,7 @@ func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request) {
 			}
 		default:
 			if r.WantReply {
-				r.Reply(r.Type == "env" || r.Type == "pty-req", nil)
+				r.Reply(r.Type == "env" || r.Type == "pty-req" || r.Type == "auth-agent-req@openssh.com", nil)
 			}
 		}
 	}

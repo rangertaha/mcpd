@@ -6,8 +6,10 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"golang.org/x/crypto/ssh/agent"
 	"io"
 	"net"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -326,5 +328,42 @@ func TestForwardRefusedKeepsShells(t *testing.T) {
 	}
 	if s.Logins.Load() != logins {
 		t.Fatalf("reconnected: logins %d -> %d", logins, s.Logins.Load())
+	}
+}
+
+// Agent forwarding uses a connection of its own, closed with the
+// session, so the local agent never stays attached to a shared one.
+func TestForwardAgentPrivateConnection(t *testing.T) {
+	s := sshtest.Start(t)
+	m, tgt := pinned(t, s)
+	ctx := context.Background()
+	sock := filepath.Join(t.TempDir(), "agent.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	kr := agent.NewKeyring()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go agent.ServeAgent(kr, c)
+		}
+	}()
+	t.Setenv("SSH_AUTH_SOCK", sock)
+	if _, err := m.Exec(ctx, tgt, ExecRequest{Command: "true"}); err != nil { // a pooled connection
+		t.Fatal(err)
+	}
+	pooled := len(m.List())
+	for i := 0; i < 2; i++ {
+		if _, err := m.Interactive(ctx, tgt, Term{Stdout: io.Discard, Stderr: io.Discard}, SessionOptions{Command: "true", ForwardAgent: true}); err != nil {
+			t.Fatalf("session %d: %v", i, err)
+		}
+	}
+	if n := len(m.List()); n != pooled {
+		t.Fatalf("pooled connections %d -> %d", pooled, n)
 	}
 }
