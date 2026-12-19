@@ -519,3 +519,37 @@ func TestProviderChangePlansFirst(t *testing.T) {
 		t.Fatalf("not replaced: %+v", r)
 	}
 }
+
+// A data read that depends_on a resource being changed waits for the
+// apply in a plan, as Terraform does, so the preview does not fail.
+func TestDataDependsOnDeferred(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	f := filepath.Join(t.TempDir(), "x")
+	b, _ := json.Marshal(map[string]any{
+		"resources": map[string]any{"cfg": file(f, "hello", nil)},
+		"data":      map[string]any{"read": map[string]any{"type": "mcpdtest_echo", "depends_on": []string{"resource.cfg"}, "config": map[string]any{"input": "file:" + f}}},
+		"outputs":   map[string]any{"got": "${data.read.output}"},
+	})
+	put(t, st, "d", string(b))
+	rep, err := e.Execute(ctx, "d", Options{Action: ActionPlan})
+	if err != nil || rep.Status != StatusOK {
+		t.Fatalf("plan: %v %+v", err, rep)
+	}
+	for _, n := range rep.Nodes {
+		if n.Address == "data.read" && (n.Status != StatusPlanned || !strings.Contains(n.Diagnostics, "deferred")) {
+			t.Fatalf("read not deferred: %+v", n)
+		}
+	}
+	rep = mustApply(t, e, "d")
+	if fmt.Sprint(rep.Outputs["got"]) != "> hello" && fmt.Sprint(rep.Outputs["got"]) != "hello" {
+		t.Fatalf("apply output: %v", rep.Outputs["got"])
+	}
+	// Nothing changing now: the plan reads at once.
+	rep, _ = e.Execute(ctx, "d", Options{Action: ActionPlan})
+	for _, n := range rep.Nodes {
+		if n.Address == "data.read" && n.Status == StatusPlanned {
+			t.Fatalf("read deferred with nothing pending: %+v", n)
+		}
+	}
+}

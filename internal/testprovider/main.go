@@ -221,6 +221,14 @@ func (e *echo) Read(ctx context.Context, req datasource.ReadRequest, r *datasour
 	var m echoModel
 	r.Diagnostics.Append(req.Config.Get(ctx, &m)...)
 	m.Output = types.StringValue(fmt.Sprintf("echo: %s", m.Input.ValueString()))
+	if f, ok := strings.CutPrefix(m.Input.ValueString(), "file:"); ok { // test hook: read a file
+		b, err := os.ReadFile(f)
+		if err != nil {
+			r.Diagnostics.AddError("read failed", err.Error())
+			return
+		}
+		m.Output = types.StringValue(string(b))
+	}
 	r.Diagnostics.Append(r.State.Set(ctx, &m)...)
 }
 

@@ -174,6 +174,16 @@ func (r *runState) readData(ctx context.Context, nr *NodeResult, prov tfplugin.I
 		r.setValue(nr.Address, cty.UnknownVal(b.ImpliedType()))
 		return nil
 	}
+	if r.action == ActionPlan {
+		// As Terraform does: a read that depends_on something changing
+		// would see it as it is now, not as the apply leaves it.
+		if d := r.pendingDep(n.DependsOn); d != "" {
+			nr.Status = StatusPlanned
+			nr.Diagnostics = "read deferred to apply: it depends on " + d + ", which has changes"
+			r.setValue(nr.Address, cty.UnknownVal(b.ImpliedType()))
+			return nil
+		}
+	}
 	if IsReadOnly(ctx) {
 		guard := r.e.DataGuard
 		if guard == nil {
@@ -738,4 +748,25 @@ func idOf(v cty.Value) string {
 		return "id unknown"
 	}
 	return id.AsString()
+}
+
+// pendingDep returns the first of deps (explicit depends_on) that this
+// plan changes, or whose read was itself deferred to apply.
+func (r *runState) pendingDep(deps []string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, d := range deps {
+		addr := d
+		if ref, err := parseRef(d); err == nil {
+			addr = ref.Address()
+		}
+		nr := r.results[addr]
+		if nr == nil || nr.Status != StatusPlanned {
+			continue
+		}
+		if nr.Action != store.ActionNoop {
+			return addr
+		}
+	}
+	return ""
 }
