@@ -906,7 +906,9 @@ func (g *globals) emit(cmd *cli.Command, v map[string]any) error {
 		if len(sel) == 1 && !g.json {
 			for _, val := range sel {
 				if scalar(val) {
-					fmt.Fprintln(g.stdout, text(val, 0))
+					// One value, for scripts: exactly as stored, not
+					// formatted for reading (no local times, yes/no, "-").
+					fmt.Fprintln(g.stdout, rawScalar(val))
 					return nil
 				}
 				out = val
@@ -966,4 +968,20 @@ func pick(v any, path string) (any, bool) {
 		}
 	}
 	return cur, true
+}
+
+// rawScalar prints one value as it is: strings bare, null empty, others
+// in their JSON form.
+func rawScalar(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return x
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprint(v)
+	}
+	return string(b)
 }

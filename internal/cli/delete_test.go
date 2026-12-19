@@ -36,3 +36,11 @@ func TestDeleteTakesName(t *testing.T) {
 		}
 	}
 }
+
+func TestRawScalar(t *testing.T) {
+	for v, want := range map[any]string{nil: "", true: "true", "2026-01-02T03:04:05Z": "2026-01-02T03:04:05Z", int64(3): "3", "a b": "a b"} {
+		if got := rawScalar(v); got != want {
+			t.Errorf("%v: %q, want %q", v, got, want)
+		}
+	}
+}

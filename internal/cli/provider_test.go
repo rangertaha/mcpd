@@ -109,8 +109,8 @@ func TestProviderCommands(t *testing.T) {
 	if b, _ := os.ReadFile(f); string(b) != "> bye" {
 		t.Fatalf("update: %q", b)
 	}
-	if out := e.ok("", "p", "mcpdtest", "file", "get", "--ref", "a", "--query", "tags"); strings.Contains(out, "Env") {
-		t.Fatalf("unset: %s", out)
+	if out := e.ok("", "p", "mcpdtest", "file", "get", "--ref", "a", "--query", "tags"); out != "\n" {
+		t.Fatalf("unset: %q (one value prints raw: null is empty, not -)", out)
 	}
 	if out := e.ok("", "p", "mcpdtest", "file", "update", "--ref", "a", "--content", "bye", "--yes"); !strings.Contains(out, "No changes") {
 		t.Fatalf("no-op update: %s", out)
