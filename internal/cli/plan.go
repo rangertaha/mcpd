@@ -53,6 +53,11 @@ func planCmd(g *globals) *cli.Command {
 					desc = spec.Description
 				}
 				return g.with(ctx, func(ctx context.Context, a *app.App) error {
+					if spec, err := a.Engine.Prepare(ctx, raw); err != nil {
+						return err
+					} else if err := a.CheckSpecSecrets(ctx, spec); err != nil {
+						return err
+					}
 					p := store.Plan{Name: args[0], Description: desc, Spec: string(raw)}
 					if create {
 						err = a.Store.CreatePlan(ctx, p)

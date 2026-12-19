@@ -82,3 +82,23 @@ func TestWriteOnlyDefaultPath(t *testing.T) {
 		t.Fatalf("literal default by path through a module accepted: %+v", rep)
 	}
 }
+
+// Sensitive attributes get the same run-time check as write-only ones,
+// for specs stored without a cached schema: a literal is refused before
+// anything is applied or stored in state.
+func TestSensitiveLiteralRefusedAtRun(t *testing.T) {
+	e, st, _ := setup(t)
+	ctx := context.Background()
+	f := filepath.Join(t.TempDir(), "f")
+	put(t, st, "lit", fmt.Sprintf(`{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": %q, "content": "x", "password": "hunter2"}}}}`, f))
+	if rep, _ := e.Execute(ctx, "lit", Options{Action: ActionApply}); rep == nil || !strings.Contains(fmt.Sprint(rep), "sensitive") {
+		t.Fatalf("literal sensitive value accepted: %+v", rep)
+	}
+	if res, _ := st.Resources(ctx, "lit"); len(res) != 0 {
+		t.Fatal("state stored")
+	}
+	put(t, st, "ref", fmt.Sprintf(`{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": %q, "content": "x", "password": "${secret.token}"}}}}`, f))
+	if rep, err := e.Execute(ctx, "ref", Options{Action: ActionPlan}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("secret refused: %v %+v", err, rep)
+	}
+}

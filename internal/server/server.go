@@ -17,7 +17,6 @@ import (
 
 	"github.com/rangertaha/mcpd/internal"
 	"github.com/rangertaha/mcpd/internal/app"
-	"github.com/rangertaha/mcpd/internal/catalog"
 	"github.com/rangertaha/mcpd/internal/engine"
 	"github.com/rangertaha/mcpd/internal/metrics"
 	"github.com/rangertaha/mcpd/internal/runtime"
@@ -775,7 +774,7 @@ func (h *handlers) validate(ctx context.Context, v any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := h.checkWriteOnly(ctx, spec); err != nil {
+	if err := h.a.CheckSpecSecrets(ctx, spec); err != nil {
 		return nil, err
 	}
 	g, err := spec.Graph()
@@ -813,41 +812,4 @@ func pluginSummary(p store.Plugin) map[string]any {
 	}
 	return map[string]any{"name": p.Name, "kind": p.Kind, "source": src, "version": p.Version, "url": url,
 		"transport": p.Transport, "enabled": p.Enabled, "env_keys": env, "has_config": len(p.Config) > 0, "updated_at": p.UpdatedAt}
-}
-
-// checkWriteOnly refuses literal write-only values before a spec is
-// stored, for providers whose schema is cached. The engine checks again
-// at run time for the rest.
-func (h *handlers) checkWriteOnly(ctx context.Context, spec *engine.Spec) error {
-	for _, kind := range []string{"resource", "data"} {
-		nodes := spec.Resources
-		if kind == "data" {
-			nodes = spec.Data
-		}
-		for name, n := range nodes {
-			if n == nil {
-				continue
-			}
-			plugin := engine.ProviderKey(n)
-			if p, ok := spec.Providers[plugin]; ok && p.Plugin != "" {
-				plugin = p.Plugin
-			}
-			cat, err := h.a.CachedCatalog(ctx, plugin)
-			if err != nil || cat == nil {
-				continue
-			}
-			t, err := cat.Type(n.Type)
-			if err != nil {
-				continue
-			}
-			attrs := t.Resource
-			if kind == "data" {
-				attrs = t.Data
-			}
-			if p := catalog.WriteOnlyLiteral(attrs, engine.WriteOnlyView(spec, n.Config)); p != "" {
-				return fmt.Errorf("%s.%s: %s is write-only: give it as ${secret.NAME} or a variable, not a literal value (plans are stored; write-only values never are)", kind, name, p)
-			}
-		}
-	}
-	return nil
 }

@@ -354,6 +354,14 @@ func WriteOnlyLiteral(attrs []*Attr, cfg map[string]any) string {
 	return findIn(attrs, cfg, func(a *Attr, v any) bool { return a.WriteOnly && hasLiteral(v) })
 }
 
+// SensitiveRefLiteral returns the path of a sensitive attribute that cfg
+// gives a literal value rather than a ${...} reference, or "". Plans may
+// take a sensitive value from any reference (a secret or a variable
+// given at run time), never as a stored literal.
+func SensitiveRefLiteral(attrs []*Attr, cfg map[string]any) string {
+	return findIn(attrs, cfg, func(a *Attr, v any) bool { return a.Sensitive && hasLiteral(v) })
+}
+
 // hasLiteral reports whether v holds a value that is not one whole
 // ${...} reference ("pa${x}" is partly literal).
 func hasLiteral(v any) bool {

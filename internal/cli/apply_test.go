@@ -109,3 +109,14 @@ func TestListRejectsQuery(t *testing.T) {
 		t.Fatalf("list --query: exit %d: %s", code, errs)
 	}
 }
+
+// plan create -f refuses a clear sensitive value, as the agent tools do.
+func TestPlanCreateRefusesClearSecret(t *testing.T) {
+	e := newEnv(t)
+	e.ok("", "plugin", "install", buildTestProvider(t), "--name", "mcpdtest")
+	f := filepath.Join(t.TempDir(), "f")
+	spec := `{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "` + f + `", "content": "a", "password": "hunter2"}}}}`
+	if _, errs, code := e.run(spec, "plan", "create", "p", "-f", "-"); code == 0 || !strings.Contains(errs, "sensitive") {
+		t.Fatalf("plan create: exit %d: %s", code, errs)
+	}
+}

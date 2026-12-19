@@ -191,3 +191,61 @@ func TestAgentLifecycle(t *testing.T) {
 		}
 	}
 }
+
+// A clear value for a sensitive attribute is refused in a plan spec, as
+// for the resource tools; references (secrets, variables) are fine.
+func TestAgentSensitiveRefusedBeforeSave(t *testing.T) {
+	c, _ := start(t)
+	c.ok("plugin_install", map[string]any{"source": testProvider, "name": "mcpdtest"})
+	f := filepath.Join(t.TempDir(), "x.txt")
+	cfg := map[string]any{"filename": f, "content": "c", "password": "hunter2"}
+	spec := map[string]any{"resources": map[string]any{"x": map[string]any{"type": "mcpdtest_file", "config": cfg}}}
+	for _, tool := range []string{"plan_create", "plan_validate"} {
+		args := map[string]any{"name": "pw", "spec": spec}
+		if tool == "plan_validate" {
+			delete(args, "name")
+		}
+		if res, isErr := c.call(tool, args); !isErr || !strings.Contains(res, "sensitive") {
+			t.Fatalf("%s took a clear password: %s", tool, res)
+		}
+	}
+	if _, isErr := c.call("plan_get", map[string]any{"name": "pw"}); !isErr {
+		t.Fatal("plan was stored")
+	}
+	// A variable default is stored too.
+	spec["variables"] = map[string]any{"pw": map[string]any{"default": "hunter2"}}
+	cfg["password"] = "${var.pw}"
+	if res, isErr := c.call("plan_create", map[string]any{"name": "pw", "spec": spec}); !isErr || !strings.Contains(res, "sensitive") {
+		t.Fatalf("clear default accepted: %s", res)
+	}
+	delete(spec, "variables")
+	cfg["password"] = "${secret.pw}"
+	c.ok("plan_create", map[string]any{"name": "pw", "spec": spec})
+}
+
+// A clear value stored before the check existed is not carried into a
+// new spec by an update that does not touch it.
+func TestAgentUpdateRefusesStoredClearValue(t *testing.T) {
+	c, a := start(t)
+	ctx := context.Background()
+	c.ok("plugin_install", map[string]any{"source": testProvider, "name": "mcpdtest"})
+	c.ok("secret_set", map[string]any{"name": "mcpdtest/pw", "value": "s3"})
+	f := filepath.Join(t.TempDir(), "x.txt")
+	c.ok("resource_create", map[string]any{"provider": "mcpdtest", "type": "file", "name": "k",
+		"attributes": map[string]any{"filename": f, "content": "a", "password": "${secret.pw}"}})
+	p, err := a.Store.GetPlan(ctx, "p.mcpdtest.mcpdtest_file.k")
+	if err != nil || !strings.Contains(p.Spec, "${secret.pw}") {
+		t.Fatalf("stored spec: %v %s", err, p.Spec)
+	}
+	p.Spec = strings.Replace(p.Spec, "${secret.pw}", "hunter2", 1)
+	if err := a.Store.UpdatePlan(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	res, isErr := c.call("resource_update", map[string]any{"provider": "mcpdtest", "type": "file", "name": "k",
+		"attributes": map[string]any{"content": "b"}})
+	if !isErr || !strings.Contains(res, "password") {
+		t.Fatalf("update kept a clear password: %s", res)
+	}
+	c.ok("resource_update", map[string]any{"provider": "mcpdtest", "type": "file", "name": "k",
+		"attributes": map[string]any{"content": "b", "password": "${secret.pw}"}})
+}

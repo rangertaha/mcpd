@@ -7,11 +7,12 @@ import (
 	"github.com/rangertaha/mcpd/internal/tfplugin"
 )
 
-// checkWriteOnly refuses literal values in write-only attributes. Plan
-// specs are stored, so a write-only value must come from a reference
-// (a secret, variable or another resource) that is resolved at run time.
+// checkWriteOnly refuses literal values in write-only and sensitive
+// attributes. Plan specs are stored, so such a value must come from a
+// reference (a secret, variable or another resource) resolved at run
+// time; otherwise the secret would sit in clear in the plan and state.
 func checkWriteOnly(cfg map[string]any, b *tfplugin.Block, path string) error {
-	if b == nil || !tfplugin.HasWriteOnly(b) {
+	if b == nil {
 		return nil
 	}
 	return checkWO(cfg, b.Attributes, b.BlockTypes, path)
@@ -23,6 +24,9 @@ func checkWO(cfg map[string]any, attrs map[string]*tfplugin.Attribute, blocks ma
 		if a, ok := attrs[name]; ok {
 			if a.WriteOnly && literal(v) {
 				return fmt.Errorf("%s is write-only: give it as ${secret.NAME} or a variable, not a literal value (plans are stored; write-only values never are)", p)
+			}
+			if a.Sensitive && literal(v) {
+				return fmt.Errorf("%s is sensitive: give it as ${secret.NAME} or a variable, not a literal value (plans and state are stored)", p)
 			}
 			if a.Nested != nil {
 				if err := eachMap(v, func(m map[string]any) error { return checkWO(m, a.Nested.Attributes, nil, p) }); err != nil {

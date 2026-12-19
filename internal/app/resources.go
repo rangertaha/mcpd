@@ -436,6 +436,11 @@ func (a *App) ResourceChange(ctx context.Context, verb string, r ResourceRequest
 		if err := catalog.CheckAttrs(t.Resource, r.Attrs); err != nil {
 			return nil, fmt.Errorf("%s %s: %w", r.Type, r.Name, err)
 		}
+		// The merged values too: a clear value stored before this check
+		// existed must not be carried into a new spec.
+		if p := catalog.SensitiveLiteral(t.Resource, attrs); p != "" {
+			return nil, fmt.Errorf("%s %s: %s is stored in clear: set it again as a stored secret (secret://NAME, or ${secret.NAME} for agents)", r.Type, r.Name, p)
+		}
 	}
 	raw, err := a.resourceSpec(ctx, r, attrs, verb != catalog.VerbDelete)
 	if err != nil {
