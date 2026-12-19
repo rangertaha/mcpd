@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -546,7 +548,7 @@ func (a *App) DataRead(ctx context.Context, r ResourceRequest) (map[string]any, 
 	if err != nil {
 		return nil, err
 	}
-	name := fmt.Sprintf("%s_data.%s.%s.%d", store.ResourcePlanPrefix, r.Provider, r.Type, a.nextRead())
+	name := fmt.Sprintf("%s_data.%s.%s.%s", store.ResourcePlanPrefix, r.Provider, r.Type, scratchID())
 	raw, err := json.Marshal(map[string]any{
 		"providers": map[string]any{r.Provider: map[string]any{"plugin": r.Provider, "config": cfg}},
 		"data":      map[string]any{"q": map[string]any{"type": r.Type, "provider": r.Provider, "config": r.Attrs}},
@@ -585,7 +587,7 @@ func (a *App) ProviderTest(ctx context.Context, provider, profile string, overri
 	if err != nil {
 		return err
 	}
-	name := fmt.Sprintf("%s_test.%s.%d", store.ResourcePlanPrefix, provider, a.nextRead())
+	name := fmt.Sprintf("%s_test.%s.%s", store.ResourcePlanPrefix, provider, scratchID())
 	raw, _ := json.Marshal(map[string]any{
 		"providers": map[string]any{provider: map[string]any{"plugin": provider, "config": cfg}},
 		"outputs":   map[string]any{"ok": "yes"},
@@ -600,7 +602,13 @@ func (a *App) ProviderTest(ctx context.Context, provider, profile string, overri
 	return a.Engine.TestProvider(ctx, name, provider)
 }
 
-func (a *App) nextRead() int64 { return a.reads.Add(1) }
+// scratchID names a short-lived plan. Random, not a counter: the CLI and
+// the daemon share one database, and their counters would collide.
+func scratchID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
 
 // matches reports whether every filter key has the value given; a path
 // such as tags.Env reaches into maps.

@@ -12,7 +12,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/hashicorp/go-hclog"
@@ -51,7 +50,6 @@ type App struct {
 	Connect   *connect.Manager
 	Win       *wincon.Manager
 	K8s       *k8scon.Manager
-	reads     atomic.Int64
 	Log       *slog.Logger
 }
 
