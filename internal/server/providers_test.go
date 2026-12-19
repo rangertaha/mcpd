@@ -249,3 +249,20 @@ func TestAgentUpdateRefusesStoredClearValue(t *testing.T) {
 	c.ok("resource_update", map[string]any{"provider": "mcpdtest", "type": "file", "name": "k",
 		"attributes": map[string]any{"content": "b", "password": "${secret.pw}"}})
 }
+
+// An empty input default is not a stored literal; a refused literal
+// default is named.
+func TestAgentEmptyDefaultAccepted(t *testing.T) {
+	c, _ := start(t)
+	c.ok("plugin_install", map[string]any{"source": testProvider, "name": "mcpdtest"})
+	f := filepath.Join(t.TempDir(), "x.txt")
+	spec := func(def string) map[string]any {
+		return map[string]any{"inputs": map[string]any{"pw": map[string]any{"type": "string", "default": def}},
+			"resources": map[string]any{"x": map[string]any{"type": "mcpdtest_file",
+				"config": map[string]any{"filename": f, "content": "c", "password": "${var.pw}"}}}}
+	}
+	c.ok("plan_create", map[string]any{"name": "e", "spec": spec("")})
+	if res, isErr := c.call("plan_create", map[string]any{"name": "l", "spec": spec("hunter2")}); !isErr || !strings.Contains(res, "default of var.pw") {
+		t.Fatalf("literal default: %s", res)
+	}
+}

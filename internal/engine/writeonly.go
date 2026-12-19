@@ -23,10 +23,10 @@ func checkWO(cfg map[string]any, attrs map[string]*tfplugin.Attribute, blocks ma
 		p := strings.TrimPrefix(path+"."+name, ".")
 		if a, ok := attrs[name]; ok {
 			if a.WriteOnly && literal(v) {
-				return fmt.Errorf("%s is write-only: give it as ${secret.NAME} or a variable, not a literal value (plans are stored; write-only values never are)", p)
+				return &LiteralError{Path: p, What: "write-only"}
 			}
 			if a.Sensitive && literal(v) {
-				return fmt.Errorf("%s is sensitive: give it as ${secret.NAME} or a variable, not a literal value (plans and state are stored)", p)
+				return &LiteralError{Path: p, What: "sensitive"}
 			}
 			if a.Nested != nil {
 				if err := eachMap(v, func(m map[string]any) error { return checkWO(m, a.Nested.Attributes, nil, p) }); err != nil {
@@ -89,6 +89,42 @@ func eachMap(v any, fn func(map[string]any) error) error {
 	return nil
 }
 
+// LiteralError is a write-only or sensitive attribute given a stored
+// literal value.
+type LiteralError struct {
+	Path string
+	What string // "write-only" or "sensitive"
+}
+
+func (e *LiteralError) Error() string {
+	if e.What == "write-only" {
+		return e.Path + " is write-only: give it as ${secret.NAME} or a variable, not a literal value (plans are stored; write-only values never are)"
+	}
+	return e.Path + " is sensitive: give it as ${secret.NAME} or a variable, not a literal value (plans and state are stored)"
+}
+
+// DefaultSource names the input whose stored default reaches the
+// attribute at path when cfg itself gives a reference there, or "": the
+// literal the checks refused came from that default, not from cfg.
+func (s *Spec) DefaultSource(cfg map[string]any, path string) string {
+	top, _, _ := strings.Cut(path, ".")
+	v, ok := cfg[top]
+	if !ok || s == nil {
+		return ""
+	}
+	for _, r := range refsIn(v) {
+		if in := s.Inputs[r.Name]; r.Kind == "var" && in != nil && in.Default != nil {
+			return r.Name
+		}
+	}
+	return ""
+}
+
+// DefaultLiteral explains a refusal caused by a stored default.
+func DefaultLiteral(path, what, input string) error {
+	return fmt.Errorf("%s is %s and gets the default of var.%s, which is stored in the plan: remove the default and give the value when running, or use ${secret.NAME}", path, what, input)
+}
+
 // WriteOnlyView is cfg as the write-only checks must see it: module
 // wrappers removed (the parent's expression is what was written), and a
 // whole ${var.NAME} replaced by that input's default when the default is
@@ -115,8 +151,8 @@ func woView(s *Spec, v any, depth int) any {
 			return x
 		}
 		in := s.Inputs[r.Name]
-		if in == nil || in.Default == nil {
-			return x
+		if in == nil || in.Default == nil || in.Default == "" {
+			return x // no default, or an empty one: the value comes at run time
 		}
 		d := in.Default
 		if len(r.Path) > 0 {
@@ -126,6 +162,9 @@ func woView(s *Spec, v any, depth int) any {
 				return x
 			}
 			d = nv
+		}
+		if d == nil || d == "" {
+			return x
 		}
 		return woView(s, d, depth+1)
 	case map[string]any:

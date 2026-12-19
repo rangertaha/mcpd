@@ -118,6 +118,12 @@ func (r *runState) node(ctx context.Context, addr string, byAddr map[string]stor
 	}
 	if err := checkWriteOnly(WriteOnlyView(r.spec, n.Config), b, ""); err != nil {
 		nr.Action = "validate"
+		var le *LiteralError
+		if errors.As(err, &le) {
+			if in := r.spec.DefaultSource(n.Config, le.Path); in != "" {
+				err = DefaultLiteral(le.Path, le.What, in)
+			}
+		}
 		return fmt.Errorf("%s: %w", addr, err)
 	}
 	cfg, sens, err := r.evalConfig(ctx, n.Config, b, plugin)

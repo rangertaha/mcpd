@@ -37,11 +37,20 @@ func (a *App) CheckSpecSecrets(ctx context.Context, spec *engine.Spec) error {
 			if kind == "data" {
 				attrs = t.Data
 			}
-			if p := catalog.WriteOnlyLiteral(attrs, engine.WriteOnlyView(spec, n.Config)); p != "" {
-				return fmt.Errorf("%s.%s: %s is write-only: give it as ${secret.NAME} or a variable, not a literal value (plans are stored; write-only values never are)", kind, name, p)
-			}
-			if p := catalog.SensitiveRefLiteral(attrs, engine.WriteOnlyView(spec, n.Config)); p != "" {
-				return fmt.Errorf("%s.%s: %s is sensitive: give it as ${secret.NAME} or a variable, not a literal value (plans and state are stored)", kind, name, p)
+			view := engine.WriteOnlyView(spec, n.Config)
+			for _, c := range []struct {
+				what string
+				find func([]*catalog.Attr, map[string]any) string
+			}{{"write-only", catalog.WriteOnlyLiteral}, {"sensitive", catalog.SensitiveRefLiteral}} {
+				p := c.find(attrs, view)
+				if p == "" {
+					continue
+				}
+				var err error = &engine.LiteralError{Path: p, What: c.what}
+				if in := spec.DefaultSource(n.Config, p); in != "" {
+					err = engine.DefaultLiteral(p, c.what, in)
+				}
+				return fmt.Errorf("%s.%s: %w", kind, name, err)
 			}
 		}
 	}

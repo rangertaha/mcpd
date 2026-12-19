@@ -102,3 +102,24 @@ func TestSensitiveLiteralRefusedAtRun(t *testing.T) {
 		t.Fatalf("secret refused: %v %+v", err, rep)
 	}
 }
+
+// An empty default means the value comes at run time: it is not a stored
+// literal. A literal default that is refused names its input.
+func TestEmptyDefaultNotLiteral(t *testing.T) {
+	e, st, _ := setup(t)
+	ctx := context.Background()
+	f := filepath.Join(t.TempDir(), "f")
+	body := func(def string) string {
+		return fmt.Sprintf(`{"inputs": {"pw": {"type": "string", "default": %q}},
+		  "resources": {"f": {"type": "mcpdtest_file", "config": {"filename": %q, "content": "x", "password": "${var.pw}", "secret_wo": "${var.pw}"}}}}`, def, f)
+	}
+	put(t, st, "empty", body(""))
+	if rep, err := e.Execute(ctx, "empty", Options{Action: ActionPlan}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("empty default refused: %v %+v", err, rep)
+	}
+	put(t, st, "lit", body("hunter2"))
+	rep, _ := e.Execute(ctx, "lit", Options{Action: ActionPlan})
+	if rep == nil || !strings.Contains(fmt.Sprint(rep), "default of var.pw") {
+		t.Fatalf("refusal does not name the input: %+v", rep)
+	}
+}
