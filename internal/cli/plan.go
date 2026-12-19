@@ -193,13 +193,25 @@ func planCmd(g *globals) *cli.Command {
 	}
 	del.Flags = append(del.Flags, &cli.BoolFlag{Name: "force", Usage: "delete even if resources are managed (they are forgotten, not destroyed)", Destination: &force})
 
+	var forceUnlock bool
 	unlock := &cli.Command{
 		Name:      "unlock",
 		ArgsUsage: "NAME",
 		Usage:     "Release a plan's lock left by a dead run",
+		Flags: []cli.Flag{&cli.BoolFlag{Name: "force", Destination: &forceUnlock,
+			Usage: "also release a live run's lock; that run is marked interrupted and stops"}},
 		Action: run(exact(1), func(ctx context.Context, cmd *cli.Command, args []string) error {
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
-				return a.Store.UnlockPlan(ctx, args[0], 0)
+				run, err := a.Store.Unlock(ctx, args[0], forceUnlock)
+				if err != nil {
+					return err
+				}
+				if run == 0 {
+					fmt.Fprintf(g.stdout, "%s is not locked\n", args[0])
+				} else {
+					fmt.Fprintf(g.stdout, "released %s from run %d\n", args[0], run)
+				}
+				return nil
 			})
 		}),
 	}

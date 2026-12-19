@@ -284,6 +284,17 @@ func (s *Store) LockPlan(ctx context.Context, name string, run int64) error {
 		return tx.Error
 	}
 	if tx.RowsAffected == 0 {
+		// A lock left by a run whose process is gone (killed, crashed) is
+		// taken back here, not only at daemon start.
+		if _, err := s.unlock(ctx, name, false, true); err == nil {
+			tx = s.with(ctx).Model(&Plan{}).Where("name = ? AND locked_by = 0", name).Update("locked_by", run)
+			if tx.Error != nil {
+				return tx.Error
+			}
+			if tx.RowsAffected == 1 {
+				return nil
+			}
+		}
 		p, err := s.GetPlan(ctx, name)
 		if err != nil {
 			return err
@@ -309,6 +320,59 @@ func (s *Store) UnlockPlan(ctx context.Context, name string, run int64) error {
 		q = q.Where("locked_by = ?", run)
 	}
 	return q.Update("locked_by", 0).Error
+}
+
+// ErrRunAlive is returned by Unlock when the run holding a plan is still
+// running.
+var ErrRunAlive = errors.New("the run holding the plan is still running")
+
+// Unlock releases a plan's lock if the run holding it is gone, marking
+// that run interrupted. A live run's lock is released only with force:
+// its run is then marked interrupted first, so its own heartbeat stops
+// it instead of two runs applying at once. It returns the run released.
+func (s *Store) Unlock(ctx context.Context, name string, force bool) (int64, error) {
+	return s.unlock(ctx, name, force, false)
+}
+
+// unlock is Unlock; with known, only a holder with a run record counts
+// (as when LockPlan reclaims a lock on its own).
+func (s *Store) unlock(ctx context.Context, name string, force, known bool) (int64, error) {
+	var holder int64
+	host, cutoff := hostname(), time.Now().UTC().Add(-StaleAfter)
+	err := s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		var p Plan
+		if err := tx.Select("name", "locked_by").Where("name = ?", name).First(&p).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("plan %q: %w", name, ErrNotFound)
+			}
+			return err
+		}
+		if p.LockedBy == 0 {
+			return nil
+		}
+		holder = p.LockedBy
+		var r Run
+		err := tx.Omit("log").Where("id = ?", holder).First(&r).Error
+		if err == nil && r.Status == "running" {
+			alive := !r.HeartbeatAt.Before(cutoff)
+			if ok, known := liveness(r, host); known {
+				alive = ok
+			}
+			if alive && !force {
+				return fmt.Errorf("run %d is still running: %w (stop it, or unlock with --force to have it stop)", holder, ErrRunAlive)
+			}
+			if err := tx.Model(&Run{}).Where("id = ? AND status = ?", holder, "running").
+				Updates(map[string]any{"status": "interrupted", "finished_at": time.Now().UTC()}).Error; err != nil {
+				return err
+			}
+		} else if errors.Is(err, gorm.ErrRecordNotFound) && known {
+			return fmt.Errorf("run %d has no record: %w", holder, ErrRunAlive)
+		} else if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		return tx.Model(&Plan{}).Where("name = ? AND locked_by = ?", name, holder).Update("locked_by", 0).Error
+	})
+	return holder, err
 }
 
 // DeleteResource forgets a resource.

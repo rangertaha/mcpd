@@ -852,3 +852,48 @@ func TestSpecSwapsBumpVersion(t *testing.T) {
 		t.Fatalf("stale save after swaps: %v", err)
 	}
 }
+
+// plan unlock refuses a live run's lock unless forced, and then marks
+// that run interrupted so its heartbeat stops it; a dead run's lock is
+// taken back by the next LockPlan.
+func TestUnlockLiveness(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	if err := s.CreatePlan(ctx, Plan{Name: "p", Spec: `{}`}); err != nil {
+		t.Fatal(err)
+	}
+	live, err := s.StartRun(ctx, "p", "apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LockPlan(ctx, "p", live); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Unlock(ctx, "p", false); !errors.Is(err, ErrRunAlive) {
+		t.Fatalf("live lock released: %v", err)
+	}
+	other, _ := s.StartRun(ctx, "p", "apply")
+	if err := s.LockPlan(ctx, "p", other); !errors.Is(err, ErrPlanLocked) {
+		t.Fatalf("live lock taken: %v", err)
+	}
+	if run, err := s.Unlock(ctx, "p", true); err != nil || run != live {
+		t.Fatalf("force: %d %v", run, err)
+	}
+	if err := s.Heartbeat(ctx, live); !errors.Is(err, ErrRunLost) {
+		t.Fatalf("forced-out run not told to stop: %v", err)
+	}
+
+	// A run whose process is gone (another host, no heartbeat): its lock
+	// is taken back by the next LockPlan, and it is marked interrupted.
+	dead, _ := s.StartRun(ctx, "p", "apply")
+	if err := s.LockPlan(ctx, "p", dead); err != nil {
+		t.Fatal(err)
+	}
+	s.db.Model(&Run{}).Where("id = ?", dead).Updates(map[string]any{"host": "gone.example", "heartbeat_at": time.Now().Add(-time.Hour)})
+	if err := s.LockPlan(ctx, "p", other); err != nil {
+		t.Fatalf("dead lock not reclaimed: %v", err)
+	}
+	if r, _ := s.GetRun(ctx, dead); r.Status != "interrupted" {
+		t.Fatalf("dead run status %q", r.Status)
+	}
+}
