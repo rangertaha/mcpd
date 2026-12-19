@@ -1,0 +1,262 @@
+// Package engine executes plans: DAGs of Terraform resources and data
+// sources. MCP servers take part through the built-in "mcp" provider
+// (resource mcp_call, data sources mcp_read and mcp_tools). One request applies a whole plan; the
+// engine orders nodes by their references, runs independent nodes in
+// parallel and records each node as its own transaction.
+package engine
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Spec is a plan document.
+//
+//	{
+//	  "variables": {"dir": "/tmp/site"},
+//	  "providers": {"local": {"plugin": "local", "config": {}}},
+//	  "data":      {"me":   {"type": "http", "config": {"url": "https://..."}}},
+//	  "resources": {"page": {"type": "local_file", "config": {"filename": "${var.dir}/index.html", "content": "..."}}},
+//	  "resources": {"notify": {"type": "mcp_call", "config": {"server": "slack", "tool": "post", "arguments": {"text": "${resource.page.id}"}}}},
+//	  "outputs":   {"path": "${resource.page.filename}"}
+//	}
+type Spec struct {
+	Description string `json:"description,omitempty"`
+	// Instructions tell agents what the plan is for and how to use it,
+	// alone or as a module. Shown by plan_search and plan_get.
+	Instructions string `json:"instructions,omitempty"`
+	// Inputs are the plan's typed parameters. Variables is the short
+	// form: name -> default value, any type.
+	Inputs    map[string]*Input  `json:"inputs,omitempty"`
+	Variables map[string]any     `json:"variables,omitempty"`
+	Context   []ContextUse       `json:"context,omitempty"`
+	Prompts   map[string]*Prompt `json:"prompts,omitempty"`
+	Modules   map[string]*Module `json:"modules,omitempty"`
+
+	expanded  bool                 // nodes and providers may have MODULE/ prefixes
+	Providers map[string]*Provider `json:"providers,omitempty"`
+	Data      map[string]*Node     `json:"data,omitempty"`
+	Resources map[string]*Node     `json:"resources,omitempty"`
+	Outputs   map[string]Output    `json:"outputs,omitempty"`
+}
+
+// Provider configures a Terraform provider for one plan. Without an
+// entry, a resource's provider is the installed plugin named by the
+// type's prefix, configured as the plugin's stored config says.
+type Provider struct {
+	Plugin string `json:"plugin,omitempty"` // local plugin name; defaults to the map key
+	// Source is a Terraform provider address (hashicorp/aws or
+	// HOSTNAME/NAMESPACE/TYPE). When set, mcpd installs the provider from
+	// the registry on first use and locks its version for this plan, as
+	// terraform init does.
+	Source  string         `json:"source,omitempty"`
+	Version string         `json:"version,omitempty"` // constraint: "~> 6.0", ">= 5.1, < 7", "6.2.0"
+	Config  map[string]any `json:"config,omitempty"`  // overrides the plugin's stored config
+}
+
+// Node is a resource or data source.
+type Node struct {
+	Type      string         `json:"type"`
+	Provider  string         `json:"provider,omitempty"` // key in Providers or a plugin name
+	Config    map[string]any `json:"config,omitempty"`
+	DependsOn []string       `json:"depends_on,omitempty"`
+	Lifecycle *Lifecycle     `json:"lifecycle,omitempty"`
+}
+
+// Lifecycle changes how a resource is changed, as in Terraform.
+type Lifecycle struct {
+	// PreventDestroy refuses any run that would delete or replace the
+	// resource. The protection is kept with the resource's state, so it
+	// holds even if the resource leaves the plan.
+	PreventDestroy bool `json:"prevent_destroy,omitempty"`
+	// IgnoreChanges lists attributes (name, or name.key for maps and
+	// objects) whose differences from state are ignored; "all" ignores
+	// every attribute after create.
+	IgnoreChanges []string `json:"ignore_changes,omitempty"`
+	// CreateBeforeDestroy creates the replacement before deleting the old
+	// object.
+	CreateBeforeDestroy bool `json:"create_before_destroy,omitempty"`
+	// ReplaceTriggeredBy replaces this resource whenever one of these
+	// resources (resource.NAME, or resource.NAME.attr) changes.
+	ReplaceTriggeredBy []string `json:"replace_triggered_by,omitempty"`
+}
+
+func (n *Node) lifecycle() Lifecycle {
+	if n == nil || n.Lifecycle == nil {
+		return Lifecycle{}
+	}
+	return *n.Lifecycle
+}
+
+// Output is a value the plan reports after apply. It is either a bare
+// expression or {"value": ..., "sensitive": true}.
+type Output struct {
+	Value       any    `json:"value"`
+	Sensitive   bool   `json:"sensitive,omitempty"`
+	Description string `json:"description,omitempty"`
+	Type        string `json:"type,omitempty"` // checked after apply, as for inputs
+}
+
+// UnmarshalJSON accepts a bare value or an object with "value".
+func (o *Output) UnmarshalJSON(b []byte) error {
+	var full struct {
+		Value       *json.RawMessage `json:"value"`
+		Sensitive   bool             `json:"sensitive"`
+		Description string           `json:"description"`
+		Type        string           `json:"type"`
+	}
+	if bytes.HasPrefix(bytes.TrimSpace(b), []byte("{")) {
+		if err := json.Unmarshal(b, &full); err == nil && full.Value != nil {
+			o.Sensitive, o.Description, o.Type = full.Sensitive, full.Description, full.Type
+			return json.Unmarshal(*full.Value, &o.Value)
+		}
+	}
+	return json.Unmarshal(b, &o.Value)
+}
+
+var (
+	nameRE     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
+	pathNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*(/[A-Za-z_][A-Za-z0-9_-]*)*$`)
+)
+
+// Parse decodes and validates a plan document.
+func Parse(raw []byte) (*Spec, error) {
+	var s Spec
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	dec.UseNumber()
+	if err := dec.Decode(&s); err != nil {
+		return nil, fmt.Errorf("plan spec: %w", err)
+	}
+	if err := s.normalize(); err != nil {
+		return nil, err
+	}
+	return &s, s.Validate()
+}
+
+// Validate checks names, required fields and references, and that the
+// dependency graph has no cycles.
+func (s *Spec) Validate() error {
+	var errs []string
+	add := func(f string, a ...any) { errs = append(errs, fmt.Sprintf(f, a...)) }
+	for kind, names := range map[string][]string{"input": keys(s.Inputs), "module": keys(s.Modules), "prompt": keys(s.Prompts), "provider": keys(s.Providers),
+		"data": keys(s.Data), "resource": keys(s.Resources), "output": keys(s.Outputs)} {
+		for _, n := range names {
+			ok := nameRE.MatchString(n)
+			if !ok && s.expanded && (kind == "resource" || kind == "data" || kind == "provider") {
+				ok = pathNameRE.MatchString(n)
+			}
+			if !ok {
+				add("%s name %q: use letters, digits, _ and -", kind, n)
+			}
+		}
+	}
+	for n, d := range s.Data {
+		if d == nil || d.Type == "" {
+			add("data.%s: type is required", n)
+		}
+	}
+	for n, r := range s.Resources {
+		if r == nil || r.Type == "" {
+			add("resource.%s: type is required", n)
+		}
+	}
+	for n, p := range s.Providers {
+		if p == nil {
+			add("provider %s: empty", n)
+			continue
+		}
+		for _, r := range refsIn(p.Config) {
+			if r.Kind != "var" && r.Kind != "secret" && r.Kind != "context" {
+				add("provider %s: config may only reference var, secret and context, not %s", n, r)
+			}
+		}
+	}
+	for n, in := range s.Inputs {
+		if err := in.check(); err != nil {
+			add("input %s: %v", n, err)
+		}
+	}
+	for n, m := range s.Modules {
+		if m == nil || m.Plan == "" {
+			add("module %s: plan is required", n)
+			continue
+		}
+		for k, v := range m.Inputs {
+			for _, r := range refsIn(v) {
+				if err := s.checkRef(r); err != nil {
+					add("module %s input %s: %v", n, k, err)
+				}
+			}
+		}
+	}
+	for n, o := range s.Outputs {
+		if o.Type != "" {
+			if _, err := ParseType(o.Type); err != nil {
+				add("output %s: %v", n, err)
+			}
+		}
+	}
+	for i, c := range s.Context {
+		if c.Scope == "" || c.Key == "" {
+			add("context[%d]: scope and key are required", i)
+		}
+	}
+	for n, p := range s.Prompts {
+		if p == nil || p.Template == "" {
+			add("prompt %s: template is required", n)
+		}
+	}
+	if len(errs) > 0 {
+		sort.Strings(errs)
+		return fmt.Errorf("plan spec: %s", strings.Join(errs, "; "))
+	}
+	g, err := s.Graph()
+	if err != nil {
+		return err
+	}
+	if _, err := g.Order(); err != nil {
+		return err
+	}
+	for name, o := range s.Outputs {
+		for _, r := range refsIn(o.Value) {
+			if err := s.checkRef(r); err != nil {
+				return fmt.Errorf("output %s: %w", name, err)
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Spec) checkRef(r Ref) error {
+	var ok bool
+	switch r.Kind {
+	case "var":
+		_, ok = s.Inputs[r.Name]
+	case "secret", "context":
+		return nil
+	case "module":
+		_, ok = s.Modules[r.Name]
+	case "resource":
+		_, ok = s.Resources[r.Name]
+	case "data":
+		_, ok = s.Data[r.Name]
+	}
+	if !ok {
+		return fmt.Errorf("reference to undeclared %s", r)
+	}
+	return nil
+}
+
+func keys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}

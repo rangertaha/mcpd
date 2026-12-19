@@ -1,0 +1,165 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/rangertaha/mcpd/internal/store"
+)
+
+func TestModulesComposeIntoOneDAG(t *testing.T) {
+	e, st, _ := setup(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	// A building block: writes a file, returns its id and contents.
+	put(t, st, "file-block", `{
+	  "description": "Writes one file",
+	  "instructions": "Use to place a text file. Returns its path and content.",
+	  "inputs": {
+	    "path":    {"type": "string", "required": true, "description": "where", "pattern": "/.*"},
+	    "text":    {"type": "string", "default": "hello"},
+	    "copies":  {"type": "number", "default": 1, "min": 1, "max": 3},
+	    "labels":  {"type": "map(string)", "default": {}}
+	  },
+	  "resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "${var.path}", "content": "${var.text} x${var.copies}", "tags": "${var.labels}"}}},
+	  "outputs": {
+	    "id":      {"value": "${resource.f.id}", "description": "file id", "type": "string"},
+	    "written": "${resource.f.written}"
+	  },
+	  "prompts": {"place": {"description": "Place a file", "template": "Write {{text}} to {{path}} with plan_run.", "arguments": [{"name": "path", "required": true}, {"name": "text"}]}}
+	}`)
+	// A block using a block (nesting).
+	put(t, st, "pair", `{
+	  "inputs": {"base": {"type": "string", "required": true}},
+	  "modules": {
+	    "one": {"plan": "file-block", "inputs": {"path": "${var.base}/one", "text": "first"}},
+	    "two": {"plan": "file-block", "inputs": {"path": "${var.base}/two", "text": "after ${module.one.written}"}}
+	  },
+	  "outputs": {"last": "${module.two.written}"}
+	}`)
+	put(t, st, "site", fmt.Sprintf(`{
+	  "inputs": {"dir": {"type": "string", "default": %q}},
+	  "modules": {
+	    "pair": {"plan": "pair", "inputs": {"base": "${var.dir}"}},
+	    "solo": {"plan": "file-block", "inputs": {"path": "${var.dir}/solo", "copies": 2, "labels": {"from": "${module.pair.last}"}}}
+	  },
+	  "resources": {"index": {"type": "mcpdtest_file", "config": {"filename": "${var.dir}/index", "content": "${module.solo.id}"}, "depends_on": ["module.pair"]}},
+	  "outputs": {"index": "${resource.index.written}", "solo": "${module.solo.written}"}
+	}`, dir))
+
+	rep, err := e.Execute(ctx, "site", Options{Action: ActionApply})
+	if err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	if got := read(t, filepath.Join(dir, "two")); got != "after first x1 x1" {
+		t.Fatalf("nested wiring: %q", got)
+	}
+	if got := read(t, filepath.Join(dir, "solo")); got != "hello x2" {
+		t.Fatalf("defaults: %q", got)
+	}
+	if rep.Outputs["solo"] != "hello x2" || !strings.HasSuffix(fmt.Sprint(rep.Outputs["index"]), "solo") {
+		t.Fatalf("outputs %v", rep.Outputs)
+	}
+	// Namespaced addresses, dependencies across module boundaries.
+	views, _ := st.Views(ctx, "site")
+	var addrs []string
+	for _, v := range views {
+		addrs = append(addrs, v.Address)
+	}
+	want := "resource.index resource.pair/one/f resource.pair/two/f resource.solo/f"
+	if strings.Join(addrs, " ") != want {
+		t.Fatalf("addresses %v", addrs)
+	}
+	if deps, _ := st.Walk(ctx, "site", "resource.pair/one/f", true); strings.Join(deps, " ") != "resource.index resource.pair/two/f resource.solo/f" {
+		t.Fatalf("downstream of pair/one: %v", deps)
+	}
+	// Re-apply: nothing changes.
+	rep, _ = e.Execute(ctx, "site", Options{Action: ActionApply})
+	if !strings.Contains(rep.Summary, "nothing to do") && strings.Contains(rep.Summary, "create") {
+		t.Fatalf("re-apply: %s", rep.Summary)
+	}
+	// Signature for agents.
+	s, _ := e.Prepare(ctx, []byte(mustSpec(t, st, "file-block")))
+	sig := s.Signature()
+	if !sig.Inputs["path"].Required || sig.Inputs["copies"].Type != "number" || sig.Outputs["id"].Description != "file id" || sig.Prompts["place"] != "Place a file" {
+		t.Fatalf("signature %+v", sig)
+	}
+	text, err := s.Prompts["place"].Render(map[string]string{"path": "/x", "text": "hi"})
+	if err != nil || text != "Write hi to /x with plan_run." {
+		t.Fatalf("prompt %q %v", text, err)
+	}
+	if _, err := s.Prompts["place"].Render(nil); err == nil {
+		t.Fatal("missing prompt argument accepted")
+	}
+}
+
+func mustSpec(t *testing.T, st *store.Store, name string) string {
+	t.Helper()
+	p, err := st.GetPlan(context.Background(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p.Spec
+}
+
+func jsonUnmarshal(s string, v any) error { return json.Unmarshal([]byte(s), v) }
+
+func TestModuleErrors(t *testing.T) {
+	e, st, _ := setup(t)
+	ctx := context.Background()
+	put(t, st, "block", `{"inputs": {"n": {"type": "number", "required": true, "max": 5}}, "resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "/tmp/x${var.n}", "content": "x"}}}, "outputs": {"id": "${resource.f.id}"}}`)
+	put(t, st, "loop-a", `{"modules": {"b": {"plan": "loop-b"}}}`)
+	put(t, st, "loop-b", `{"modules": {"a": {"plan": "loop-a"}}}`)
+	cases := map[string]string{
+		`{"modules": {"m": {"plan": "block"}}}`:                                                                                               "input n is required",
+		`{"modules": {"m": {"plan": "block", "inputs": {"n": 9}}}}`:                                                                           "at most 5",
+		`{"modules": {"m": {"plan": "block", "inputs": {"n": "x"}}}}`:                                                                         "want number",
+		`{"modules": {"m": {"plan": "block", "inputs": {"n": 1, "zz": 1}}}}`:                                                                  "has no input \"zz\"",
+		`{"modules": {"m": {"plan": "nope"}}}`:                                                                                                "nope",
+		`{"modules": {"m": {"plan": "loop-a"}}}`:                                                                                              "uses itself",
+		`{"modules": {"m": {"plan": "block", "inputs": {"n": 1}}}, "outputs": {"o": "${module.m.zz}"}}`:                                       "no output \"zz\"",
+		`{"modules": {"a": {"plan": "block", "inputs": {"n": "${module.b.id}"}}, "b": {"plan": "block", "inputs": {"n": "${module.a.id}"}}}}`: "depend on each other",
+	}
+	for spec, want := range cases {
+		_, err := e.Prepare(ctx, []byte(spec))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v, want %q", spec, err, want)
+		}
+	}
+	// Typed inputs at run time.
+	put(t, st, "typed", `{"inputs": {"env": {"type": "string", "enum": ["dev", "prod"], "default": "dev"}, "n": {"type": "number", "required": true}}, "resources": {}}`)
+	for given, want := range map[string]string{`{}`: "input n is required", `{"n": 1, "env": "qa"}`: "must be one of", `{"n": 1, "x": 2}`: "not declared"} {
+		var vars map[string]any
+		_ = jsonUnmarshal(given, &vars)
+		if _, err := e.Execute(ctx, "typed", Options{Action: ActionPlan, Variables: vars}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v, want %q", given, err, want)
+		}
+	}
+	if _, err := e.Execute(ctx, "typed", Options{Action: ActionPlan, Variables: map[string]any{"n": 2}}); err != nil {
+		t.Fatal(err)
+	}
+	// Required context is checked before running.
+	put(t, st, "needs", `{"context": [{"scope": "aws", "key": "region", "required": true}], "resources": {}}`)
+	if _, err := e.Execute(ctx, "needs", Options{Action: ActionPlan}); err == nil || !strings.Contains(err.Error(), "needs context aws.region") {
+		t.Fatalf("context: %v", err)
+	}
+	// Bad declarations are caught when parsing.
+	for spec, want := range map[string]string{
+		`{"inputs": {"x": {"type": "lst(string)"}}}`:            "type",
+		`{"inputs": {"x": {"required": true, "default": 1}}}`:   "no default",
+		`{"inputs": {"x": {"type": "number", "default": "a"}}}`: "default",
+		`{"variables": {"x": 1}, "inputs": {"x": {}}}`:          "both",
+		`{"prompts": {"p": {"description": "no template"}}}`:    "template is required",
+		`{"modules": {"m": {}}}`:                                "plan is required",
+		`{"outputs": {"o": {"value": 1, "type": "strin"}}}`:     "type",
+	} {
+		if _, err := Parse([]byte(spec)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v, want %q", spec, err, want)
+		}
+	}
+}

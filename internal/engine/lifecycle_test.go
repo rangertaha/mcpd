@@ -1,0 +1,212 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/rangertaha/mcpd/internal/store"
+)
+
+func lcSpec(t *testing.T, res map[string]map[string]any) string {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"resources": res})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func file(name, content string, lc map[string]any) map[string]any {
+	n := map[string]any{"type": "mcpdtest_file", "config": map[string]any{"filename": name, "content": content}}
+	if lc != nil {
+		n["lifecycle"] = lc
+	}
+	return n
+}
+
+func mustApply(t *testing.T, e *Engine, plan string) *Report {
+	t.Helper()
+	rep, err := e.Execute(context.Background(), plan, Options{Action: ActionApply})
+	if err != nil || rep.Status != StatusOK {
+		t.Fatalf("apply %s: %v %+v", plan, err, rep)
+	}
+	return rep
+}
+
+func mustFail(t *testing.T, e *Engine, plan, action, want string) *Report {
+	t.Helper()
+	rep, err := e.Execute(context.Background(), plan, Options{Action: action})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var errs []string
+	for _, n := range rep.Nodes {
+		errs = append(errs, n.Error)
+	}
+	if rep.Status != StatusFailed || !strings.Contains(strings.Join(errs, "\n"), want) {
+		t.Fatalf("%s %s should fail with %q: %+v", action, plan, want, rep)
+	}
+	return rep
+}
+
+func TestPreventDestroy(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	dir := t.TempDir()
+	a, a2 := filepath.Join(dir, "a"), filepath.Join(dir, "a2")
+	put(t, st, "p", lcSpec(t, map[string]map[string]any{"a": file(a, "1", map[string]any{"prevent_destroy": true})}))
+	mustApply(t, e, "p")
+	if r, _ := st.GetResource(ctx, "p", "resource.a"); !r.Protected {
+		t.Fatal("not protected in state")
+	}
+	// In-place updates are fine; replacement and deletion are refused,
+	// in plan and apply alike.
+	put(t, st, "p", lcSpec(t, map[string]map[string]any{"a": file(a, "2", map[string]any{"prevent_destroy": true})}))
+	mustApply(t, e, "p")
+	put(t, st, "p", lcSpec(t, map[string]map[string]any{"a": file(a2, "2", map[string]any{"prevent_destroy": true})}))
+	mustFail(t, e, "p", ActionPlan, "protected")
+	mustFail(t, e, "p", ActionApply, "protected")
+	mustFail(t, e, "p", ActionDestroy, "protected")
+	// Dropping it from the plan does not lift the protection.
+	put(t, st, "p", lcSpec(t, map[string]map[string]any{"a": file(a, "2", nil)}))
+	mustApply(t, e, "p")
+	put(t, st, "p", lcSpec(t, map[string]map[string]any{}))
+	mustFail(t, e, "p", ActionApply, "protected")
+	if _, err := os.Stat(a); err != nil {
+		t.Fatal("protected file deleted")
+	}
+	// Unprotect: refused while the plan says prevent_destroy.
+	put(t, st, "p", lcSpec(t, map[string]map[string]any{"a": file(a, "2", map[string]any{"prevent_destroy": true})}))
+	if err := e.Protect(ctx, "p", "resource.a", false); err == nil || !strings.Contains(err.Error(), "change the plan") {
+		t.Fatalf("unprotect: %v", err)
+	}
+	put(t, st, "p", lcSpec(t, map[string]map[string]any{}))
+	if err := e.Protect(ctx, "p", "resource.a", false); err != nil {
+		t.Fatal(err)
+	}
+	mustApply(t, e, "p")
+	if _, err := os.Stat(a); err == nil {
+		t.Fatal("unprotected file kept")
+	}
+	if err := e.Protect(ctx, "p", "resource.nope", true); err == nil {
+		t.Fatal("protect missing")
+	}
+
+	// A plan that adds prevent_destroy to an unchanged resource protects it.
+	put(t, st, "q", lcSpec(t, map[string]map[string]any{"b": file(filepath.Join(dir, "b"), "x", nil)}))
+	mustApply(t, e, "q")
+	put(t, st, "q", lcSpec(t, map[string]map[string]any{"b": file(filepath.Join(dir, "b"), "x", map[string]any{"prevent_destroy": true})}))
+	mustApply(t, e, "q")
+	if r, _ := st.GetResource(ctx, "q", "resource.b"); !r.Protected {
+		t.Fatal("no-op did not protect")
+	}
+
+	// Imports start protected.
+	c := filepath.Join(dir, "c")
+	os.WriteFile(c, []byte("imported"), 0o644)
+	put(t, st, "i", lcSpec(t, map[string]map[string]any{"c": file(c, "imported", nil)}))
+	if rep, err := e.Import(ctx, "i", "c", c); err != nil || rep.Status != StatusOK {
+		t.Fatalf("import: %v %+v", err, rep)
+	}
+	if r, _ := st.GetResource(ctx, "i", "resource.c"); !r.Protected {
+		t.Fatal("import not protected")
+	}
+}
+
+func TestIgnoreChanges(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	f := filepath.Join(t.TempDir(), "f")
+	mk := func(content string, tags map[string]any, ignore ...string) map[string]map[string]any {
+		n := file(f, content, map[string]any{"ignore_changes": ignore})
+		n["config"].(map[string]any)["tags"] = tags
+		return map[string]map[string]any{"f": n}
+	}
+	put(t, st, "g", lcSpec(t, mk("one", map[string]any{"Env": "prod", "Owner": "a"}, "content", "tags.Owner")))
+	mustApply(t, e, "g")
+	put(t, st, "g", lcSpec(t, mk("two", map[string]any{"Env": "prod", "Owner": "b"}, "content", "tags.Owner")))
+	rep := mustApply(t, e, "g")
+	if n := node(rep, "resource.f"); n.Action != store.ActionNoop {
+		t.Fatalf("ignored changes planned: %+v", n)
+	}
+	if got := read(t, f); got != "one" {
+		t.Fatalf("content changed: %q", got)
+	}
+	// Other attributes still change.
+	put(t, st, "g", lcSpec(t, mk("two", map[string]any{"Env": "dev", "Owner": "b"}, "content", "tags.Owner")))
+	mustApply(t, e, "g")
+	r, _ := st.GetResource(ctx, "g", "resource.f")
+	if !strings.Contains(r.View, `"Env":"dev"`) || !strings.Contains(r.View, `"Owner":"a"`) || !strings.Contains(r.View, `"content":"one"`) {
+		t.Fatalf("view: %s", r.View)
+	}
+	// all
+	put(t, st, "g", lcSpec(t, mk("three", map[string]any{"Env": "x"}, "all")))
+	if n := node(mustApply(t, e, "g"), "resource.f"); n.Action != store.ActionNoop {
+		t.Fatalf("all: %+v", n)
+	}
+	// Bad paths are spec errors.
+	if _, err := Parse([]byte(lcSpec(t, mk("x", nil, ".x")))); err == nil || !strings.Contains(err.Error(), "ignore_changes") {
+		t.Fatalf("bad path: %v", err)
+	}
+}
+
+func TestCreateBeforeDestroyAndTriggers(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	dir := t.TempDir()
+	a, b, b2 := filepath.Join(dir, "a"), filepath.Join(dir, "b"), filepath.Join(dir, "b2")
+	// create_before_destroy only when the replacement has its own name:
+	// with the same name, deleting the old object would remove the new one.
+	spec := func(aContent, bName string) string {
+		lc := map[string]any{"replace_triggered_by": []string{"resource.a.content"}}
+		if bName != b {
+			lc["create_before_destroy"] = true
+		}
+		return lcSpec(t, map[string]map[string]any{"a": file(a, aContent, nil), "b": file(bName, "b", lc)})
+	}
+	put(t, st, "c", spec("1", b))
+	mustApply(t, e, "c")
+	if r, _ := st.GetResource(ctx, "c", "resource.b"); len(r.DependsOn) != 1 || r.DependsOn[0] != "resource.a" {
+		t.Fatalf("trigger is a dependency: %v", r.DependsOn)
+	}
+
+	// a's content changes: b is replaced though its own config did not.
+	put(t, st, "c", spec("2", b))
+	rep := mustApply(t, e, "c")
+	if n := node(rep, "resource.b"); n.Action != store.ActionReplace || !strings.Contains(n.Diagnostics, "replace_triggered_by") {
+		t.Fatalf("trigger: %+v", n)
+	}
+	// A plan run shows it too, from a's planned change.
+	put(t, st, "c", spec("3", b))
+	plan, _ := e.Execute(ctx, "c", Options{Action: ActionPlan})
+	if n := node(plan, "resource.b"); n.Action != store.ActionReplace {
+		t.Fatalf("planned trigger: %+v", n)
+	}
+	mustApply(t, e, "c")
+
+	// create_before_destroy: the new file exists before the old one goes.
+	put(t, st, "c", spec("3", b2))
+	rep = mustApply(t, e, "c")
+	if n := node(rep, "resource.b"); n.Action != store.ActionReplace {
+		t.Fatalf("cbd: %+v", n)
+	}
+	if _, err := os.Stat(b); err == nil {
+		t.Fatal("old object kept")
+	}
+	if read(t, b2) != "b" {
+		t.Fatal("new object missing")
+	}
+	h, _ := st.Changes(ctx, store.ChangeFilter{Plan: "c", Address: "resource.b"})
+	if len(h) == 0 || h[len(h)-1].Action != store.ActionReplace || h[len(h)-1].Status != StatusOK {
+		t.Fatalf("history: %+v", h)
+	}
+
+	// A bad trigger is a spec error.
+	if _, err := Parse([]byte(lcSpec(t, map[string]map[string]any{"x": file(a, "1", map[string]any{"replace_triggered_by": []string{"var.x"}})}))); err == nil || !strings.Contains(err.Error(), "replace_triggered_by") {
+		t.Fatalf("bad trigger: %v", err)
+	}
+}

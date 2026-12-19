@@ -1,0 +1,612 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zclconf/go-cty/cty"
+
+	"github.com/rangertaha/mcpd/internal/store"
+	"github.com/rangertaha/mcpd/internal/tfplugin"
+)
+
+// Actions.
+const (
+	ActionPlan    = "plan"    // preview: read data sources, plan resources, change nothing
+	ActionApply   = "apply"   // converge: create, update, replace and delete
+	ActionDestroy = "destroy" // delete every resource the plan manages
+	ActionRefresh = "refresh" // re-read every resource from its provider
+)
+
+// sensitiveMark marks values that come from secrets or sensitive attributes.
+const sensitiveMark = "sensitive"
+
+// ProviderSource hands out configured providers. config builds the
+// provider configuration once the provider's schema is known.
+type ProviderSource interface {
+	Acquire(ctx context.Context, plugin string, config func(*tfplugin.ProviderSchema) (cty.Value, error)) (tfplugin.Interface, store.Plugin, func(), error)
+}
+
+// ResolveFunc maps a plan's provider to the plugin reference to launch
+// (such as aws@v6.2.0), installing and locking it if needed. decl is nil
+// when the plan uses the provider without declaring it.
+type ResolveFunc func(ctx context.Context, plan, plugin string, decl *Provider) (string, error)
+
+// SecretFunc resolves a secret reference on behalf of a plugin.
+type SecretFunc func(ctx context.Context, plugin, ref string) (string, error)
+
+// Engine executes plans.
+type Engine struct {
+	Store       *store.Store
+	Providers   ProviderSource
+	Secret      SecretFunc
+	Resolve     ResolveFunc // optional
+	Parallelism int         // default 10
+	HistoryRuns int         // runs kept per plan; 0 keeps all
+}
+
+// Options controls one execution.
+type Options struct {
+	Action      string
+	Variables   map[string]any // override the spec's variable defaults
+	Parallelism int
+	// NoRefresh skips reading each resource from its provider before
+	// planning. Faster, but changes made outside mcpd go unnoticed.
+	NoRefresh bool
+	// OnStart, if set, is called with the run id once the run is recorded.
+	OnStart func(run int64)
+	// Slots, if set, is a budget shared by concurrent runs: each provider
+	// operation holds one slot.
+	Slots chan struct{}
+}
+
+// NodeResult is what happened to one node.
+type NodeResult struct {
+	Address     string `json:"address"`
+	Type        string `json:"type,omitempty"`
+	Action      string `json:"action"`
+	Status      string `json:"status"`
+	Before      any    `json:"before,omitempty"`
+	After       any    `json:"after,omitempty"`
+	Diagnostics string `json:"diagnostics,omitempty"`
+	Error       string `json:"error,omitempty"`
+	Millis      int64  `json:"ms"`
+}
+
+// Report is the result of one execution, returned to the agent in full.
+type Report struct {
+	Run     int64          `json:"run"`
+	Plan    string         `json:"plan"`
+	Action  string         `json:"action"`
+	Status  string         `json:"status"`
+	Summary string         `json:"summary"`
+	Millis  int64          `json:"ms"`
+	Nodes   []NodeResult   `json:"nodes"`
+	Outputs map[string]any `json:"outputs,omitempty"`
+	Errors  []string       `json:"errors,omitempty"`
+}
+
+// Execute runs action on the stored plan name.
+func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, error) {
+	switch o.Action {
+	case ActionPlan, ActionApply, ActionDestroy, ActionRefresh:
+	default:
+		return nil, fmt.Errorf("unknown action %q (want plan, apply, destroy or refresh)", o.Action)
+	}
+	p, err := e.Store.GetPlan(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	spec, err := Parse([]byte(p.Spec))
+	if err != nil {
+		return nil, err
+	}
+	if spec, err = Expand(ctx, spec, e.loader()); err != nil {
+		return nil, err
+	}
+	for _, c := range spec.Context {
+		if c.Required {
+			if _, err := e.Store.GetEntry(ctx, c.Scope, c.Key); err != nil {
+				return nil, fmt.Errorf("plan needs context %s.%s: %w", c.Scope, c.Key, err)
+			}
+		}
+	}
+	g, err := spec.Graph()
+	if err != nil {
+		return nil, err
+	}
+	vars, err := variables(spec, o.Variables)
+	if err != nil {
+		return nil, err
+	}
+	run, err := e.Store.StartRun(ctx, name, o.Action)
+	if err != nil {
+		return nil, err
+	}
+	if o.OnStart != nil {
+		o.OnStart(run)
+	}
+	start := time.Now()
+	rep := &Report{Run: run, Plan: name, Action: o.Action}
+	if err := e.Store.LockPlan(ctx, name, run); err != nil {
+		rep.Status, rep.Errors = StatusFailed, []string{err.Error()}
+		_ = e.Store.FinishRun(ctx, run, StatusFailed, err.Error(), "", "")
+		return rep, err
+	}
+	defer e.Store.UnlockPlan(context.WithoutCancel(ctx), name, run)
+
+	par := o.Parallelism
+	if par <= 0 {
+		par = e.Parallelism
+	}
+	if par <= 0 {
+		par = 10
+	}
+	r := &runState{
+		e: e, spec: spec, graph: g, plan: name, run: run, action: o.Action, vars: vars, par: par,
+		values: map[string]cty.Value{}, sens: map[string]map[string]bool{}, blocks: map[string]*tfplugin.Block{},
+		results: map[string]*NodeResult{}, provs: map[string]*provEntry{}, used: map[string]any{}, slots: o.Slots,
+		refreshFirst: !o.NoRefresh,
+	}
+	defer r.releaseProviders()
+
+	switch o.Action {
+	case ActionPlan, ActionApply:
+		r.forward(ctx)
+	case ActionDestroy:
+		r.destroyAll(ctx)
+	case ActionRefresh:
+		r.refreshAll(ctx)
+	}
+	dbctx := context.WithoutCancel(ctx) // record what happened even when cancelled
+	if o.Action == ActionApply && r.failures() == 0 && ctx.Err() == nil {
+		rep.Outputs = r.outputs(ctx)
+		if err := e.Store.SetPlanOutputs(dbctx, name, rep.Outputs); err != nil {
+			r.errorf("save outputs: %v", err)
+		}
+	}
+	if o.Action == ActionApply || o.Action == ActionPlan {
+		if err := e.Store.SetEdges(dbctx, name, edges(spec, g)); err != nil {
+			r.errorf("save graph: %v", err)
+		}
+	}
+
+	rep.Nodes = r.sortedResults()
+	rep.Errors = r.errs
+	rep.Status = StatusOK
+	if r.failures() > 0 || len(r.errs) > 0 {
+		rep.Status = StatusFailed
+	}
+	if ctx.Err() != nil {
+		rep.Status = StatusCancelled
+		rep.Errors = append(rep.Errors, "run cancelled: "+ctx.Err().Error())
+	}
+	rep.Summary = summarize(o.Action, rep.Nodes)
+	rep.Millis = time.Since(start).Milliseconds()
+
+	switch {
+	case o.Action == ActionApply && rep.Status == StatusOK:
+		_ = e.Store.SetPlanStatus(dbctx, name, store.StatusApplied)
+	case o.Action == ActionDestroy && rep.Status == StatusOK:
+		_ = e.Store.SetPlanStatus(dbctx, name, store.StatusDestroyed)
+	case (o.Action == ActionApply || o.Action == ActionDestroy) && rep.Status != StatusOK:
+		_ = e.Store.SetPlanStatus(dbctx, name, store.StatusFailed)
+	}
+	used, _ := json.Marshal(r.used)
+	if err := e.Store.FinishRun(context.WithoutCancel(ctx), run, rep.Status, rep.Summary, r.logText(), store.JSON(used)); err != nil {
+		return rep, err
+	}
+	if e.HistoryRuns > 0 {
+		_ = e.Store.Prune(context.WithoutCancel(ctx), e.HistoryRuns)
+	}
+	return rep, nil
+}
+
+// variables binds the plan's inputs: given values, else defaults,
+// converted to their declared types and validated.
+func variables(spec *Spec, given map[string]any) (map[string]cty.Value, error) {
+	for k := range given {
+		if _, ok := spec.Inputs[k]; !ok {
+			return nil, fmt.Errorf("input %s is not declared in the plan (inputs: %s)", k, strings.Join(sortedKeys(spec.Inputs), ", "))
+		}
+	}
+	out := map[string]cty.Value{}
+	var errs []string
+	for _, k := range sortedKeys(spec.Inputs) {
+		in := spec.Inputs[k]
+		v, ok := given[k]
+		if !ok {
+			v = in.Default
+		}
+		if v == nil && in.Required {
+			errs = append(errs, fmt.Sprintf("input %s is required", k))
+			continue
+		}
+		cv, err := in.Value(v)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("input %s: %v", k, err))
+			continue
+		}
+		out[k] = cv
+	}
+	if len(errs) > 0 {
+		return nil, errors.New(strings.Join(errs, "; "))
+	}
+	return out, nil
+}
+
+// loader loads saved plans for use as modules.
+func (e *Engine) loader() Loader {
+	return func(ctx context.Context, name string) (*Spec, error) {
+		p, err := e.Store.GetPlan(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		s, err := Parse([]byte(p.Spec))
+		if err != nil {
+			return nil, fmt.Errorf("plan %s: %w", name, err)
+		}
+		return s, nil
+	}
+}
+
+// Prepare parses a spec and expands its modules, as a run would.
+func (e *Engine) Prepare(ctx context.Context, raw []byte) (*Spec, error) {
+	s, err := Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	return Expand(ctx, s, e.loader())
+}
+
+func edges(spec *Spec, g *Graph) []store.Edge {
+	explicit := map[string]map[string]bool{}
+	add := func(addr string, ds []string) {
+		explicit[addr] = map[string]bool{}
+		for _, d := range ds {
+			explicit[addr][d] = true
+		}
+	}
+	for n, d := range spec.Data {
+		add("data."+n, d.DependsOn)
+	}
+	for n, r := range spec.Resources {
+		add("resource."+n, r.DependsOn)
+	}
+	var out []store.Edge
+	for from, ds := range g.Deps {
+		for _, to := range ds {
+			kind := store.EdgeReference
+			if explicit[from][to] {
+				kind = store.EdgeDependsOn
+			}
+			out = append(out, store.Edge{From: from, To: to, Kind: kind})
+		}
+	}
+	return out
+}
+
+// runState is one execution in progress.
+type runState struct {
+	e      *Engine
+	spec   *Spec
+	graph  *Graph
+	plan   string
+	run    int64
+	action string
+	vars   map[string]cty.Value
+	par    int
+
+	mu           sync.Mutex
+	values       map[string]cty.Value       // node values for references
+	sens         map[string]map[string]bool // sensitive top-level attributes per node
+	blocks       map[string]*tfplugin.Block // schema per node
+	results      map[string]*NodeResult
+	provs        map[string]*provEntry
+	used         map[string]any // context entries read, for the run record
+	slots        chan struct{}  // shared budget across runs; nil: unlimited
+	refreshFirst bool           // read resources before planning
+	errs         []string
+	log          []string
+}
+
+type provEntry struct {
+	once    sync.Once
+	prov    tfplugin.Interface
+	plugin  string
+	release func()
+	err     error
+}
+
+func (r *runState) errorf(f string, a ...any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.errs = append(r.errs, fmt.Sprintf(f, a...))
+}
+
+func (r *runState) logf(f string, a ...any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.log = append(r.log, time.Now().UTC().Format(time.RFC3339)+" "+fmt.Sprintf(f, a...))
+}
+
+func (r *runState) logText() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.Join(r.log, "\n")
+}
+
+func (r *runState) result(nr *NodeResult) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.results[nr.Address] = nr
+}
+
+func (r *runState) failures() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, nr := range r.results {
+		if nr.Status == StatusFailed || nr.Status == StatusSkipped {
+			n++
+		}
+	}
+	return n
+}
+
+func (r *runState) sortedResults() []NodeResult {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]NodeResult, 0, len(r.results))
+	for _, nr := range r.results {
+		out = append(out, *nr)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Address < out[j].Address })
+	return out
+}
+
+// ProviderKey is the provider a node uses: its provider field or the
+// type's prefix (aws_instance -> aws).
+func ProviderKey(n *Node) string {
+	if n.Provider != "" {
+		return n.Provider
+	}
+	key, _, _ := strings.Cut(n.Type, "_")
+	return key
+}
+
+// provider returns the configured provider for key, starting it once per run.
+func (r *runState) provider(ctx context.Context, key string) (tfplugin.Interface, string, error) {
+	r.mu.Lock()
+	pe, ok := r.provs[key]
+	if !ok {
+		pe = &provEntry{}
+		r.provs[key] = pe
+	}
+	r.mu.Unlock()
+	pe.once.Do(func() {
+		plugin := key
+		var cfg map[string]any
+		hasCfg := false
+		if p, ok := r.spec.Providers[key]; ok {
+			if p.Plugin != "" {
+				plugin = p.Plugin
+			}
+			if p.Config != nil {
+				cfg, hasCfg = p.Config, true
+			}
+		}
+		if !hasCfg {
+			if stored, err := r.e.Store.GetPlugin(ctx, plugin); err == nil {
+				cfg = stored.Config
+			}
+		}
+		pe.plugin = plugin
+		ref := plugin
+		if r.e.Resolve != nil {
+			if ref, pe.err = r.e.Resolve(ctx, r.plan, plugin, r.spec.Providers[key]); pe.err != nil {
+				pe.err = fmt.Errorf("provider %s: %w", key, pe.err)
+				return
+			}
+		}
+		pe.prov, _, pe.release, pe.err = r.e.Providers.Acquire(ctx, ref, func(s *tfplugin.ProviderSchema) (cty.Value, error) {
+			v, _, err := r.evalConfig(ctx, cfg, s.Provider.Block, plugin)
+			if err != nil {
+				return cty.NilVal, fmt.Errorf("provider %s config: %w", key, err)
+			}
+			return v, nil
+		})
+	})
+	return pe.prov, pe.plugin, pe.err
+}
+
+func (r *runState) releaseProviders() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, pe := range r.provs {
+		if pe.release != nil {
+			pe.release()
+		}
+	}
+}
+
+// resolver resolves references for a node using plugin's secret scope.
+func (r *runState) resolver(ctx context.Context, plugin string) Resolver {
+	return func(ref Ref) (cty.Value, error) {
+		switch ref.Kind {
+		case "var":
+			v, ok := r.vars[ref.Name]
+			if !ok {
+				return cty.NilVal, fmt.Errorf("undeclared variable %q", ref.Name)
+			}
+			return tfplugin.GetAttr(v, ref.Path)
+		case "secret":
+			if r.e.Secret == nil {
+				return cty.NilVal, errors.New("no secret store")
+			}
+			s, err := r.e.Secret(ctx, plugin, ref.Name)
+			if err != nil {
+				return cty.NilVal, fmt.Errorf("${%s}: %w", ref, err)
+			}
+			return cty.StringVal(s).Mark(sensitiveMark), nil
+		case "context":
+			ent, err := r.e.Store.GetEntry(ctx, ref.Name, ref.Path[0])
+			if err != nil {
+				return cty.NilVal, fmt.Errorf("${%s}: %w", ref, err)
+			}
+			var raw any
+			if err := json.Unmarshal([]byte(ent.Value), &raw); err != nil {
+				return cty.NilVal, fmt.Errorf("${%s}: %w", ref, err)
+			}
+			r.mu.Lock()
+			r.used[ent.Scope+"."+ent.Key] = map[string]any{"version": ent.Version, "value": raw}
+			r.mu.Unlock()
+			v, err := tfplugin.FromJSONValue(raw)
+			if err != nil {
+				return cty.NilVal, err
+			}
+			return tfplugin.GetAttr(v, ref.Path[1:])
+		default:
+			addr := ref.Address()
+			r.mu.Lock()
+			v, ok := r.values[addr]
+			sens := r.sens[addr]
+			blk := r.blocks[addr]
+			r.mu.Unlock()
+			if !ok {
+				return cty.NilVal, fmt.Errorf("${%s}: %s has no value", ref, addr)
+			}
+			out, err := tfplugin.GetAttr(v, ref.Path)
+			if err != nil {
+				return cty.NilVal, fmt.Errorf("${%s}: %w", ref, err)
+			}
+			if len(ref.Path) == 0 && (len(sens) > 0 || blk.HasSensitive()) ||
+				len(ref.Path) > 0 && (sens[ref.Path[0]] || blk != nil && blk.SensitivePath(ref.Path)) {
+				out = out.Mark(sensitiveMark)
+			}
+			return out, nil
+		}
+	}
+}
+
+// evalConfig evaluates a node's config against block, returning the
+// value and the top-level attributes that carry sensitive data.
+func (r *runState) evalConfig(ctx context.Context, cfg map[string]any, b *tfplugin.Block, plugin string) (cty.Value, map[string]bool, error) {
+	if cfg == nil {
+		cfg = map[string]any{}
+	}
+	v, err := Eval(cfg, r.resolver(ctx, plugin))
+	if err != nil {
+		return cty.NilVal, nil, err
+	}
+	v, pvm := v.UnmarkDeepWithPaths()
+	sens := map[string]bool{}
+	for _, pm := range pvm {
+		if len(pm.Path) == 0 {
+			continue
+		}
+		if step, ok := pm.Path[0].(cty.GetAttrStep); ok {
+			sens[step.Name] = true
+		}
+	}
+	for name, a := range b.Attributes {
+		if a.Sensitive {
+			sens[name] = true
+		}
+	}
+	out, err := Conform(v, b.ImpliedType())
+	if err != nil {
+		return cty.NilVal, nil, err
+	}
+	out = tfplugin.Normalize(b, out)
+	if err := b.CheckConfig(out).Err(); err != nil {
+		return cty.NilVal, nil, err
+	}
+	return out, sens, nil
+}
+
+// view renders a value for agents, redacting sensitive attributes.
+func view(b *tfplugin.Block, v cty.Value, sens map[string]bool) any {
+	d := tfplugin.Describe(b, v)
+	if m, ok := d.(map[string]any); ok {
+		for k := range sens {
+			if m[k] != nil {
+				m[k] = tfplugin.Sensitive
+			}
+		}
+	}
+	return d
+}
+
+func jsonOf(v any) store.JSON {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "null"
+	}
+	return store.JSON(b)
+}
+
+func splitAddr(addr string) (kind, name string) {
+	kind, name, _ = strings.Cut(addr, ".")
+	return kind, name
+}
+
+func summarize(action string, nodes []NodeResult) string {
+	counts := map[string]int{}
+	for _, n := range nodes {
+		switch n.Status {
+		case StatusFailed, StatusSkipped:
+			counts[n.Status]++
+		default:
+			counts[n.Action]++
+		}
+	}
+	var parts []string
+	for _, k := range []string{store.ActionCreate, store.ActionUpdate, store.ActionReplace, store.ActionDelete, store.ActionRead, store.ActionNoop, StatusFailed, StatusSkipped} {
+		if counts[k] > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", counts[k], k))
+		}
+	}
+	if len(parts) == 0 {
+		return action + ": nothing to do"
+	}
+	return action + ": " + strings.Join(parts, ", ")
+}
+
+// unknownAsNull replaces unknown values a provider should not have
+// returned in new state, so the object is still recorded.
+func unknownAsNull(v cty.Value) (cty.Value, bool) {
+	if v == cty.NilVal || v.IsWhollyKnown() {
+		return v, false
+	}
+	return cty.UnknownAsNull(v), true
+}
+
+// TestProvider starts and configures one provider of a stored plan, as a
+// run would, and releases it. Nothing is recorded.
+func (e *Engine) TestProvider(ctx context.Context, plan, provider string) error {
+	p, err := e.Store.GetPlan(ctx, plan)
+	if err != nil {
+		return err
+	}
+	spec, err := e.Prepare(ctx, []byte(p.Spec))
+	if err != nil {
+		return err
+	}
+	vars, err := variables(spec, nil)
+	if err != nil {
+		return err
+	}
+	r := &runState{e: e, spec: spec, plan: plan, action: ActionPlan, vars: vars, par: 1,
+		values: map[string]cty.Value{}, sens: map[string]map[string]bool{}, blocks: map[string]*tfplugin.Block{},
+		results: map[string]*NodeResult{}, provs: map[string]*provEntry{}, used: map[string]any{}}
+	defer r.releaseProviders()
+	_, _, err = r.provider(ctx, provider)
+	return err
+}

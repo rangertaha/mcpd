@@ -1,0 +1,141 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/rangertaha/mcpd/internal/store"
+	"github.com/rangertaha/mcpd/internal/tfplugin"
+)
+
+// ActionImport adopts an existing object into a plan.
+const ActionImport = "import"
+
+type importer interface {
+	Import(ctx context.Context, typ, id string) ([]tfplugin.Imported, tfplugin.Diagnostics, error)
+}
+
+type unwrapper interface{ Unwrap() tfplugin.Interface }
+
+// Import adopts the existing object id as resource name of plan: the
+// provider imports and reads it, and its state is recorded so the next
+// apply manages it instead of creating a new one. The resource must be
+// declared in the plan.
+func (e *Engine) Import(ctx context.Context, plan, name, id string) (*Report, error) {
+	p, err := e.Store.GetPlan(ctx, plan)
+	if err != nil {
+		return nil, err
+	}
+	spec, err := Parse([]byte(p.Spec))
+	if err != nil {
+		return nil, err
+	}
+	n, ok := spec.Resources[name]
+	if !ok {
+		return nil, fmt.Errorf("plan %s declares no resource %q; add it to the plan first", plan, name)
+	}
+	addr := "resource." + name
+	if _, err := e.Store.GetResource(ctx, plan, addr); err == nil {
+		return nil, fmt.Errorf("%s is already managed by plan %s", addr, plan)
+	}
+	g, err := spec.Graph()
+	if err != nil {
+		return nil, err
+	}
+	vars, err := variables(spec, nil)
+	if err != nil {
+		return nil, err
+	}
+	run, err := e.Store.StartRun(ctx, plan, ActionImport)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.Store.LockPlan(ctx, plan, run); err != nil {
+		_ = e.Store.FinishRun(ctx, run, StatusFailed, err.Error(), "", "")
+		return nil, err
+	}
+	defer e.Store.UnlockPlan(context.WithoutCancel(ctx), plan, run)
+	start := time.Now()
+	r := &runState{e: e, spec: spec, graph: g, plan: plan, run: run, action: ActionImport, vars: vars, par: 1,
+		provs: map[string]*provEntry{}, results: map[string]*NodeResult{}, used: map[string]any{}}
+	defer r.releaseProviders()
+	nr := &NodeResult{Address: addr, Type: n.Type, Action: ActionImport, Status: StatusOK}
+	rep := &Report{Run: run, Plan: plan, Action: ActionImport, Status: StatusOK}
+	err = r.importNode(ctx, n, nr, id)
+	if err != nil {
+		nr.Status, nr.Error = StatusFailed, err.Error()
+		rep.Status = StatusFailed
+	}
+	nr.Millis = time.Since(start).Milliseconds()
+	rep.Nodes, rep.Millis = []NodeResult{*nr}, nr.Millis
+	rep.Summary = fmt.Sprintf("import %s %s: %s", addr, id, rep.Status)
+	_ = e.Store.FinishRun(context.WithoutCancel(ctx), run, rep.Status, rep.Summary, "", "")
+	return rep, err
+}
+
+func (r *runState) importNode(ctx context.Context, n *Node, nr *NodeResult, id string) error {
+	key := ProviderKey(n)
+	prov, _, err := r.provider(ctx, key)
+	if err != nil {
+		return err
+	}
+	raw := prov
+	for {
+		u, ok := raw.(unwrapper)
+		if !ok {
+			break
+		}
+		raw = u.Unwrap()
+	}
+	imp, ok := raw.(importer)
+	if !ok {
+		return fmt.Errorf("provider %s does not support import", key)
+	}
+	schema, ok := prov.Schema().Resources[n.Type]
+	if !ok {
+		return fmt.Errorf("provider %s has no resource type %q", key, n.Type)
+	}
+	objs, ds, err := imp.Import(ctx, n.Type, id)
+	nr.Diagnostics = ds.String()
+	if err != nil {
+		return err
+	}
+	var obj *tfplugin.Imported
+	for i := range objs {
+		if objs[i].Type == n.Type {
+			obj = &objs[i]
+			break
+		}
+	}
+	if obj == nil {
+		return fmt.Errorf("provider %s imported no %s for id %q", key, n.Type, id)
+	}
+	rr, err := prov.Read(ctx, n.Type, obj.State, obj.Private)
+	nr.Diagnostics = joinLines(nr.Diagnostics, rr.Diagnostics.String())
+	if err != nil {
+		return err
+	}
+	if rr.State.IsNull() {
+		return fmt.Errorf("%s %q does not exist", n.Type, id)
+	}
+	b := schema.Block
+	v, _ := unknownAsNull(rr.State)
+	state, err := tfplugin.StateJSON(b, v)
+	if err != nil {
+		return err
+	}
+	sens := map[string]bool{}
+	for name, a := range b.Attributes {
+		if a.Sensitive {
+			sens[name] = true
+		}
+	}
+	after := view(b, v, sens)
+	nr.After = after
+	return r.e.Store.Commit(context.WithoutCancel(ctx), r.plan, nr.Address, &store.Resource{
+		Plan: r.plan, Address: nr.Address, Kind: store.NodeResource, Plugin: key, Type: n.Type, SchemaVersion: schema.Version,
+		State: string(state), View: string(jsonOf(after)), Private: rr.Private, DependsOn: r.graph.Deps[nr.Address],
+		Protected: true, // imported objects existed before mcpd: protect them
+	}, store.Change{Run: r.run, Plan: r.plan, Address: nr.Address, Action: ActionImport, Status: StatusOK, After: jsonOf(after), Output: nr.Diagnostics})
+}
