@@ -335,8 +335,11 @@ func (a *App) ResourceGet(ctx context.Context, r ResourceRequest, refresh bool) 
 		return nil, err
 	}
 	// The view has sensitive values redacted: secrets are never read back.
+	// Numbers stay exact: large integers do not round through float64.
 	var m map[string]any
-	return m, json.Unmarshal([]byte(res.View), &m)
+	d := json.NewDecoder(strings.NewReader(res.View))
+	d.UseNumber()
+	return m, d.Decode(&m)
 }
 
 func reportErr(rep *engine.Report) error {

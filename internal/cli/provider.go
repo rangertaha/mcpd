@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -866,7 +867,9 @@ func asMap(v any) (map[string]any, bool) {
 	}
 	b, _ := json.Marshal(v)
 	var m map[string]any
-	return m, json.Unmarshal(b, &m) == nil
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	return m, d.Decode(&m) == nil
 }
 
 func valueText(v any) string {
@@ -880,6 +883,8 @@ func valueText(v any) string {
 		return x
 	case float64:
 		return strconv.FormatFloat(x, 'f', -1, 64)
+	case json.Number:
+		return x.String()
 	case bool:
 		return strconv.FormatBool(x)
 	}
