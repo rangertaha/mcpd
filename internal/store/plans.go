@@ -147,6 +147,24 @@ func (s *Store) DeletePlan(ctx context.Context, name string) error {
 	})
 }
 
+// DeletePlaceholder deletes a plan only while it is still an empty
+// placeholder (spec {}), no run holds it and it has no resources: a
+// concurrent change that took it over keeps it.
+func (s *Store) DeletePlaceholder(ctx context.Context, name string) error {
+	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Where("name = ? AND spec = '{}' AND locked_by = 0 AND NOT EXISTS (SELECT 1 FROM resources WHERE resources.plan = plans.name)", name).Delete(&Plan{})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		for _, m := range []any{&Change{}, &Run{}, &Edge{}, &ProviderLock{}} {
+			if err := tx.Where("plan = ?", name).Delete(m).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // PutResource records a resource's state.
 func (s *Store) PutResource(ctx context.Context, r Resource) error {
 	return s.with(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&r).Error

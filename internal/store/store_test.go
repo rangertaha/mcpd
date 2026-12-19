@@ -484,3 +484,28 @@ func TestPruneAudit(t *testing.T) {
 		}
 	}
 }
+
+// A placeholder plan is deleted only while it is still an unused
+// placeholder.
+func TestDeletePlaceholder(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	for name, prep := range map[string]func(){
+		"locked": func() { s.LockPlan(ctx, "locked", 1) },
+		"filled": func() { s.UpdatePlan(ctx, Plan{Name: "filled", Spec: `{"resources":{}}`}) },
+		"used":   func() { s.PutResource(ctx, Resource{Plan: "used", Address: "resource.a", Plugin: "x", Type: "t", State: "{}"}) },
+		"free":   func() {},
+	} {
+		if err := s.CreatePlan(ctx, Plan{Name: name, Spec: "{}"}); err != nil {
+			t.Fatal(err)
+		}
+		prep()
+		if err := s.DeletePlaceholder(ctx, name); err != nil {
+			t.Fatal(err)
+		}
+		_, err := s.GetPlan(ctx, name)
+		if gone := err != nil; gone != (name == "free") {
+			t.Errorf("%s: deleted=%v", name, gone)
+		}
+	}
+}

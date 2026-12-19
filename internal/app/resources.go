@@ -442,11 +442,7 @@ func (a *App) ResourceChange(ctx context.Context, verb string, r ResourceRequest
 		if exists {
 			return nil
 		}
-		ctx = context.WithoutCancel(ctx)
-		if res, _ := a.Store.Resources(ctx, name); len(res) > 0 {
-			return nil
-		}
-		return a.Store.DeletePlan(ctx, name)
+		return a.Store.DeletePlaceholder(context.WithoutCancel(ctx), name)
 	}
 	rep, err := a.Engine.Execute(ctx, name, engine.Options{Action: engine.ActionPlan, Spec: raw})
 	if err != nil || rep.Status != engine.StatusOK {
