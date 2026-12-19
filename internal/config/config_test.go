@@ -180,3 +180,32 @@ func TestSetRefusesUnusable(t *testing.T) {
 		}
 	}
 }
+
+// Listen addresses conflict when they bind the same port on a shared
+// address: localhost is every loopback address, and all-interfaces
+// conflicts with anything on that port.
+func TestSameListener(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{"127.0.0.1:18765", "localhost:18765", true},
+		{"[::1]:18765", "localhost:18765", true},
+		{"LOCALHOST:18765", "127.0.0.1:18765", true},
+		{"0.0.0.0:18765", "127.0.0.1:18765", true},
+		{":18765", "[::1]:18765", true},
+		{"[::]:18765", "localhost:18765", true},
+		{"127.0.0.1:http", "127.0.0.1:80", true},
+		{"127.0.0.1:18765", "127.0.0.1:18766", false},
+		{"127.0.0.1:18765", "[::1]:18765", false},
+		{"127.0.0.1:18765", "127.0.0.2:18765", false},
+		{"localhost:18765", "localhost:18766", false},
+	} {
+		if got := sameListener(c.a, c.b); got != c.want {
+			t.Errorf("sameListener(%s, %s) = %v", c.a, c.b, got)
+		}
+		if got := sameListener(c.b, c.a); got != c.want {
+			t.Errorf("sameListener(%s, %s) = %v", c.b, c.a, got)
+		}
+	}
+}

@@ -87,14 +87,23 @@ func TestCLIConsistency(t *testing.T) {
 	if get := must("context", "get", "_", "z"); !strings.Contains(get, "(null)") {
 		t.Errorf("null value hidden:\n%s", get)
 	}
+	if j := must("--json", "context", "get", "_", "z"); !strings.Contains(j, `"value": null`) || strings.Contains(j, "(null)") {
+		t.Errorf("--json null value:\n%s", j)
+	}
 	if out := must("context", "delete", "_", "region", "--yes"); !strings.Contains(out, "deleted _.region") {
 		t.Errorf("context delete: %s", out)
 	}
 	if h := must("context", "history", "_", "region"); !strings.Contains(h, "(deleted)") || strings.Contains(h, `"us-east-1"`) {
 		t.Errorf("context history:\n%s", h)
 	}
+	if j := must("--json", "context", "history", "_", "region"); !strings.Contains(j, `"deleted": true`) || strings.Contains(j, "(deleted)") {
+		t.Errorf("--json history:\n%s", j)
+	}
 
 	must("config", "set", "listen", "127.0.0.1:18999")
+	if code, _ := mcpd("", "config", "set", "metrics_listen", "localhost:18999"); code == 0 {
+		t.Error("metrics_listen on localhost at listen's loopback port accepted")
+	}
 	if code, out := mcpd("", "config", "set", "metrics_listen", "127.0.0.1:18999"); code == 0 || !strings.Contains(out, "already listen") {
 		t.Errorf("metrics_listen on listen's address: %d %s", code, out)
 	}

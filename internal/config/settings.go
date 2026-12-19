@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"github.com/rangertaha/mcpd/internal/store"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclwrite"
@@ -159,8 +161,47 @@ func sameListener(a, b string) bool {
 	if errA != nil || errB != nil || na != nb {
 		return false
 	}
-	any := func(h string) bool { return h == "" || h == "0.0.0.0" || h == "::" }
-	return ha == hb || any(ha) || any(hb)
+	ia, ib := hostIPs(ha), hostIPs(hb)
+	if ia == nil || ib == nil { // all interfaces
+		return true
+	}
+	for ip := range ia {
+		if ib[ip] {
+			return true
+		}
+	}
+	return false
+}
+
+// hostIPs is the set of addresses a listen host may bind, or nil for
+// all interfaces. localhost counts as every loopback address (which one
+// the daemon binds depends on the resolver); other names are resolved,
+// briefly, and compared by name if they cannot be.
+func hostIPs(h string) map[string]bool {
+	if ip := net.ParseIP(h); ip != nil {
+		if ip.IsUnspecified() {
+			return nil
+		}
+		return map[string]bool{ip.String(): true}
+	}
+	if h == "" {
+		return nil
+	}
+	if strings.EqualFold(h, "localhost") || strings.HasSuffix(strings.ToLower(h), ".localhost") {
+		return map[string]bool{"127.0.0.1": true, "::1": true}
+	}
+	out := map[string]bool{strings.ToLower(h): true}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if ips, err := net.DefaultResolver.LookupIPAddr(ctx, h); err == nil {
+		for _, ip := range ips {
+			if ip.IP.IsUnspecified() {
+				return nil
+			}
+			out[ip.IP.String()] = true
+		}
+	}
+	return out
 }
 
 // Unset returns key to its default.

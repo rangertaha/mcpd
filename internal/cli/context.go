@@ -54,7 +54,7 @@ entries can only be changed from the CLI.`}
 					return err
 				}
 				val := decodeJSON(string(e.Value))
-				if val == nil {
+				if val == nil && !g.json { // --json keeps the real null
 					val = "(null)"
 				}
 				return g.show(map[string]any{"scope": e.Scope, "key": e.Key, "value": val, "description": e.Description,
