@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	neturl "net/url"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -176,6 +177,13 @@ func builtin(name string) bool {
 
 // builtinNames are the providers mcpd runs in process.
 var builtinNames = []string{mcpprovider.Name, sshprovider.Name, rdpprovider.Name, k8sprovider.Name}
+
+// Builtins returns the names of the built-in Terraform providers, sorted.
+func Builtins() []string {
+	out := append([]string(nil), builtinNames...)
+	sort.Strings(out)
+	return out
+}
 
 // start launches a provider for the pool: a built-in provider, or an
 // installed plugin, wrapped to record metrics.
