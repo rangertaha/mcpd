@@ -136,7 +136,7 @@ func TestHelpAndJSONShapes(t *testing.T) {
 		code := runCLIContext(context.Background(), append([]string{"mcpd"}, args...), strings.NewReader(stdin), &out, &errb)
 		return code, out.String(), errb.String()
 	}
-	for _, c := range [][]string{{"help"}, {"help", "config"}, {"plan", "help"}, {"help", "plan", "apply"}, {"plan"}, {"help", "p", "ssh"}, {"p", "ssh", "help"}} {
+	for _, c := range [][]string{{"help"}, {"help", "config"}, {"plan", "help"}, {"help", "plan", "apply"}, {"plan"}, {"help", "p", "ssh"}, {"p", "ssh", "help"}, {"help", "help"}} {
 		if code, out, errs := mcpd("", c...); code != 0 || !strings.Contains(out, "NAME:") {
 			t.Errorf("mcpd %s: %d %s%s", strings.Join(c, " "), code, out, errs)
 		}
