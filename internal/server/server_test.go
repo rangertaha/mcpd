@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,7 +69,17 @@ func start(t *testing.T) (*client, *app.App) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { a.Close() })
+	// Tests are offline: an install that gets past a guard fails here
+	// instead of reaching GitHub or a registry.
+	a.Installer.HTTP = &http.Client{Transport: offline{}}
 	return startWith(t, a), a
+}
+
+// offline refuses every request.
+type offline struct{}
+
+func (offline) RoundTrip(r *http.Request) (*http.Response, error) {
+	return nil, fmt.Errorf("offline test: refused %s", r.URL.Host)
 }
 
 // startWith connects a new agent session to a server over a.

@@ -932,6 +932,16 @@ func (h *handlers) secretBearing(ctx context.Context, name string) (bool, error)
 			return true, nil
 		}
 	}
+	// Profiles are provider configs too, and outlive the plugin record.
+	profiles, err := h.a.Store.Profiles(ctx, name)
+	if err != nil {
+		return false, err
+	}
+	for _, pr := range profiles {
+		if refsSecret(map[string]any(pr.Config)) {
+			return true, nil
+		}
+	}
 	p, err := h.a.Store.GetPlugin(ctx, name)
 	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
@@ -943,24 +953,29 @@ func (h *handlers) secretBearing(ctx context.Context, name string) (bool, error)
 			return true, nil
 		}
 	}
-	found := false
-	var walk func(any)
-	walk = func(v any) {
-		switch x := v.(type) {
-		case string:
-			found = found || secretRefRE.MatchString(x)
-		case map[string]any:
-			for _, e := range x {
-				walk(e)
+	return refsSecret(map[string]any(p.Config)), nil
+}
+
+// refsSecret reports whether a config value references a secret at any
+// depth.
+func refsSecret(v any) bool {
+	switch x := v.(type) {
+	case string:
+		return secretRefRE.MatchString(x)
+	case map[string]any:
+		for _, e := range x {
+			if refsSecret(e) {
+				return true
 			}
-		case []any:
-			for _, e := range x {
-				walk(e)
+		}
+	case []any:
+		for _, e := range x {
+			if refsSecret(e) {
+				return true
 			}
 		}
 	}
-	walk(map[string]any(p.Config))
-	return found, nil
+	return false
 }
 
 // mutable is the one rule for every agent tool that changes a plugin:

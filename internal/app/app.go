@@ -251,6 +251,16 @@ func (a *App) Install(ctx context.Context, source, kind, name string) (store.Plu
 	// same name drops them, so they never reach a program nobody gave them.
 	if p.URL != "" || (p.Source != "" && !strings.EqualFold(p.Source, res.Source)) {
 		p.Env, p.Config = nil, nil
+		// Profiles too: each is a provider config with its own credentials.
+		profiles, err := a.Store.Profiles(ctx, res.Name)
+		if err != nil {
+			return store.Plugin{}, err
+		}
+		for _, pr := range profiles {
+			if err := a.Store.DeleteProfile(ctx, res.Name, pr.Name); err != nil {
+				return store.Plugin{}, err
+			}
+		}
 	}
 	p.Kind, p.Source, p.Version, p.Path, p.URL = res.Kind, res.Source, res.Version, res.Path, ""
 	if err := a.Store.PutPlugin(ctx, p); err != nil {

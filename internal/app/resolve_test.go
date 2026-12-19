@@ -332,11 +332,15 @@ func TestInstallNewSourceClearsCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := map[string]string{"GITHUB_TOKEN": "secret:github/token"}
+	prof := store.Profile{Plugin: "github", Name: "prod", Config: map[string]any{"token": "${secret.gh}"}}
 	for _, prev := range []store.Plugin{
 		{Name: "github", Kind: store.KindMCP, Path: "/bin/gh", Source: "github/github-mcp-server", Enabled: true, Env: env},
 		{Name: "github", Kind: store.KindMCP, URL: "https://api.example/mcp", Source: "https://api.example/mcp", Enabled: true, Env: env},
 	} {
 		if err := a.Store.PutPlugin(ctx, prev); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.Store.PutProfile(ctx, prof); err != nil {
 			t.Fatal(err)
 		}
 		p, err := a.Install(ctx, bin, store.KindMCP, "github")
@@ -346,13 +350,30 @@ func TestInstallNewSourceClearsCredentials(t *testing.T) {
 		if len(p.Env) != 0 {
 			t.Fatalf("credentials followed %s → %s: %v", prev.Source, p.Source, p.Env)
 		}
+		if ps, _ := a.Store.Profiles(ctx, "github"); len(ps) != 0 {
+			t.Fatalf("profiles followed %s → %s: %v", prev.Source, p.Source, ps)
+		}
 	}
 	p, _ := a.Store.GetPlugin(ctx, "github")
 	p.Env = env
 	if err := a.Store.PutPlugin(ctx, p); err != nil {
 		t.Fatal(err)
 	}
+	if err := a.Store.PutProfile(ctx, prof); err != nil {
+		t.Fatal(err)
+	}
 	if p, err := a.Install(ctx, bin, store.KindMCP, "github"); err != nil || len(p.Env) != 1 {
 		t.Fatalf("reinstall of the same source lost its env: %v %v", p.Env, err)
+	}
+	if ps, _ := a.Store.Profiles(ctx, "github"); len(ps) != 1 {
+		t.Fatalf("reinstall of the same source lost its profile: %v", ps)
+	}
+	// Removing the plugin removes its profiles: a later install under the
+	// name starts clean.
+	if err := a.Remove(ctx, "github"); err != nil {
+		t.Fatal(err)
+	}
+	if ps, _ := a.Store.Profiles(ctx, "github"); len(ps) != 0 {
+		t.Fatalf("profiles outlived the plugin: %v", ps)
 	}
 }

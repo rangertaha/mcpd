@@ -35,9 +35,23 @@ Release checksums are verified; --insecure allows releases without them.`,
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
 				a.Installer.Insecure = insecure
 				prev, _ := a.Store.GetPlugin(ctx, name)
+				prevProfiles, _ := a.Store.Profiles(ctx, name)
 				p, err := a.Install(ctx, args[0], kind, name)
-				if err == nil && (len(prev.Env) > 0 || len(prev.Config) > 0) && len(p.Env) == 0 && len(p.Config) == 0 {
-					fmt.Fprintf(g.stderr, "note: %s now comes from %s, so its env and config were cleared; set them again with mcpd plugin configure\n", p.Name, p.Source)
+				if err == nil {
+					nowProfiles, _ := a.Store.Profiles(ctx, p.Name)
+					var dropped []string
+					if len(nowProfiles) == 0 {
+						for _, pr := range prevProfiles {
+							dropped = append(dropped, pr.Name)
+						}
+					}
+					if ((len(prev.Env) > 0 || len(prev.Config) > 0) && len(p.Env) == 0 && len(p.Config) == 0) || len(dropped) > 0 {
+						what := "its env and config were cleared"
+						if len(dropped) > 0 {
+							what += ", and its profiles (" + strings.Join(dropped, ", ") + ") removed"
+						}
+						fmt.Fprintf(g.stderr, "note: %s now comes from %s, so %s; set them again with mcpd plugin configure\n", p.Name, p.Source, what)
+					}
 				}
 				if err != nil {
 					return err

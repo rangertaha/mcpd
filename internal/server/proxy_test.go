@@ -215,10 +215,15 @@ func TestAgentPluginPolicy(t *testing.T) {
 		{Name: "github", Kind: store.KindMCP, Path: "/bin/github-mcp", Source: "github/github-mcp-server", Enabled: true, Env: map[string]string{"GITHUB_TOKEN": "secret:github_token"}},
 		{Name: "tf", Kind: store.KindTerraform, Path: "/bin/tf", Source: "acme/tf", Enabled: true, Config: map[string]any{"token": "${secret.token}"}},
 		{Name: "aws", Kind: store.KindMCP, URL: "https://aws-tools.example/mcp", Enabled: true},
+		{Name: "awsp", Kind: store.KindTerraform, Path: "/bin/awsp", Source: "hashicorp/aws", Enabled: true},
 	} {
 		if err := a.Store.PutPlugin(ctx, p); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// awsp's only credentials are in a profile, referencing a global secret.
+	if err := a.Store.PutProfile(ctx, store.Profile{Plugin: "awsp", Name: "prod", Config: map[string]any{"access_key": "${secret.github_token}"}}); err != nil {
+		t.Fatal(err)
 	}
 	// Inputs for every tool that changes a plugin or a secret; a new
 	// one must be added here, or this test fails.
@@ -246,7 +251,7 @@ func TestAgentPluginPolicy(t *testing.T) {
 			t.Errorf("%s changes plugins or secrets but is not covered by the plugin policy test", tl.Name)
 			continue
 		}
-		for _, name := range []string{"aws", "github", "tf"} {
+		for _, name := range []string{"aws", "github", "tf", "awsp"} {
 			if res, isErr := c.call(tl.Name, in(name)); !isErr || !strings.Contains(res, "holds secrets") {
 				t.Errorf("%s on %s: %s", tl.Name, name, res)
 			}

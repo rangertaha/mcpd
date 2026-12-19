@@ -74,6 +74,11 @@ func (s *Store) DeletePlugin(ctx context.Context, name string) error {
 		if err := tx.Where("scope = ?", name).Delete(&Secret{}).Error; err != nil {
 			return err
 		}
+		// Its profiles hold provider config and secret references: a
+		// plugin installed later under this name must not inherit them.
+		if err := tx.Where("plugin = ?", name).Delete(&Profile{}).Error; err != nil {
+			return err
+		}
 		return bump(tx, SettingsCounter)
 	})
 }
