@@ -33,7 +33,9 @@ type hashed struct {
 	size  int64
 }
 
-func (r *resolver) lock(name string) func() {
+// lock serializes work on one plugin: in this process with a mutex, and
+// across processes (CLI, daemon, stdio) with the installer's file lock.
+func (r *resolver) lock(name string) (func(), error) {
 	r.mu.Lock()
 	m, ok := r.locks[name]
 	if !ok {
@@ -42,7 +44,12 @@ func (r *resolver) lock(name string) func() {
 	}
 	r.mu.Unlock()
 	m.Lock()
-	return m.Unlock
+	unlock, err := r.a.Installer.Lock(name)
+	if err != nil {
+		m.Unlock()
+		return nil, err
+	}
+	return func() { unlock(); m.Unlock() }, nil
 }
 
 // hash returns the SHA-256 of a file, cached by size and mtime.
@@ -124,11 +131,17 @@ func (r *resolver) Resolve(ctx context.Context, plan, plugin string, decl *engin
 		if installed.Kind != store.KindTerraform {
 			return "", fmt.Errorf("plugin %s is an %s server, not a Terraform provider", plugin, installed.Kind)
 		}
-		if is, err := installer.ParseSource(installed.Source); err == nil && is.Kind == installer.FromRegistry && canonical(is) != want {
-			return "", fmt.Errorf("plugin %s is installed from %s but the plan wants %s; give the plan's provider another local name (plugin)", plugin, canonical(is), want)
+		// Only a copy installed from the same registry address may stand in
+		// for it: a hand-installed or forked binary is not that provider.
+		is, err := installer.ParseSource(installed.Source)
+		if err != nil || is.Kind != installer.FromRegistry || canonical(is) != want {
+			return "", fmt.Errorf("plugin %s is installed from %s but the plan wants %s; give the plan's provider another local name (plugin), or reinstall it from %s", plugin, installed.Source, want, want)
 		}
 	}
-	unlock := r.lock(plugin)
+	unlock, err := r.lock(plugin)
+	if err != nil {
+		return "", err
+	}
 	defer unlock()
 	// Another run may have installed it while this one waited.
 	if p, err := r.a.Store.GetPlugin(ctx, plugin); err == nil {

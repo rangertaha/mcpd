@@ -180,3 +180,26 @@ func TestAutoInstallOff(t *testing.T) {
 		t.Fatalf("%+v", rep)
 	}
 }
+
+// A provider installed by hand (a local build, a fork) does not stand in
+// for a registry address a plan declares.
+func TestHandInstalledIsNotRegistry(t *testing.T) {
+	fakeRegistry(t)
+	a := open(t)
+	ctx := context.Background()
+	bin := filepath.Join(t.TempDir(), "fork")
+	if out, err := exec.Command("go", "build", "-o", bin, "../testprovider").CombinedOutput(); err != nil {
+		t.Fatal(string(out))
+	}
+	if _, err := a.Install(ctx, bin, store.KindTerraform, "mcpdtest"); err != nil {
+		t.Fatal(err)
+	}
+	plan(t, a, "p", t.TempDir(), `"providers":{"mcpdtest":{"source":"hashicorp/mcpdtest"}},`)
+	rep, _ := a.Runs.Run(ctx, "p", engine.Options{Action: "plan"}, true)
+	if rep == nil || !strings.Contains(fmt.Sprint(rep), "reinstall it from registry.terraform.io/hashicorp/mcpdtest") {
+		t.Fatalf("hand-installed binary accepted for a registry source: %+v", rep)
+	}
+	if _, err := a.Store.GetLock(ctx, "p", "mcpdtest"); err == nil {
+		t.Fatal("locked a hand-installed binary under the registry source")
+	}
+}

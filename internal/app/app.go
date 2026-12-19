@@ -211,6 +211,11 @@ func (a *App) Install(ctx context.Context, source, kind, name string) (store.Plu
 	if builtinSchema(name) != nil && kind != store.KindMCP {
 		return store.Plugin{}, fmt.Errorf("plugin name %q is a built-in provider; choose another with --name", name)
 	}
+	unlock, err := a.Installer.Lock(name)
+	if err != nil {
+		return store.Plugin{}, err
+	}
+	defer unlock()
 	res, err := a.Installer.Install(ctx, src, kind, name)
 	if err != nil {
 		return store.Plugin{}, err

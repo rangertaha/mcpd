@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rangertaha/mcpd/internal/store"
 )
@@ -285,5 +286,36 @@ func TestInstallLocal(t *testing.T) {
 	}
 	if parseSums([]byte("short x\n" + strings.Repeat("a", 64) + " *f.zip\n"))["f.zip"] == "" {
 		t.Fatal("sums")
+	}
+}
+
+// The plugin lock excludes other holders until released.
+func TestPluginLock(t *testing.T) {
+	in := &Installer{Dir: t.TempDir()}
+	unlock, err := in.Lock("aws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan struct{})
+	go func() {
+		u, err := in.Lock("aws")
+		if err == nil {
+			u()
+		}
+		close(got)
+	}()
+	select {
+	case <-got:
+		t.Fatal("second holder got the lock")
+	case <-time.After(200 * time.Millisecond):
+	}
+	unlock()
+	select {
+	case <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("lock never released")
+	}
+	if err := in.Prune("aws"); err != nil {
+		t.Fatal(err)
 	}
 }
