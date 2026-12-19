@@ -1,9 +1,12 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/rangertaha/mcpd/internal/tfplugin"
+	"github.com/zclconf/go-cty/cty"
 	"sort"
 	"strconv"
 	"strings"
@@ -82,7 +85,8 @@ func expand(ctx context.Context, s *Spec, load Loader, stack []string) (*Spec, e
 				return nil, fmt.Errorf("module %s: input %s is required", name, k)
 			}
 			if v != nil && len(refsIn(v)) == 0 {
-				if _, err := in.Value(v); err != nil {
+				// Check the value itself, not its redacted form.
+				if _, err := in.Value(plainExpr(v)); err != nil {
 					return nil, fmt.Errorf("module %s input %s: %w", name, k, err)
 				}
 			}
@@ -178,8 +182,16 @@ func expand(ctx context.Context, s *Spec, load Loader, stack []string) (*Spec, e
 				v := outputs[name][o]
 				in := &Input{Type: ov.Type}
 				if len(refsIn(v)) == 0 {
-					if _, err := in.Value(v); err != nil {
+					cv, err := in.Value(plainExpr(v))
+					if err != nil {
 						return nil, fmt.Errorf("module %s output %s: %w", name, o, err)
+					}
+					// The parent gets the converted value ("5" as 5).
+					lit := literalOf(cv)
+					if mx, ok := v.(moduleExpr); ok {
+						outputs[name][o] = mx.rewrap(lit)
+					} else {
+						outputs[name][o] = lit
 					}
 				} else {
 					outputs[name][o] = moduleExpr{V: v, Checks: []inputCheck{{In: in, Name: "module " + name + " output " + o, V: v}}, Whole: true}
@@ -577,4 +589,21 @@ func sameTokens(a, b []token) bool {
 		}
 	}
 	return true
+}
+
+// plainExpr strips module wrappers from a literal, so it can be checked
+// as written rather than in its redacted form.
+func plainExpr(v any) any { return woView(nil, v, 0) }
+
+// literalOf turns a converted value back into a spec literal.
+func literalOf(v cty.Value) any {
+	b, err := json.Marshal(tfplugin.ToGo(v))
+	if err != nil {
+		return nil
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	var out any
+	_ = d.Decode(&out)
+	return out
 }

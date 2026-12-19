@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"context"
 	"fmt"
 	"strings"
@@ -66,5 +67,25 @@ func TestModuleOutputTypes(t *testing.T) {
 	put(t, st, "lit", `{"outputs": {"n": {"value": "abc", "type": "number"}}}`)
 	if _, err := e.Prepare(ctx, []byte(`{"modules": {"m": {"plan": "lit"}}}`)); err == nil {
 		t.Fatal("mistyped literal module output accepted")
+	}
+}
+
+// Sensitive literals are type checked as written, and a typed literal
+// output reaches the parent converted.
+func TestModuleTypedSensitiveLiterals(t *testing.T) {
+	e, st, _ := setup(t)
+	ctx := context.Background()
+	put(t, st, "child", `{
+	  "inputs": {"port": {"type": "number", "sensitive": true}},
+	  "outputs": {"p": {"value": "${var.port}", "type": "number"}, "five": {"value": "5", "type": "number"}}
+	}`)
+	put(t, st, "top", `{"modules": {"m": {"plan": "child", "inputs": {"port": 8080}}},
+	  "outputs": {"five": {"value": "${module.m.five}"}, "ok": {"value": "${module.m.p}", "sensitive": true}}}`)
+	rep, err := e.Execute(ctx, "top", Options{Action: ActionApply})
+	if err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	if b, _ := json.Marshal(rep.Outputs["five"]); string(b) != "5" {
+		t.Fatalf("typed literal output not converted: %s", b)
 	}
 }
