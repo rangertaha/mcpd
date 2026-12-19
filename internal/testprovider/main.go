@@ -153,6 +153,11 @@ func (f *fileRes) Create(ctx context.Context, req resource.CreateRequest, r *res
 
 // ImportState adopts an existing file by path.
 func (f *fileRes) ImportState(ctx context.Context, req resource.ImportStateRequest, r *resource.ImportStateResponse) {
+	// Test hook: fail echoing the provider's prefix (a bad credential).
+	if strings.HasPrefix(req.ID, "fail-import") {
+		r.Diagnostics.AddError("import failed", "bad credentials for "+f.p.prefix)
+		return
+	}
 	r.Diagnostics.Append(r.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
 	r.Diagnostics.Append(r.State.SetAttribute(ctx, path.Root("filename"), req.ID)...)
 }

@@ -607,6 +607,26 @@ func (r *runState) scrub(s string) string {
 	return s
 }
 
+// scrubErr is err with the run's sensitive values hidden in its text; it
+// still unwraps to err, so errors.Is keeps working.
+func (r *runState) scrubErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if msg := r.scrub(err.Error()); msg != err.Error() {
+		return &scrubbedError{msg: msg, err: err}
+	}
+	return err
+}
+
+type scrubbedError struct {
+	msg string
+	err error
+}
+
+func (e *scrubbedError) Error() string { return e.msg }
+func (e *scrubbedError) Unwrap() error { return e.err }
+
 // addChange records a change with its error and output scrubbed.
 func (r *runState) addChange(ctx context.Context, c store.Change) (int64, error) {
 	c.Error, c.Output = r.scrub(c.Error), r.scrub(c.Output)

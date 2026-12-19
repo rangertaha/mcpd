@@ -781,9 +781,19 @@ func TestFailedUpdateWithStateScrubbed(t *testing.T) {
 		t.Fatalf("%v %+v", err, rep)
 	}
 	put(t, st, "u", spec("update-fail"))
-	rep, _ := e.Execute(ctx, "u", Options{Action: ActionApply})
+	rep, err := e.Execute(ctx, "u", Options{Action: ActionApply})
 	if rep == nil || rep.Status != StatusFailed {
 		t.Fatalf("update did not fail: %+v", rep)
+	}
+	// The report's text: errors and diagnostics. (Recorded state is the
+	// provider's own; this test provider copies its prefix into the
+	// non-sensitive "written" attribute.)
+	text := strings.Join(rep.Errors, "\n")
+	for _, nr := range rep.Nodes {
+		text += nr.Error + nr.Diagnostics
+	}
+	if strings.Contains(text, "s3cret") || err != nil && strings.Contains(err.Error(), "s3cret") {
+		t.Fatalf("secret in report: %s %v", text, err)
 	}
 	changes, err := st.Changes(ctx, store.ChangeFilter{Plan: "u"})
 	if err != nil {
@@ -821,5 +831,28 @@ func TestChangesOnlyThroughScrubber(t *testing.T) {
 				t.Errorf("%s:%d records a change without scrubbing; use r.commit or r.addChange", f, i+1)
 			}
 		}
+	}
+}
+
+// An import that fails echoing a secret: neither the report nor the
+// returned error carries it.
+func TestImportErrorScrubbed(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	f := filepath.Join(t.TempDir(), "f")
+	put(t, st, "i", `{"providers": {"mcpdtest": {"config": {"prefix": "${secret.token}"}}},
+	  "resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "`+f+`", "content": "x"}}}}`)
+	rep, err := e.Import(ctx, "i", "f", "fail-import", nil)
+	if err == nil {
+		t.Fatal("import did not fail")
+	}
+	b, _ := json.Marshal(rep)
+	for what, text := range map[string]string{"error": err.Error(), "report": string(b)} {
+		if strings.Contains(text, "s3cret") {
+			t.Fatalf("secret in %s: %s", what, text)
+		}
+	}
+	if !strings.Contains(err.Error(), "bad credentials for (sensitive)") {
+		t.Fatalf("error lost: %v", err)
 	}
 }

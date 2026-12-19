@@ -85,9 +85,11 @@ func (e *Engine) Import(ctx context.Context, plan, name, id string, given map[st
 	rep := &Report{Run: run, Plan: plan, Action: ActionImport, Status: StatusOK}
 	err = r.importNode(ctx, n, nr, id)
 	if err != nil {
+		err = r.scrubErr(err) // provider errors may echo a credential
 		nr.Status, nr.Error = StatusFailed, err.Error()
 		rep.Status = StatusFailed
 	}
+	nr.Diagnostics = r.scrub(nr.Diagnostics)
 	nr.Millis = time.Since(start).Milliseconds()
 	rep.Nodes, rep.Millis = []NodeResult{*nr}, nr.Millis
 	rep.Summary = fmt.Sprintf("import %s %s: %s", addr, id, rep.Status)
