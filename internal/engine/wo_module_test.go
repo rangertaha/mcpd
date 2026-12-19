@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -121,5 +122,39 @@ func TestEmptyDefaultNotLiteral(t *testing.T) {
 	rep, _ := e.Execute(ctx, "lit", Options{Action: ActionPlan})
 	if rep == nil || !strings.Contains(fmt.Sprint(rep), "default of var.pw") {
 		t.Fatalf("refusal does not name the input: %+v", rep)
+	}
+}
+
+// DefaultSource blames an input only when its default is the value
+// refused at that path.
+func TestDefaultSource(t *testing.T) {
+	s, err := Parse([]byte(`{"inputs": {
+	  "env": {"type": "string", "default": "prod"},
+	  "pw": {"type": "string", "default": "hunter2"},
+	  "empty": {"type": "string", "default": ""},
+	  "creds": {"type": "map(string)", "default": {"user": "u", "password": "p"}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		cfg  string
+		path string
+		want string
+	}{
+		{`{"headers": {"Authorization": "tok123", "X-Env": "${var.env}"}}`, "headers", ""},
+		{`{"password": "${var.pw}"}`, "password", "pw"},
+		{`{"password": "${var.empty}"}`, "password", ""},
+		{`{"password": "pre-${var.pw}"}`, "password", ""},
+		{`{"login": {"password": "${var.creds.password}", "user": "${var.env}"}}`, "login.password", "creds"},
+		{`{"login": {"password": "lit", "user": "${var.env}"}}`, "login.password", ""},
+		{`{"block": [{"secret": "${var.pw}"}]}`, "block.secret", "pw"},
+	} {
+		var cfg map[string]any
+		if err := json.Unmarshal([]byte(c.cfg), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.DefaultSource(cfg, c.path); got != c.want {
+			t.Errorf("%s at %s: got %q, want %q", c.cfg, c.path, got, c.want)
+		}
 	}
 }

@@ -103,21 +103,70 @@ func (e *LiteralError) Error() string {
 	return e.Path + " is sensitive: give it as ${secret.NAME} or a variable, not a literal value (plans and state are stored)"
 }
 
-// DefaultSource names the input whose stored default reaches the
-// attribute at path when cfg itself gives a reference there, or "": the
-// literal the checks refused came from that default, not from cfg.
+// DefaultSource names the input whose stored default supplied the
+// literal the checks refused at path, or "": only when cfg itself has no
+// literal there and the value is a whole ${var.NAME[.path]} whose default
+// (as WriteOnlyView resolves it) is not empty.
 func (s *Spec) DefaultSource(cfg map[string]any, path string) string {
-	top, _, _ := strings.Cut(path, ".")
-	v, ok := cfg[top]
-	if !ok || s == nil {
+	if s == nil {
 		return ""
 	}
-	for _, r := range refsIn(v) {
-		if in := s.Inputs[r.Name]; r.Kind == "var" && in != nil && in.Default != nil {
-			return r.Name
+	return s.defaultAt(cfg, strings.Split(path, "."), 0)
+}
+
+func (s *Spec) defaultAt(v any, path []string, depth int) string {
+	if depth > 32 {
+		return ""
+	}
+	switch x := v.(type) {
+	case moduleExpr:
+		return s.defaultAt(x.V, path, depth+1) // the parent's expression, not its checks
+	case []any:
+		for _, e := range x {
+			if in := s.defaultAt(e, path, depth+1); in != "" {
+				return in
+			}
 		}
+		return ""
+	case map[string]any:
+		if len(path) > 0 {
+			return s.defaultAt(x[path[0]], path[1:], depth+1)
+		}
+		if literal(x) {
+			return "" // a literal written here: that is the one refused
+		}
+		for _, e := range x {
+			if in := s.defaultAt(e, nil, depth+1); in != "" {
+				return in
+			}
+		}
+		return ""
+	case string:
+		return s.varDefault(x)
 	}
 	return ""
+}
+
+// varDefault returns NAME when v is exactly ${var.NAME[.path]} and that
+// input's default (at path) is a value other than null or "".
+func (s *Spec) varDefault(v string) string {
+	ms := findRefs(v)
+	if len(ms) != 1 || ms[0][0] != 0 || ms[0][1] != len(v) {
+		return ""
+	}
+	r, err := parseRef(v[ms[0][2]:ms[0][3]])
+	if err != nil || r.Kind != "var" {
+		return ""
+	}
+	in := s.Inputs[r.Name]
+	if in == nil {
+		return ""
+	}
+	d, ok, err := navigate(in.Default, r.Path)
+	if err != nil || !ok || d == nil || d == "" {
+		return ""
+	}
+	return r.Name
 }
 
 // DefaultLiteral explains a refusal caused by a stored default.
