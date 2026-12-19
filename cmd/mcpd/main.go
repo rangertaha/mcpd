@@ -12,6 +12,13 @@ import (
 	"os"
 
 	"github.com/rangertaha/mcpd/internal/cli"
+	"github.com/rangertaha/mcpd/internal/tfplugin"
 )
 
-func main() { os.Exit(cli.Execute()) }
+func main() {
+	code := cli.Execute()
+	// A backstop: any provider process still running (one a run started
+	// as mcpd stopped) is stopped with mcpd, not left behind.
+	tfplugin.StopAll()
+	os.Exit(code)
+}

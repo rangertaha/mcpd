@@ -102,7 +102,7 @@ func (s Setting) parse(v string) (cty.Value, error) {
 			if err != nil {
 				return cty.NilVal, fmt.Errorf("%s: want host:port, got %q", s.Key, v)
 			}
-			if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			if n, err := net.LookupPort("tcp", port); err != nil || n < 1 || n > 65535 {
 				return cty.NilVal, fmt.Errorf("%s: want a port from 1 to 65535, got %q", s.Key, port)
 			}
 		}

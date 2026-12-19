@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -15,6 +16,9 @@ import (
 	"github.com/rangertaha/mcpd/internal/store"
 	"github.com/rangertaha/mcpd/internal/tfplugin"
 )
+
+// ErrPoolClosed is returned for providers asked of a closed pool.
+var ErrPoolClosed = errors.New("provider pool is closed (mcpd is shutting down)")
 
 // Starter starts an unconfigured provider for a plugin.
 type Starter func(ctx context.Context, plugin string) (tfplugin.Interface, store.Plugin, error)
@@ -29,6 +33,8 @@ type Pool struct {
 
 	mu      sync.Mutex
 	entries map[string]*poolEntry
+	retired map[*poolEntry]bool // out of entries but still running: in use or starting
+	closed  bool                // Close was called: no new providers
 	stop    chan struct{}
 	stopped sync.Once
 
@@ -58,7 +64,7 @@ type poolEntry struct {
 // NewPool returns a pool. Providers unused for idle are stopped; zero
 // keeps them until Close.
 func NewPool(start Starter, idle time.Duration) *Pool {
-	p := &Pool{start: start, idle: idle, entries: map[string]*poolEntry{}, stop: make(chan struct{})}
+	p := &Pool{start: start, idle: idle, entries: map[string]*poolEntry{}, retired: map[*poolEntry]bool{}, stop: make(chan struct{})}
 	if idle > 0 {
 		go p.reap()
 	}
@@ -150,6 +156,8 @@ func (p *Pool) current(ctx context.Context, key string, e *poolEntry, had int64)
 	var dead tfplugin.Interface
 	if e.users == 0 {
 		dead, e.prov = e.prov, nil
+	} else {
+		p.retired[e] = true
 	}
 	p.mu.Unlock()
 	if dead != nil {
@@ -160,12 +168,20 @@ func (p *Pool) current(ctx context.Context, key string, e *poolEntry, had int64)
 
 func (p *Pool) get(ctx context.Context, plugin, key string, create func(context.Context) (tfplugin.Interface, store.Plugin, error)) (tfplugin.Interface, store.Plugin, func(), error) {
 	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil, store.Plugin{}, nil, ErrPoolClosed
+	}
 	e, ok := p.entries[key]
 	for ok && p.watching() && e.isReady() && e.err == nil {
 		had := e.epoch
 		p.mu.Unlock()
 		fresh := p.current(ctx, key, e, had)
 		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			return nil, store.Plugin{}, nil, ErrPoolClosed
+		}
 		if fresh && p.entries[key] == e {
 			break
 		}
@@ -187,13 +203,23 @@ func (p *Pool) get(ctx context.Context, plugin, key string, create func(context.
 			// Started outside the caller's context: the process outlives it.
 			prov, pl, err := create(bg)
 			p.mu.Lock()
-			e.prov, e.plugin, e.err = prov, pl, err
+			// Forgotten while starting with no one waiting, or started
+			// after Close: no one else will stop it, and no one gets it.
+			orphan := (e.stale && e.users == 0 || p.closed) && prov != nil
+			e.plugin, e.err = pl, err
 			e.epoch, e.fp = epoch, fp
+			if orphan {
+				delete(p.retired, e)
+				if p.closed {
+					e.err = ErrPoolClosed
+				}
+			} else {
+				e.prov = prov
+			}
 			close(e.ready)
-			orphan := e.stale && e.users == 0 && prov != nil
 			p.mu.Unlock()
 			if orphan {
-				prov.Close() // forgotten while starting, and no one waited
+				prov.Close()
 			}
 		}()
 	}
@@ -206,17 +232,22 @@ func (p *Pool) get(ctx context.Context, plugin, key string, create func(context.
 		p.release(key, e)
 		return nil, store.Plugin{}, nil, ctx.Err()
 	}
-	if e.err != nil {
-		p.mu.Lock()
+	p.mu.Lock()
+	prov, pl, err := e.prov, e.plugin, e.err
+	if err == nil && prov == nil { // stopped by Close since it was ready
+		err = ErrPoolClosed
+	}
+	if err != nil {
 		if p.entries[key] == e {
 			delete(p.entries, key) // retry on next use
 		}
 		e.users--
 		p.mu.Unlock()
-		return nil, e.plugin, nil, e.err
+		return nil, pl, nil, err
 	}
+	p.mu.Unlock()
 	var once sync.Once
-	return e.prov, e.plugin, func() { once.Do(func() { p.release(key, e) }) }, nil
+	return prov, pl, func() { once.Do(func() { p.release(key, e) }) }, nil
 }
 
 func (e *poolEntry) isReady() bool {
@@ -237,6 +268,7 @@ func (p *Pool) release(_ string, e *poolEntry) {
 	case <-e.ready:
 		if e.stale && e.users == 0 {
 			dead, e.prov = e.prov, nil
+			delete(p.retired, e)
 		}
 	default:
 	}
@@ -299,8 +331,11 @@ func (p *Pool) Forget(plugin string) {
 			if e.users == 0 && e.prov != nil {
 				dead = append(dead, e.prov)
 				e.prov = nil
+			} else if e.prov != nil {
+				p.retired[e] = true
 			}
 		default: // still starting: stopped when it is ready, if unused
+			p.retired[e] = true
 		}
 	}
 	p.mu.Unlock()
@@ -319,17 +354,31 @@ func (p *Pool) Size() int {
 	return len(p.entries)
 }
 
-// Close stops every provider.
+// Close stops every provider, pooled or retired but still in use, and
+// refuses new ones: a run still going gets ErrPoolClosed at its next
+// provider instead of starting one nothing would stop.
 func (p *Pool) Close() {
 	p.stopped.Do(func() { close(p.stop) })
 	p.mu.Lock()
-	entries := p.entries
+	p.closed = true
+	all := make([]*poolEntry, 0, len(p.entries)+len(p.retired))
+	for _, e := range p.entries {
+		all = append(all, e)
+	}
+	for e := range p.retired {
+		all = append(all, e)
+	}
 	p.entries = map[string]*poolEntry{}
+	p.retired = map[*poolEntry]bool{}
 	p.mu.Unlock()
-	for _, e := range entries {
+	for _, e := range all {
 		<-e.ready
-		if e.prov != nil {
-			e.prov.Close()
+		p.mu.Lock()
+		dead := e.prov
+		e.prov = nil
+		p.mu.Unlock()
+		if dead != nil {
+			dead.Close()
 		}
 	}
 }

@@ -449,6 +449,9 @@ func (h *handlers) register(s *mcp.Server) {
 				raw, _ := specJSON(in.Spec)
 				p := store.Plan{Name: in.Name, Description: in.Description, Spec: string(raw)}
 				if cur, err := a.Store.GetPlan(ctx, in.Name); errors.Is(err, store.ErrNotFound) {
+					if in.IfVersion > 0 { // read at that version, deleted since: not ours to recreate
+						return nil, fmt.Errorf("plan %q was deleted after version %d was read; re-read it (%w)", in.Name, in.IfVersion, store.ErrConflict)
+					}
 					err = a.Store.CreatePlan(ctx, p)
 					if err != nil {
 						return nil, err

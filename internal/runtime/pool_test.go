@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/rangertaha/mcpd/internal/store"
 	"github.com/rangertaha/mcpd/internal/tfplugin"
@@ -150,5 +151,58 @@ func TestChanged(t *testing.T) {
 		if yes, sure := changed(c.fp, c.old, c.err); yes != c.yes || sure != c.sure {
 			t.Errorf("changed(%q, %q, %v) = %v, %v", c.fp, c.old, c.err, yes, sure)
 		}
+	}
+}
+
+// Close stops every provider, including one retired while in use and one
+// still starting, and refuses new ones: nothing started after Close is
+// left running.
+func TestPoolCloseStopsEverything(t *testing.T) {
+	ctx := context.Background()
+	p := NewPool(nil, 0)
+	mk := func(gate chan struct{}) func(context.Context) (tfplugin.Interface, store.Plugin, error) {
+		return func(context.Context) (tfplugin.Interface, store.Plugin, error) {
+			if gate != nil {
+				<-gate
+			}
+			return &fakeProv{}, store.Plugin{}, nil
+		}
+	}
+	pooled, _, relPooled, err := p.get(ctx, "a", "a1", mk(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy, _, relBusy, err := p.get(ctx, "b", "b1", mk(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Forget("b") // retired, still in use
+
+	gate := make(chan struct{})
+	started := make(chan tfplugin.Interface, 1)
+	go func() { // starting when Close begins
+		prov, _, rel, err := p.get(ctx, "c", "c1", mk(gate))
+		if err == nil {
+			rel()
+		}
+		started <- prov
+	}()
+	for p.Size() < 2 { // a1 and c1 pooled (b1 retired)
+		time.Sleep(time.Millisecond)
+	}
+	closed := make(chan struct{})
+	go func() { p.Close(); close(closed) }()
+	close(gate)
+	<-closed
+	if prov := <-started; prov != nil && !prov.(*fakeProv).closed.Load() {
+		t.Error("provider that was starting at Close left running")
+	}
+	if !pooled.(*fakeProv).closed.Load() || !busy.(*fakeProv).closed.Load() {
+		t.Errorf("Close left providers running: pooled %v, retired in use %v", pooled.(*fakeProv).closed.Load(), busy.(*fakeProv).closed.Load())
+	}
+	relPooled()
+	relBusy()
+	if _, _, _, err := p.get(ctx, "d", "d1", mk(nil)); !errors.Is(err, ErrPoolClosed) {
+		t.Fatalf("get after Close: %v", err)
 	}
 }
