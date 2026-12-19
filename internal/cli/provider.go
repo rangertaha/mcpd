@@ -780,16 +780,47 @@ func mergeFile(attrs map[string]any, path string) error {
 		return err
 	}
 	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber() // large ids keep every digit
+	if err := d.Decode(&m); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	for k, v := range m {
 		if _, ok := attrs[k]; !ok {
-			attrs[k] = v
+			attrs[k] = fileValue(v)
 		}
 	}
 	return nil
 }
+
+// fileValue keeps a -f value literal: a script's ${HOME}, or text that
+// happens to contain ${resource.x.id}, is not a reference. Only a whole
+// value naming a stored secret is: ${secret.NAME}, or secret://NAME as on
+// the command line.
+func fileValue(v any) any {
+	switch x := v.(type) {
+	case string:
+		if name, ok := strings.CutPrefix(x, catalog.SecretPrefix); ok && secretName(name) {
+			return "${secret." + name + "}"
+		}
+		if name, ok := strings.CutPrefix(x, "${secret."); ok && strings.HasSuffix(name, "}") && secretName(strings.TrimSuffix(name, "}")) {
+			return x
+		}
+		return catalog.Literal(x)
+	case map[string]any:
+		for k, e := range x {
+			x[k] = fileValue(e)
+		}
+	case []any:
+		for i, e := range x {
+			x[i] = fileValue(e)
+		}
+	}
+	return v
+}
+
+// secretName reports whether s can name a secret.
+func secretName(s string) bool { return s != "" && !strings.ContainsAny(s, "{}$ ") }
 
 // confirm asks a yes/no question on the terminal.
 func (g *globals) confirm(prompt string) bool {

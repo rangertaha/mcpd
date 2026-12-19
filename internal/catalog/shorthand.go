@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -417,11 +418,11 @@ func scalarValue(kind, s string) (any, error) {
 	}
 	switch kind {
 	case KindNumber:
-		f, err := strconv.ParseFloat(s, 64)
-		if err != nil {
+		// Kept as written: a float64 would change ids past 2^53.
+		if _, err := strconv.ParseFloat(s, 64); err != nil || !json.Valid([]byte(s)) {
 			return nil, fmt.Errorf("%q is not a number", s)
 		}
-		return f, nil
+		return json.Number(s), nil
 	case KindBool:
 		b, err := strconv.ParseBool(s)
 		if err != nil {
@@ -429,5 +430,10 @@ func scalarValue(kind, s string) (any, error) {
 		}
 		return b, nil
 	}
-	return s, nil
+	return Literal(s), nil
 }
+
+// Literal escapes "${" so text given on the command line or in a file
+// (a shell script's ${HOME}, a template) is kept as written, never read
+// as a reference. secret://NAME is the only reference a person writes.
+func Literal(s string) string { return strings.ReplaceAll(s, "${", "$${") }

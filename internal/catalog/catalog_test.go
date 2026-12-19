@@ -143,9 +143,9 @@ func TestParse(t *testing.T) {
 		{"tags", []string{"Name=web,Env=prod"}, map[string]any{"Name": "web", "Env": "prod"}},
 		{"password", []string{"secret://db"}, "${secret.db}"},
 		{"root_block_device", []string{"VolumeSize=20,Encrypted=true,device-name=/dev/sda"},
-			[]any{map[string]any{"volume_size": 20.0, "encrypted": true, "device_name": "/dev/sda"}}},
+			[]any{map[string]any{"volume_size": json.Number("20"), "encrypted": true, "device_name": "/dev/sda"}}},
 		{"ebs_block_device", []string{"[{DeviceName=/dev/sdb,VolumeSize=10},{DeviceName=/dev/sdc}]"},
-			[]any{map[string]any{"device_name": "/dev/sdb", "volume_size": 10.0}, map[string]any{"device_name": "/dev/sdc"}}},
+			[]any{map[string]any{"device_name": "/dev/sdb", "volume_size": json.Number("10")}, map[string]any{"device_name": "/dev/sdc"}}},
 		{"ebs_block_device", []string{"DeviceName=/dev/sdb", "{DeviceName=/dev/sdc}"},
 			[]any{map[string]any{"device_name": "/dev/sdb"}, map[string]any{"device_name": "/dev/sdc"}}},
 	}
@@ -287,5 +287,35 @@ func TestSettable(t *testing.T) {
 	got := Settable(attrs(b, 0), map[string]any{"name": "vm", "id": "i-1", "os": []any{map[string]any{"admin": "root", "password": "hunter2"}}})
 	if b, _ := json.Marshal(got); string(b) != `{"name":"vm","os":[{"admin":"root"}]}` {
 		t.Fatalf("settable: %s", b)
+	}
+}
+
+// Text from the command line or a file:// value is kept as written: a
+// literal ${ is escaped, never read as a reference. Numbers keep every
+// digit.
+func TestParseLiteralAndNumbers(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "init.sh")
+	if err := os.WriteFile(file, []byte("echo ${HOSTNAME} ${secret.x}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		in   string
+		want any
+	}{
+		{"echo ${HOSTNAME}", "echo $${HOSTNAME}"},
+		{"file://" + file, "echo $${HOSTNAME} $${secret.x}\n"},
+		{"secret://db", "${secret.db}"},
+	} {
+		if got, err := scalarValue(KindString, c.in); err != nil || got != c.want {
+			t.Errorf("%q: got %#v, %v", c.in, got, err)
+		}
+	}
+	if got, err := scalarValue(KindNumber, "9007199254740993"); err != nil || got != json.Number("9007199254740993") {
+		t.Errorf("large id: %#v, %v", got, err)
+	}
+	for _, bad := range []string{"0x10", "NaN", "Inf", "1_000", " "} {
+		if _, err := scalarValue(KindNumber, bad); err == nil {
+			t.Errorf("%q accepted as a number", bad)
+		}
 	}
 }

@@ -135,3 +135,21 @@ func TestDeleteGoneResource(t *testing.T) {
 		t.Fatal("still recorded")
 	}
 }
+
+// ${ in a flag value or a -f file is text, not a reference: written to
+// the file as given.
+func TestResourceLiteralDollarBrace(t *testing.T) {
+	e := newEnv(t)
+	e.ok("", "plugin", "install", buildTestProvider(t), "--name", "mcpdtest")
+	dir := t.TempDir()
+	f, g := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	e.ok("", "p", "mcpdtest", "file", "create", "--name", "a", "--filename", f, "--content", "echo ${HOSTNAME}", "--yes")
+	j := filepath.Join(dir, "b.json")
+	_ = os.WriteFile(j, []byte(`{"content": "id=${resource.a.id} home=${HOME}"}`), 0o600)
+	e.ok("", "p", "mcpdtest", "file", "create", "--name", "b", "--filename", g, "-f", j, "--yes")
+	for path, want := range map[string]string{f: "echo ${HOSTNAME}", g: "id=${resource.a.id} home=${HOME}"} {
+		if b, err := os.ReadFile(path); err != nil || !strings.HasSuffix(string(b), want) {
+			t.Fatalf("%s: %q %v", path, b, err)
+		}
+	}
+}
