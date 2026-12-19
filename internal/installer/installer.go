@@ -177,10 +177,27 @@ func (in *Installer) Remove(name string) error {
 	if !nameOK(name) {
 		return fmt.Errorf("plugin name %q is invalid", name)
 	}
-	return os.RemoveAll(filepath.Join(in.Dir, name))
+	// Only the installed versions go: the .lock file stays, since another
+	// process may hold or be waiting on it, and a new file at the same
+	// path would not be the lock they hold. Call it holding Lock(name).
+	entries, err := os.ReadDir(filepath.Join(in.Dir, name))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.Name() == ".lock" {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(in.Dir, name, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// Prune removes installed versions of name other than keep.
 // Prune removes a plugin's installed versions except those in keep.
 func (in *Installer) Prune(name string, keep ...string) error {
 	entries, err := os.ReadDir(filepath.Join(in.Dir, name))

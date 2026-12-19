@@ -128,14 +128,8 @@ func (r *resolver) Resolve(ctx context.Context, plan, plugin string, decl *engin
 	}
 	want := canonical(src)
 	if have {
-		if installed.Kind != store.KindTerraform {
-			return "", fmt.Errorf("plugin %s is an %s server, not a Terraform provider", plugin, installed.Kind)
-		}
-		// Only a copy installed from the same registry address may stand in
-		// for it: a hand-installed or forked binary is not that provider.
-		is, err := installer.ParseSource(installed.Source)
-		if err != nil || is.Kind != installer.FromRegistry || canonical(is) != want {
-			return "", fmt.Errorf("plugin %s is installed from %s but the plan wants %s; give the plan's provider another local name (plugin), or reinstall it from %s", plugin, installed.Source, want, want)
+		if err := standsIn(installed, want); err != nil {
+			return "", err
 		}
 	}
 	unlock, err := r.lock(plugin)
@@ -143,9 +137,18 @@ func (r *resolver) Resolve(ctx context.Context, plan, plugin string, decl *engin
 		return "", err
 	}
 	defer unlock()
-	// Another run may have installed it while this one waited.
-	if p, err := r.a.Store.GetPlugin(ctx, plugin); err == nil {
+	// Another run or process may have installed, replaced or removed it
+	// while this one waited: read it again and check it again.
+	switch p, err := r.a.Store.GetPlugin(ctx, plugin); {
+	case err == nil:
+		if err := standsIn(p, want); err != nil {
+			return "", err
+		}
 		installed, have = p, true
+	case errors.Is(err, store.ErrNotFound):
+		installed, have = store.Plugin{}, false
+	default:
+		return "", err
 	}
 	platform := r.a.Installer.Platform()
 
@@ -227,4 +230,18 @@ func short(s string) string {
 		return s[:12]
 	}
 	return s
+}
+
+// standsIn reports whether an installed plugin may serve as the provider
+// at registry address want: only a Terraform provider installed from that
+// same address. A hand-installed or forked binary is not that provider.
+func standsIn(p store.Plugin, want string) error {
+	if p.Kind != store.KindTerraform {
+		return fmt.Errorf("plugin %s is an %s server, not a Terraform provider", p.Name, p.Kind)
+	}
+	is, err := installer.ParseSource(p.Source)
+	if err != nil || is.Kind != installer.FromRegistry || canonical(is) != want {
+		return fmt.Errorf("plugin %s is installed from %s but the plan wants %s; give the plan's provider another local name (plugin), or reinstall it from %s", p.Name, p.Source, want, want)
+	}
+	return nil
 }

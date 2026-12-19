@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/rangertaha/mcpd/internal/engine"
 	"github.com/rangertaha/mcpd/internal/installer"
@@ -218,5 +219,66 @@ func TestHandInstalledIsNotRegistry(t *testing.T) {
 	}
 	if _, err := a.Store.GetLock(ctx, "p", "mcpdtest"); err == nil {
 		t.Fatal("locked a hand-installed binary under the registry source")
+	}
+}
+
+// What another process installs while a run waits for the plugin's lock
+// is checked again: a hand-installed binary does not slip in.
+func TestResolveRechecksUnderLock(t *testing.T) {
+	fakeRegistry(t)
+	a := open(t)
+	ctx := context.Background()
+	plan(t, a, "p", t.TempDir(), `"providers":{"mcpdtest":{"source":"hashicorp/mcpdtest"}},`)
+	unlock, err := a.Installer.Lock("mcpdtest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan *engine.Report, 1)
+	go func() {
+		rep, _ := a.Runs.Run(ctx, "p", engine.Options{Action: "plan"}, true)
+		done <- rep
+	}()
+	time.Sleep(500 * time.Millisecond) // the run is now waiting on the lock
+	if err := a.Store.PutPlugin(ctx, store.Plugin{Name: "mcpdtest", Kind: store.KindTerraform, Source: "/opt/fork", Path: "/opt/fork", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	rep := <-done
+	if rep == nil || !strings.Contains(fmt.Sprint(rep), "reinstall it from registry.terraform.io/hashicorp/mcpdtest") {
+		t.Fatalf("plugin replaced while waiting was not checked: %+v", rep)
+	}
+}
+
+// Removing a plugin waits for its lock and keeps the lock file.
+func TestRemoveUnderLock(t *testing.T) {
+	fakeRegistry(t)
+	a := open(t)
+	ctx := context.Background()
+	if _, err := a.Install(ctx, "tf:hashicorp/mcpdtest", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	lockFile := filepath.Join(a.Dirs.Plugins(), "mcpdtest", ".lock")
+	before, err := os.Stat(lockFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, _ := a.Installer.Lock("mcpdtest")
+	done := make(chan error, 1)
+	go func() { done <- a.Remove(ctx, "mcpdtest") }()
+	select {
+	case err := <-done:
+		t.Fatalf("removed while another holder had the lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(lockFile)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("lock file replaced or gone: %v", err)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(lockFile)); len(entries) != 1 {
+		t.Fatalf("versions left: %v", entries)
 	}
 }

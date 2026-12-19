@@ -228,8 +228,13 @@ func (a *App) Install(ctx context.Context, source, kind, name string) (store.Plu
 	if err := a.Store.PutPlugin(ctx, p); err != nil {
 		return p, err
 	}
-	keep, _ := a.Store.LockedVersions(ctx, res.Name)
-	_ = a.Installer.Prune(res.Name, append(keep, res.Version)...)
+	// Old versions go, except those a plan has locked; if the locks
+	// cannot be read, keep everything rather than prune a locked one.
+	if keep, err := a.Store.LockedVersions(ctx, res.Name); err == nil {
+		_ = a.Installer.Prune(res.Name, append(keep, res.Version)...)
+	} else {
+		a.Log.Warn("keeping old versions", "plugin", res.Name, "err", err)
+	}
 	a.Reset(p.Name)
 	if p.Kind == store.KindTerraform {
 		// Cache the catalog now, so commands and help never wait for it.
@@ -265,6 +270,13 @@ func (a *App) AddRemote(ctx context.Context, name, url, transport string, header
 
 // Remove uninstalls a plugin: its record, binaries and scoped secrets.
 func (a *App) Remove(ctx context.Context, name string) error {
+	// Under the plugin's lock, so a run auto-installing it or an install
+	// in another process does not interleave with the removal.
+	unlock, err := a.Installer.Lock(name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	p, err := a.Store.GetPlugin(ctx, name)
 	if err != nil {
 		return err
