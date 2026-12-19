@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"syscall"
 	"time"
 
 	"gorm.io/gorm"
@@ -84,6 +83,10 @@ type Run struct {
 	Host        string    `json:"host,omitempty"`
 	PID         int       `json:"pid,omitempty" gorm:"column:pid"`
 	HeartbeatAt time.Time `json:"heartbeat_at,omitzero"`
+	// Identity beyond the PID (reused across boots and containers).
+	Boot      string `json:"-"`
+	PidNS     string `json:"-" gorm:"column:pid_ns"`
+	ProcStart int64  `json:"-"`
 }
 
 // CreatePlan inserts a new plan. It fails if the name is taken.
@@ -289,7 +292,8 @@ func (s *Store) Resources(ctx context.Context, plan string) ([]Resource, error) 
 // StartRun records the start of a run and returns its id.
 func (s *Store) StartRun(ctx context.Context, plan, action string) (int64, error) {
 	now := time.Now().UTC()
-	r := Run{Plan: plan, Action: action, Status: "running", StartedAt: now, Host: hostname(), PID: os.Getpid(), HeartbeatAt: now}
+	r := Run{Plan: plan, Action: action, Status: "running", StartedAt: now, Host: hostname(), PID: os.Getpid(), HeartbeatAt: now,
+		Boot: self.Boot, PidNS: self.PidNS, ProcStart: self.Start}
 	err := s.with(ctx).Create(&r).Error
 	return r.ID, err
 }
@@ -348,11 +352,12 @@ func (s *Store) Interrupted(ctx context.Context) (int64, error) {
 		}
 		var dead []int64
 		for _, r := range running {
-			// On this host the process tells: a suspended or stopped
-			// run is still alive. Elsewhere only the heartbeat can.
+			// When this host can identify the process for sure, that
+			// decides (a suspended run is alive; a reused PID is not the
+			// run). Otherwise, as on other hosts, the heartbeat does.
 			gone := r.HeartbeatAt.Before(cutoff)
-			if r.Host == host && r.PID > 0 {
-				gone = !alive(r.PID)
+			if ok, known := liveness(r, host); known {
+				gone = !ok
 			}
 			if gone {
 				dead = append(dead, r.ID)
@@ -375,12 +380,6 @@ func (s *Store) Interrupted(ctx context.Context) (int64, error) {
 func hostname() string {
 	h, _ := os.Hostname()
 	return h
-}
-
-// alive reports whether a process exists.
-func alive(pid int) bool {
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 // ListRuns returns recent runs across plans, newest first, optionally

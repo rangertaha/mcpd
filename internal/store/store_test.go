@@ -527,3 +527,45 @@ func TestDeletePlaceholder(t *testing.T) {
 		}
 	}
 }
+
+// A PID alone does not identify a run's process: reuse, other PID
+// namespaces and reboots are told apart.
+func TestInterruptedProcessIdentity(t *testing.T) {
+	if self.Boot == "" || self.PidNS == "" || self.Start == 0 {
+		t.Skip("no /proc process identity here")
+	}
+	s := open(t)
+	ctx := context.Background()
+	cases := map[string]struct {
+		set  map[string]any
+		gone bool
+	}{
+		// A previous incarnation with this process's PID (container PID 1).
+		"reused": {map[string]any{"proc_start": self.Start - 1}, true},
+		// A live CLI in another PID namespace: no PID here, fresh heartbeat.
+		"otherns": {map[string]any{"pid_ns": "pid:[1]", "pid": 999999}, false},
+		// The machine rebooted since the run started.
+		"rebooted": {map[string]any{"boot": "another-boot"}, true},
+		// This very process: alive.
+		"self": {map[string]any{}, false},
+	}
+	ids := map[string]int64{}
+	for name, c := range cases {
+		if err := s.CreatePlan(ctx, Plan{Name: name, Spec: "{}"}); err != nil {
+			t.Fatal(err)
+		}
+		id, _ := s.StartRun(ctx, name, "apply")
+		_ = s.LockPlan(ctx, name, id)
+		s.with(ctx).Model(&Run{}).Where("id = ?", id).Updates(c.set)
+		ids[name] = id
+	}
+	if _, err := s.Interrupted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range cases {
+		r, _ := s.GetRun(ctx, ids[name])
+		if gone := r.Status == "interrupted"; gone != c.gone {
+			t.Errorf("%s: interrupted=%v, want %v", name, gone, c.gone)
+		}
+	}
+}
