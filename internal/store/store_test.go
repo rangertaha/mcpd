@@ -669,3 +669,40 @@ func TestDatabasePathEscaping(t *testing.T) {
 		t.Fatalf("journal_mode %q foreign_keys %d", mode, fk)
 	}
 }
+
+// History keeps the latest changes, in time order, and says when older
+// ones were left out.
+func TestHistoryLatest(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	if err := s.CreatePlan(ctx, Plan{Name: "h", Spec: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 5; i++ {
+		if _, err := s.AddChange(ctx, Change{Plan: "h", Run: int64(i), Address: "resource.a", Action: "update", Status: "ok"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cs, more, err := s.History(ctx, ChangeFilter{Plan: "h", Limit: 3})
+	if err != nil || !more || len(cs) != 3 || cs[0].Run != 3 || cs[2].Run != 5 {
+		t.Fatalf("%v more=%v %+v", err, more, cs)
+	}
+	if _, more, _ := s.History(ctx, ChangeFilter{Plan: "h", Limit: 5}); more {
+		t.Fatal("more with everything shown")
+	}
+}
+
+// Changes returns the latest changes, not the oldest.
+func TestChangesLatest(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	if err := s.CreatePlan(ctx, Plan{Name: "h", Spec: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 5; i++ {
+		_, _ = s.AddChange(ctx, Change{Plan: "h", Run: int64(i), Address: "resource.a", Action: "update", Status: "ok"})
+	}
+	if cs, err := s.Changes(ctx, ChangeFilter{Plan: "h", Limit: 2}); err != nil || len(cs) != 2 || cs[1].Run != 5 {
+		t.Fatalf("%v %+v", err, cs)
+	}
+}

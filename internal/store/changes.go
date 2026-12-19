@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"time"
 )
 
@@ -46,12 +47,21 @@ type ChangeFilter struct {
 	Limit   int
 }
 
-// Changes returns matching changes, oldest first.
+// Changes returns the latest matching changes (up to f.Limit, default
+// 500), oldest first.
 func (s *Store) Changes(ctx context.Context, f ChangeFilter) ([]Change, error) {
+	out, _, err := s.History(ctx, f)
+	return out, err
+}
+
+// History is Changes, also saying whether older changes were left out.
+func (s *Store) History(ctx context.Context, f ChangeFilter) (out []Change, more bool, err error) {
 	if f.Limit <= 0 {
 		f.Limit = 500
 	}
-	q := s.with(ctx).Order("id").Limit(f.Limit)
+	// Newest first, one extra to tell whether there are more; then put
+	// back in time order.
+	q := s.with(ctx).Order("id DESC").Limit(f.Limit + 1)
 	if f.Plan != "" {
 		q = q.Where("plan = ?", f.Plan)
 	}
@@ -61,8 +71,14 @@ func (s *Store) Changes(ctx context.Context, f ChangeFilter) ([]Change, error) {
 	if f.Address != "" {
 		q = q.Where("address = ?", f.Address)
 	}
-	var out []Change
-	return out, q.Find(&out).Error
+	if err := q.Find(&out).Error; err != nil {
+		return nil, false, err
+	}
+	if len(out) > f.Limit {
+		out, more = out[:f.Limit], true
+	}
+	slices.Reverse(out)
+	return out, more, nil
 }
 
 // PlanOutputs returns a plan's outputs from its last apply.

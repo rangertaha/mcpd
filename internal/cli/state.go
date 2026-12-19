@@ -113,15 +113,19 @@ func stateCmd(g *globals) *cli.Command {
 		}),
 	}
 	var address string
+	var limit int
 	history := &cli.Command{
 		Name:      "history",
 		ArgsUsage: "PLAN",
 		Usage:     "Show every change with before and after",
 		Action: run(exact(1), func(ctx context.Context, cmd *cli.Command, args []string) error {
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
-				cs, err := a.Store.Changes(ctx, store.ChangeFilter{Plan: args[0], Address: address})
+				cs, more, err := a.Store.History(ctx, store.ChangeFilter{Plan: args[0], Address: address, Limit: limit})
 				if err != nil {
 					return err
+				}
+				if more {
+					g.say("Showing the latest %d changes; older ones are left out (--limit N for more).", len(cs))
 				}
 				var rows [][]string
 				for _, c := range cs {
@@ -131,7 +135,8 @@ func stateCmd(g *globals) *cli.Command {
 			})
 		}),
 	}
-	history.Flags = append(history.Flags, &cli.StringFlag{Name: "address", Usage: "only this node", Destination: &address})
+	history.Flags = append(history.Flags, &cli.StringFlag{Name: "address", Usage: "only this node", Destination: &address},
+		&cli.IntFlag{Name: "limit", Usage: "how many of the latest changes to show (default 500)", Destination: &limit})
 	cmd.Commands = append(cmd.Commands, show, history)
 	return cmd
 }

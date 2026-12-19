@@ -460,11 +460,15 @@ func (h *handlers) register(s *mcp.Server) {
 			if err != nil {
 				return nil, err
 			}
-			changes, err := a.Store.Changes(ctx, store.ChangeFilter{Run: id})
+			changes, more, err := a.Store.History(ctx, store.ChangeFilter{Run: id})
 			if err != nil {
 				return nil, err
 			}
-			return map[string]any{"run": run, "changes": changes}, nil
+			out := map[string]any{"run": run, "changes": changes}
+			if more {
+				out["changes_truncated"] = "only the latest changes are shown; use state_history with this run and a larger limit"
+			}
+			return out, nil
 		})
 	tool(s, "run_wait", "Wait for a job to finish and return its report.", readOnly,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in runWaitIn) (any, error) {
@@ -543,7 +547,15 @@ func (h *handlers) register(s *mcp.Server) {
 		})
 	tool(s, "state_history", "Change history: every create, read, update, replace and delete with before/after state and provider output.", readOnly,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in historyIn) (any, error) {
-			return a.Store.Changes(ctx, store.ChangeFilter{Plan: in.Plan, Address: in.Address, Run: in.Run, Limit: in.Limit})
+			changes, more, err := a.Store.History(ctx, store.ChangeFilter{Plan: in.Plan, Address: in.Address, Run: in.Run, Limit: in.Limit})
+			if err != nil {
+				return nil, err
+			}
+			out := map[string]any{"changes": changes}
+			if more {
+				out["truncated"] = "older changes were left out: raise limit, or filter by run or address"
+			}
+			return out, nil
 		})
 	tool(s, "graph_get", "A plan's dependency graph from its last plan or apply: all edges, or the nodes reachable from one node.", readOnly,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in graphIn) (any, error) {
