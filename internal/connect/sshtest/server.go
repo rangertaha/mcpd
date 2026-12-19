@@ -31,6 +31,7 @@ type Server struct {
 	PrivateKey string // OpenSSH PEM of a key the server accepts
 	HostKey    ssh.PublicKey
 	Logins     atomic.Int32 // successful authentications
+	NoForward  atomic.Bool  // refuse port forwarding, as AllowTcpForwarding no
 	ln         net.Listener
 	mu         sync.Mutex
 	ptys       []PTY
@@ -112,6 +113,10 @@ func (s *Server) serve(c net.Conn, cfg *ssh.ServerConfig) {
 			}
 			go s.session(ch, creqs)
 		case "direct-tcpip":
+			if s.NoForward.Load() {
+				nc.Reject(ssh.Prohibited, "administratively prohibited")
+				continue
+			}
 			var p struct {
 				Host       string
 				Port       uint32

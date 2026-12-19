@@ -293,3 +293,38 @@ func TestForward(t *testing.T) {
 		t.Fatal("still listening")
 	}
 }
+
+// A forward the server refuses fails at once and leaves the host's
+// connection, and the shells on it, alone.
+func TestForwardRefusedKeepsShells(t *testing.T) {
+	s := sshtest.Start(t)
+	m, tgt := pinned(t, s)
+	ctx := context.Background()
+	sh, err := m.OpenShell(ctx, tgt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, _ := ParseForward(fmt.Sprintf("0:127.0.0.1:%d", echoServer(t)))
+	f, err := m.Forward(ctx, tgt, []ForwardSpec{l})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	s.NoForward.Store(true)
+	logins := s.Logins.Load()
+	c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", f.Active[0].Port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	if n, _ := c.Read(make([]byte, 1)); n != 0 {
+		t.Fatal("refused forward carried data")
+	}
+	c.Close()
+	if r, err := m.ShellExec(ctx, sh.ID, "echo still", 10*time.Second, 0); err != nil || !strings.Contains(r.Stdout, "still") {
+		t.Fatalf("shell lost after a refused forward: %v %+v", err, r)
+	}
+	if s.Logins.Load() != logins {
+		t.Fatalf("reconnected: logins %d -> %d", logins, s.Logins.Load())
+	}
+}

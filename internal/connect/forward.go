@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"golang.org/x/crypto/ssh"
 	"io"
 	"net"
 	"strconv"
@@ -268,11 +269,15 @@ func (f *Forwarder) dial(host string, p int) (net.Conn, error) {
 		if err != nil {
 			release()
 			last = err
-			var oe *net.OpError
-			if strings.Contains(err.Error(), "connect failed") || errors.As(err, &oe) && oe.Op != "" {
-				return nil, fmt.Errorf("%s refused %s: %w", f.t, addr, err) // the remote side, not the link
+			var oce *ssh.OpenChannelError
+			if errors.As(err, &oce) {
+				// The server answered and refused this channel (port
+				// closed, forwarding not allowed): the link is fine.
+				return nil, fmt.Errorf("%s refused %s: %w", f.t, addr, err)
 			}
-			f.m.Disconnect(f.t)
+			// The link itself failed: the next acquire finds it dead
+			// and dials a new one. Other users' shells and forwards on
+			// this host are left alone.
 			continue
 		}
 		return &releasingConn{Conn: rc, release: release}, nil
