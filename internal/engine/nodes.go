@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -242,6 +243,10 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 	cfg cty.Value, sens map[string]bool, key string, stored store.Resource) error {
 	b := schema.Block
 	lc := n.lifecycle()
+	if err := r.cleanDeposed(ctx, stored, nr); err != nil {
+		nr.Action = store.ActionDelete
+		return err
+	}
 	protected := stored.Protected || lc.PreventDestroy
 	typeChange := ""
 	var typeOld *replaceCtx // the object of the old type, replaced below
@@ -396,7 +401,8 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 		}
 	}
 	if nr.Action == store.ActionReplace && !prior.IsNull() {
-		old := &replaceCtx{prov: prov, typ: n.Type, prior: prior, private: stored.Private, b: b, sens: sens, nr: nr}
+		old := &replaceCtx{prov: prov, typ: n.Type, prior: prior, private: stored.Private, b: b, sens: sens, nr: nr,
+			plugin: key, decl: r.decl(key), version: schema.Version}
 		if lc.CreateBeforeDestroy {
 			deposed = old
 		} else {
@@ -442,10 +448,13 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 	}
 	after := view(b, res.State, sens)
 	nr.After = after
+	depRec := ""
 	if deposed != nil {
 		if applyErr == nil {
-			if err := r.destroyWith(ctx, store.Resource{}, deposed); err != nil {
-				applyErr = fmt.Errorf("created the replacement, but deleting the old object failed (delete it by hand): %w", err)
+			// The old object is deleted only once the replacement is
+			// recorded, with the old one noted as deposed (below).
+			if depRec, err = deposed.record(); err != nil {
+				return err
 			}
 		} else {
 			// The create failed part way and left a new object. Delete
@@ -473,7 +482,7 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 	err = r.commit(ctx, nr.Address, &store.Resource{
 		Plan: r.plan, Address: nr.Address, Kind: store.NodeResource, Plugin: key, ProviderDecl: r.decl(key), Type: n.Type, SchemaVersion: schema.Version,
 		State: string(state), View: string(jsonOf(after)), Private: res.Private, DependsOn: r.graph.Deps[nr.Address], Tainted: tainted,
-		Protected: protected,
+		Protected: protected, Deposed: depRec,
 	}, c)
 	if applyErr != nil {
 		return applyErr
@@ -482,6 +491,14 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 		return err
 	}
 	r.setValue(nr.Address, res.State)
+	if depRec != "" {
+		if err := r.destroyWith(ctx, store.Resource{}, deposed); err != nil {
+			return fmt.Errorf("created the replacement, but deleting the old object (%s) failed; the next apply tries again: %w", idOf(deposed.prior), err)
+		}
+		if err := r.e.Store.ClearDeposed(context.WithoutCancel(ctx), r.plan, nr.Address); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -528,6 +545,60 @@ type replaceCtx struct {
 	b       *tfplugin.Block
 	sens    map[string]bool
 	nr      *NodeResult
+	plugin  string // provider key and declaration, to record it as deposed
+	decl    string
+	version int64
+}
+
+// deposedRec is a replaced object kept until it is deleted.
+type deposedRec struct {
+	Plugin        string `json:"plugin"`
+	ProviderDecl  string `json:"provider_decl,omitempty"`
+	Type          string `json:"type"`
+	SchemaVersion int64  `json:"schema_version"`
+	State         string `json:"state"`
+	Private       []byte `json:"private,omitempty"`
+}
+
+// record is rc as a deposed record.
+func (rc *replaceCtx) record() (string, error) {
+	state, err := tfplugin.StateJSON(rc.b, rc.prior)
+	if err != nil {
+		return "", err
+	}
+	b, err := json.Marshal(deposedRec{Plugin: rc.plugin, ProviderDecl: rc.decl, Type: rc.typ, SchemaVersion: rc.version, State: string(state), Private: rc.private})
+	return string(b), err
+}
+
+// cleanDeposed deletes the object a create_before_destroy left behind
+// (the run that replaced it stopped, or its delete failed), then forgets
+// it. Planning only reports it.
+func (r *runState) cleanDeposed(ctx context.Context, s store.Resource, nr *NodeResult) error {
+	if s.Deposed == "" {
+		return nil
+	}
+	var d deposedRec
+	if err := json.Unmarshal([]byte(s.Deposed), &d); err != nil {
+		return fmt.Errorf("deposed object of %s: %w", s.Address, err)
+	}
+	old := store.Resource{Plan: s.Plan, Address: s.Address, Plugin: d.Plugin, ProviderDecl: d.ProviderDecl, Type: d.Type,
+		SchemaVersion: d.SchemaVersion, State: d.State, Private: d.Private}
+	if r.action == ActionPlan {
+		nr.Diagnostics = joinLines(nr.Diagnostics, fmt.Sprintf("the object it replaced (%s) is still to be deleted", idOfJSON(d.State)))
+		return nil
+	}
+	// Deleted as a replacement's old object: the row is the replacement's.
+	rc, err := r.replaceCtxFor(ctx, old)
+	if err == nil {
+		err = r.destroyWith(ctx, store.Resource{}, rc)
+	}
+	if err != nil {
+		return fmt.Errorf("the object it replaced earlier (%s) could not be deleted: %w", idOfJSON(d.State), err)
+	}
+	r.changed.Store(true)
+	_, _ = r.addChange(ctx, store.Change{Run: r.run, Plan: r.plan, Address: s.Address, Action: store.ActionDelete, Status: StatusOK,
+		Before: store.JSON(d.State), Output: "deleted the object replaced earlier (create_before_destroy)"})
+	return r.e.Store.ClearDeposed(context.WithoutCancel(ctx), r.plan, s.Address)
 }
 
 // destroy deletes (or plans deleting) a stored resource and reports it.
@@ -549,6 +620,11 @@ func (r *runState) destroy(ctx context.Context, s store.Resource) (err error) {
 	}()
 	if r.protected(s) {
 		return errProtected(s.Address, "delete")
+	}
+	// An object a create_before_destroy replaced goes first: deleting the
+	// row would lose track of it.
+	if err := r.cleanDeposed(ctx, s, nr); err != nil {
+		return err
 	}
 	// Refresh first: an object already deleted outside mcpd is only
 	// forgotten, rather than sent a delete the provider may refuse.
@@ -613,7 +689,8 @@ func (r *runState) replaceCtxFor(ctx context.Context, s store.Resource) (*replac
 	if err != nil {
 		return nil, err
 	}
-	return &replaceCtx{prov: prov, typ: s.Type, prior: prior, private: s.Private, b: schema.Block}, nil
+	return &replaceCtx{prov: prov, typ: s.Type, prior: prior, private: s.Private, b: schema.Block,
+		plugin: s.Plugin, decl: s.ProviderDecl, version: schema.Version}, nil
 }
 
 func (r *runState) destroyWith(ctx context.Context, s store.Resource, rc *replaceCtx) error {
@@ -797,6 +874,15 @@ func (r *runState) expected(addr, action string) error {
 }
 
 // idOf returns an object's id attribute, for messages.
+// idOfJSON is the id in a recorded state, or "unknown id".
+func idOfJSON(state string) string {
+	var m map[string]any
+	if json.Unmarshal([]byte(state), &m) == nil && m["id"] != nil {
+		return fmt.Sprint(m["id"])
+	}
+	return "unknown id"
+}
+
 func idOf(v cty.Value) string {
 	v, _ = v.UnmarkDeep()
 	if v.IsNull() || !v.IsKnown() || !v.Type().IsObjectType() || !v.Type().HasAttribute("id") {

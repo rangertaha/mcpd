@@ -66,7 +66,11 @@ type Resource struct {
 	Tainted bool `json:"tainted,omitempty"`
 	// Protected refuses deleting or replacing the object, until it is
 	// unprotected.
-	Protected bool      `json:"protected,omitempty"`
+	Protected bool `json:"protected,omitempty"`
+	// Deposed records the object a create_before_destroy replaced, until
+	// it is deleted (JSON: its type, provider and state), so a crash or a
+	// failed delete leaves it for the next run to delete, not untracked.
+	Deposed   string    `json:"-" gorm:"column:deposed"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
@@ -247,6 +251,11 @@ func (s *Store) Commit(ctx context.Context, plan, address string, put *Resource,
 		}
 		return tx.Create(&c).Error
 	})
+}
+
+// ClearDeposed forgets the deposed object of a resource, once deleted.
+func (s *Store) ClearDeposed(ctx context.Context, plan, address string) error {
+	return s.with(ctx).Model(&Resource{}).Where("plan = ? AND address = ?", plan, address).Update("deposed", "").Error
 }
 
 // ProviderDecl returns the provider declaration recorded for a provider

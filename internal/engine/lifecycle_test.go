@@ -875,3 +875,44 @@ func TestScrubWholeResourceOnlySensitive(t *testing.T) {
 		t.Fatalf("scrubbed: %q", got)
 	}
 }
+
+// create_before_destroy records the replacement before deleting the old
+// object, noting the old one as deposed: when that delete fails (or mcpd
+// stops), the next apply deletes it.
+func TestCreateBeforeDestroyDeposed(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	dir := t.TempDir()
+	f1, f2 := filepath.Join(dir, "f1"), filepath.Join(dir, "f2")
+	lc := map[string]any{"create_before_destroy": true}
+	put(t, st, "d", lcSpec(t, map[string]map[string]any{"b": file(f1, "sticky", lc)}))
+	mustApply(t, e, "d")
+	put(t, st, "d", lcSpec(t, map[string]map[string]any{"b": file(f2, "new", lc)}))
+	rep, _ := e.Execute(ctx, "d", Options{Action: ActionApply})
+	if rep == nil || rep.Status != StatusFailed || !strings.Contains(node(rep, "resource.b").Error, "next apply tries again") {
+		t.Fatalf("old delete should fail: %+v", rep)
+	}
+	r, err := st.GetResource(ctx, "d", "resource.b")
+	if err != nil || !strings.Contains(r.State, f2) || !strings.Contains(r.Deposed, f1) {
+		t.Fatalf("replacement not recorded with the old one deposed: %v %+v", err, r)
+	}
+	if _, err := os.Stat(f1); err != nil {
+		t.Fatal("old object gone though its delete failed")
+	}
+	// A plan says it is pending; once its delete can succeed, the next
+	// apply deletes it and forgets it.
+	if plan, _ := e.Execute(ctx, "d", Options{Action: ActionPlan}); !strings.Contains(node(plan, "resource.b").Diagnostics, "still to be deleted") {
+		t.Fatalf("plan: %+v", node(plan, "resource.b"))
+	}
+	r.Deposed = strings.ReplaceAll(r.Deposed, "sticky", "loose")
+	if err := st.PutResource(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	mustApply(t, e, "d")
+	if _, err := os.Stat(f1); !os.IsNotExist(err) {
+		t.Fatalf("deposed object not deleted: %v", err)
+	}
+	if r, _ := st.GetResource(ctx, "d", "resource.b"); r.Deposed != "" || !strings.Contains(r.State, f2) {
+		t.Fatalf("after cleanup: %+v", r)
+	}
+}
