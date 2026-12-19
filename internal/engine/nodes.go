@@ -419,6 +419,7 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 	if applyErr != nil {
 		c.Status, c.Error = StatusFailed, applyErr.Error()
 	}
+	r.changed.Store(true) // the provider applied, wholly or in part
 	err = r.e.Store.Commit(context.WithoutCancel(ctx), r.plan, nr.Address, &store.Resource{
 		Plan: r.plan, Address: nr.Address, Kind: store.NodeResource, Plugin: key, ProviderDecl: r.decl(key), Type: n.Type, SchemaVersion: schema.Version,
 		State: string(state), View: string(jsonOf(after)), Private: res.Private, DependsOn: r.graph.Deps[nr.Address], Tainted: tainted,
@@ -546,6 +547,7 @@ func (r *runState) destroyWith(ctx context.Context, s store.Resource, rc *replac
 		}
 		return err
 	}
+	r.changed.Store(true)
 	if s.Address == "" {
 		return nil // replacement: the create that follows commits
 	}

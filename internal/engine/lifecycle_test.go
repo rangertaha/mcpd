@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -388,5 +389,34 @@ func TestProviderChangeUnderExpect(t *testing.T) {
 	}
 	if _, err := os.Stat(a); err != nil {
 		t.Fatal("replacement not created")
+	}
+}
+
+// SwapFrom saves the spec under the run's lock only if it is unchanged;
+// Changed tells whether anything was done.
+func TestSwapFromAndChanged(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	f := filepath.Join(t.TempDir(), "f")
+	put(t, st, "s", `{}`)
+	spec := `{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "` + f + `", "content": "a"}}}}`
+	stale := `{"resources": {}}`
+	rep, err := e.Execute(ctx, "s", Options{Action: ActionApply, Spec: []byte(spec), SwapFrom: &stale})
+	if !errors.Is(err, store.ErrPlanChanged) || rep.Changed {
+		t.Fatalf("stale swap: %v %+v", err, rep)
+	}
+	if p, _ := st.GetPlan(ctx, "s"); p.Spec != "{}" {
+		t.Fatalf("spec saved by a refused swap: %s", p.Spec)
+	}
+	cur := "{}"
+	rep, err = e.Execute(ctx, "s", Options{Action: ActionApply, Spec: []byte(spec), SwapFrom: &cur})
+	if err != nil || rep.Status != StatusOK || !rep.Changed {
+		t.Fatalf("swap: %v %+v", err, rep)
+	}
+	if p, _ := st.GetPlan(ctx, "s"); p.Spec != spec {
+		t.Fatal("spec not saved")
+	}
+	if rep, _ := e.Execute(ctx, "s", Options{Action: ActionApply}); rep.Changed {
+		t.Fatal("no-op apply reported a change")
 	}
 }

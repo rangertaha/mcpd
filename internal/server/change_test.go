@@ -91,3 +91,28 @@ func TestChangeRefusedWhileLocked(t *testing.T) {
 		t.Fatal("spec saved although the commit was refused")
 	}
 }
+
+// A create that fails part way keeps its spec and its tainted object, so
+// the next attempt replaces the object instead of losing track of it.
+func TestFailedCreateKeepsSpec(t *testing.T) {
+	c, a := start(t)
+	ctx := context.Background()
+	c.ok("plugin_install", map[string]any{"source": testProvider})
+	f := filepath.Join(t.TempDir(), "f")
+	req := app.ResourceRequest{Provider: "mcpdtest", Type: "mcpdtest_file", Name: "f", Attrs: map[string]any{"filename": f, "content": "partial-fail"}}
+	name := app.ResourcePlanName("mcpdtest", "mcpdtest_file", "f")
+	ch, err := a.ResourceChange(ctx, catalog.VerbCreate, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ch.Commit(ctx); err == nil {
+		t.Fatal("failed create reported ok")
+	}
+	p, err := a.Store.GetPlan(ctx, name)
+	if err != nil || p.Spec == "{}" {
+		t.Fatalf("spec reverted after a partial create: %v %q", err, p.Spec)
+	}
+	if r, err := a.Store.GetResource(ctx, name, "resource.f"); err != nil || !r.Tainted {
+		t.Fatalf("partial object not tracked: %v %+v", err, r)
+	}
+}

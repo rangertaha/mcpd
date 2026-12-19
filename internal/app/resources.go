@@ -462,35 +462,30 @@ func (a *App) ResourceChange(ctx context.Context, verb string, r ResourceRequest
 		}
 	}
 	commit := func(ctx context.Context) (*engine.Report, error) {
-		// Save the new spec only if the plan is still what was previewed
-		// and no run holds it; then apply only what the preview showed.
-		if err := a.Store.SwapSpec(ctx, name, old.Spec, p.Spec); err != nil {
-			if errors.Is(err, store.ErrPlanChanged) {
-				return nil, fmt.Errorf("%s %q changed or is being changed since this plan was made; run the command again", r.Type, r.Name)
+		// The engine saves the new spec under the run's lock, only if the
+		// plan is still what was previewed, and applies only what the
+		// preview showed.
+		rep, err := a.Engine.Execute(ctx, name, engine.Options{Action: engine.ActionApply, Spec: []byte(p.Spec), SwapFrom: &old.Spec, Expect: preview})
+		if err == nil && rep.Status == engine.StatusOK {
+			if verb == catalog.VerbDelete {
+				return rep, a.Store.DeletePlan(context.WithoutCancel(ctx), name)
 			}
-			return nil, err
+			return rep, nil
 		}
-		rep, err := a.Engine.Execute(ctx, name, engine.Options{Action: engine.ActionApply, Expect: preview})
+		if rep == nil || !rep.Changed {
+			// Nothing was changed: the old spec goes back (if this run
+			// saved the new one and nobody changed it since), and a new
+			// resource's placeholder goes away.
+			_ = a.Store.SwapSpec(context.WithoutCancel(ctx), name, p.Spec, old.Spec)
+			_ = cancel(ctx)
+		}
+		if errors.Is(err, store.ErrPlanChanged) || errors.Is(err, store.ErrPlanLocked) {
+			return rep, fmt.Errorf("%s %q changed or is being changed since this plan was made; run the command again", r.Type, r.Name)
+		}
 		if err != nil {
-			// Not started (the plan was locked in between): put the old
-			// spec back, unless someone changed it since.
-			if rep == nil {
-				_ = a.Store.SwapSpec(context.WithoutCancel(ctx), name, p.Spec, old.Spec)
-			}
 			return rep, err
 		}
-		if rep.Status != engine.StatusOK {
-			if unchanged(rep) {
-				// Refused before acting (say, the plan now differs from
-				// the preview): the spec goes back too.
-				_ = a.Store.SwapSpec(context.WithoutCancel(ctx), name, p.Spec, old.Spec)
-			}
-			return rep, reportErr(rep)
-		}
-		if verb == catalog.VerbDelete {
-			return rep, a.Store.DeletePlan(context.WithoutCancel(ctx), name)
-		}
-		return rep, nil
+		return rep, reportErr(rep)
 	}
 	return &Change{Report: rep, Commit: commit, Cancel: cancel}, nil
 }
@@ -670,13 +665,3 @@ func (a *App) ResourceProtect(ctx context.Context, r ResourceRequest, on bool) e
 	return a.Engine.Protect(ctx, plan, "resource."+r.Name, on)
 }
 
-// unchanged reports whether a failed run changed nothing: no node
-// finished an action.
-func unchanged(rep *engine.Report) bool {
-	for _, n := range rep.Nodes {
-		if n.Status == engine.StatusOK && n.Action != store.ActionNoop && n.Action != store.ActionRead {
-			return false
-		}
-	}
-	return true
-}

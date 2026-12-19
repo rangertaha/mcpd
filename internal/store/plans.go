@@ -215,10 +215,19 @@ func (s *Store) LockPlan(ctx context.Context, name string, run int64) error {
 		if err != nil {
 			return err
 		}
-		return fmt.Errorf("plan %q is locked by run %d (mcpd plan unlock %s, if that run is dead)", name, p.LockedBy, name)
+		return lockedError{fmt.Sprintf("plan %q is locked by run %d (mcpd plan unlock %s, if that run is dead)", name, p.LockedBy, name)}
 	}
 	return nil
 }
+
+// ErrPlanLocked matches the error LockPlan returns when a run holds the
+// plan.
+var ErrPlanLocked = errors.New("plan is locked")
+
+type lockedError struct{ msg string }
+
+func (e lockedError) Error() string        { return e.msg }
+func (e lockedError) Is(target error) bool { return target == ErrPlanLocked }
 
 // UnlockPlan releases a plan's lock. With run 0 it releases any lock.
 func (s *Store) UnlockPlan(ctx context.Context, name string, run int64) error {
@@ -425,6 +434,21 @@ var ErrPlanChanged = errors.New("the plan changed or is running")
 // cannot both pass.
 func (s *Store) SwapSpec(ctx context.Context, name, old, spec string) error {
 	tx := s.with(ctx).Model(&Plan{}).Where("name = ? AND spec = ? AND locked_by = 0", name, old).
+		Updates(map[string]any{"spec": spec, "updated_at": time.Now()})
+	if tx.Error != nil {
+		return tx.Error
+	}
+	if tx.RowsAffected == 0 {
+		return ErrPlanChanged
+	}
+	return nil
+}
+
+// SwapSpecLocked replaces a plan's spec with spec only if it is still old
+// and run holds the plan's lock: the run then applies exactly what is
+// saved.
+func (s *Store) SwapSpecLocked(ctx context.Context, name string, run int64, old, spec string) error {
+	tx := s.with(ctx).Model(&Plan{}).Where("name = ? AND spec = ? AND locked_by = ?", name, old, run).
 		Updates(map[string]any{"spec": spec, "updated_at": time.Now()})
 	if tx.Error != nil {
 		return tx.Error

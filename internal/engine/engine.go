@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zclconf/go-cty/cty"
@@ -69,6 +70,11 @@ type Options struct {
 	// Spec, if set, is planned or applied instead of the stored spec (the
 	// plan must exist): previewing a change before it is saved.
 	Spec []byte
+	// SwapFrom, with Spec, saves Spec as the plan's spec once the run
+	// holds the plan's lock, if the stored spec is still SwapFrom; the
+	// run fails, changing nothing, if not. A previewed change is saved
+	// and applied as one step.
+	SwapFrom *string
 	// Expect, if set, is the action previewed for each node (address ->
 	// action). An apply refuses to act on a node whose planned action
 	// differs, so nothing runs that the caller did not see.
@@ -102,6 +108,9 @@ type Report struct {
 	Nodes   []NodeResult   `json:"nodes"`
 	Outputs map[string]any `json:"outputs,omitempty"`
 	Errors  []string       `json:"errors,omitempty"`
+	// Changed reports whether the run changed any infrastructure: an
+	// apply or a delete went through, wholly or in part.
+	Changed bool `json:"changed,omitempty"`
 }
 
 // Execute runs action on the stored plan name.
@@ -162,6 +171,24 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		return rep, err
 	}
 	defer e.Store.UnlockPlan(context.WithoutCancel(ctx), name, run)
+	// The spec was read before the lock: make sure it is still the one
+	// stored, or swap in the given one, so the run applies what is saved.
+	var startErr error
+	switch {
+	case o.SwapFrom != nil:
+		startErr = e.Store.SwapSpecLocked(ctx, name, run, *o.SwapFrom, string(o.Spec))
+	case o.Spec == nil:
+		if cur, err := e.Store.GetPlan(ctx, name); err != nil {
+			startErr = err
+		} else if cur.Spec != p.Spec {
+			startErr = fmt.Errorf("%w: plan %s changed while the run was starting; run it again", store.ErrPlanChanged, name)
+		}
+	}
+	if startErr != nil {
+		rep.Status, rep.Errors = StatusFailed, []string{startErr.Error()}
+		_ = e.Store.FinishRun(ctx, run, StatusFailed, startErr.Error(), "", "")
+		return rep, startErr
+	}
 	ctx, stopKeepAlive := e.keepAlive(ctx, run)
 	defer stopKeepAlive()
 
@@ -212,6 +239,7 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		rep.Errors = append(rep.Errors, "run cancelled: "+context.Cause(ctx).Error())
 	}
 	rep.Summary = summarize(o.Action, rep.Nodes)
+	rep.Changed = r.changed.Load()
 	rep.Millis = time.Since(start).Milliseconds()
 
 	switch {
@@ -335,6 +363,7 @@ type runState struct {
 	blocks       map[string]*tfplugin.Block // schema per node
 	results      map[string]*NodeResult
 	expect       map[string]string
+	changed      atomic.Bool             // infrastructure was changed
 	planned      map[string][2]cty.Value // prior and planned values of each resource, for replace_triggered_by
 	provs        map[string]*provEntry
 	used         map[string]any // context entries read, for the run record
