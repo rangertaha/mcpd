@@ -40,6 +40,11 @@ func (g *globals) readLine() (string, error) {
 		}()
 	})
 	ctx := g.context()
+	if err := ctx.Err(); err != nil {
+		// select picks at random among ready cases: once interrupted,
+		// no prompt may take a line.
+		return "", err
+	}
 	select {
 	case g.lines.req <- struct{}{}:
 	case <-ctx.Done():

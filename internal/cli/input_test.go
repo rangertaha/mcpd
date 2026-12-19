@@ -46,3 +46,16 @@ func TestReadLineOnDemand(t *testing.T) {
 		t.Fatalf("next line %q", l)
 	}
 }
+
+// Once interrupted, every later prompt ends at once, even with input
+// waiting.
+func TestReadLineAfterInterrupt(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	g := &globals{stdin: strings.NewReader(strings.Repeat("y\n", 100)), stdout: io.Discard, stderr: io.Discard, ctx: ctx}
+	for i := 0; i < 100; i++ {
+		if g.confirm("Go on?") {
+			t.Fatal("a prompt after the interrupt took a line")
+		}
+	}
+}

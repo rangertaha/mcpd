@@ -664,4 +664,3 @@ func (a *App) ResourceProtect(ctx context.Context, r ResourceRequest, on bool) e
 	}
 	return a.Engine.Protect(ctx, plan, "resource."+r.Name, on)
 }
-
