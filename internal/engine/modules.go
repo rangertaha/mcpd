@@ -18,17 +18,14 @@ const MaxModuleDepth = 16
 // Loader returns the spec of a saved plan, for use as a module.
 type Loader func(ctx context.Context, plan string) (*Spec, error)
 
-// Expand replaces a plan's modules with their nodes, so the whole
+// expandAs replaces a plan's modules with their nodes, so the whole
 // composition runs as one DAG. A module's nodes are named
 // MODULE/NAME (nested: OUTER/INNER/NAME); its inputs and outputs are
 // substituted as expressions, so references across module boundaries
 // become ordinary dependencies. A spec without modules is returned as is.
-func Expand(ctx context.Context, s *Spec, load Loader) (*Spec, error) {
-	return expandAs(ctx, "", s, load)
-}
-
-// expandAs is Expand for the saved plan name (if any), so a module that
-// leads back to it is refused as a cycle.
+//
+// name is the saved plan being expanded (if any), so a module that leads
+// back to it is refused as a cycle. Engine.expandPlan is the entry point.
 func expandAs(ctx context.Context, name string, s *Spec, load Loader) (*Spec, error) {
 	var stack []string
 	if name != "" {

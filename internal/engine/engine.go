@@ -351,7 +351,7 @@ func (e *Engine) Prepare(ctx context.Context, raw []byte) (*Spec, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Expand(ctx, s, e.loader())
+	return e.expandPlan(ctx, "", s)
 }
 
 // PrepareAs is Prepare for a spec about to be saved as plan name: the
@@ -365,9 +365,10 @@ func (e *Engine) PrepareAs(ctx context.Context, name string, raw []byte) (*Spec,
 	return e.expandPlan(ctx, name, s)
 }
 
-// expandPlan expands spec as plan name: the one entry point that saves,
-// previews and runs all use, so they count depth, find cycles and read
-// modules the same way (name itself is read as spec).
+// expandPlan expands spec as plan name (none: a spec only checked): the
+// one entry point that saves, previews, checks and runs all use, so they
+// count depth, find cycles and read modules the same way (name itself is
+// read as spec).
 func (e *Engine) expandPlan(ctx context.Context, name string, spec *Spec) (*Spec, error) {
 	return expandAs(ctx, name, spec, e.loaderWith(name, spec))
 }
@@ -925,7 +926,7 @@ func (e *Engine) TestProvider(ctx context.Context, plan, provider string) error 
 	if err != nil {
 		return err
 	}
-	spec, err := e.Prepare(ctx, []byte(p.Spec))
+	spec, err := e.PrepareAs(ctx, plan, []byte(p.Spec))
 	if err != nil {
 		return err
 	}

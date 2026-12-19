@@ -436,11 +436,20 @@ func TestModuleDepthSameForSaveAndRun(t *testing.T) {
 	c.ok("plan_update", map[string]any{"name": "l16", "spec": link(16)})
 	c.ok("plan_update", map[string]any{"name": "l0", "spec": map[string]any{"description": "leaf"}})
 
+	if v := c.ok("plan_validate", map[string]any{"spec": link(16)}); v["valid"] != true {
+		t.Fatalf("validate 16 deep: %v", v)
+	}
 	res, isErr := c.call("plan_create", map[string]any{"name": "l17", "spec": link(17)})
 	if !isErr || !strings.Contains(res, "nested more than 16 deep") {
 		t.Fatalf("17 deep saved: %s", res)
 	}
 	saveMsg := res[strings.Index(res, "modules nested"):]
+	// An unnamed spec cannot name itself in the trail, but fails at the
+	// same depth with the same limit.
+	if v, isErr := c.call("plan_validate", map[string]any{"spec": link(17)}); !isErr || !strings.Contains(v, "nested more than 16 deep") ||
+		strings.Count(v, "module m:") != strings.Count(res, "module m:") {
+		t.Fatalf("validate 17 deep: %s (save said %s)", v, res)
+	}
 	// Saved behind the check's back, it fails to run with the same message.
 	b, _ := json.Marshal(link(17))
 	if err := a.Store.CreatePlan(ctx, store.Plan{Name: "l17", Spec: string(b)}); err != nil {
