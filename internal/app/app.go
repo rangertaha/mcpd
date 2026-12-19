@@ -99,6 +99,15 @@ func Open(ctx context.Context, dirs paths.Dirs, o Options) (*App, error) {
 	a := &App{Dirs: dirs, Config: cfg, Store: st, Log: log}
 	a.Vault = runtime.NewVault(st, sealer)
 	a.Sessions = runtime.NewSessions(a.Vault, st.GetPlugin)
+	// A rotated or revoked secret must not stay in use: restart the MCP
+	// sessions started with it (they reconnect on their next call).
+	a.Vault.OnChange = func(scope, name string) {
+		for _, srv := range a.Sessions.Open() {
+			if p, err := st.GetPlugin(context.Background(), srv); err == nil && runtime.Uses(p, scope, name) {
+				a.Sessions.Reset(srv)
+			}
+		}
+	}
 	a.Sessions.StartReaper(o.Idle)
 	a.Sessions.Observe = func(server string, d time.Duration, failed bool) {
 		metrics.MCPCall.WithLabelValues(server).Observe(d.Seconds())
