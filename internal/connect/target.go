@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -185,4 +186,25 @@ func FormatKey(k ssh.PublicKey) string {
 func Sum(b []byte) string {
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
+}
+
+var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// CheckEnv refuses environment names that are not plain identifiers and
+// values or a directory with NUL bytes: names are written into command
+// lines (export NAME=..., $env:NAME=...), where anything else could run
+// a command of its own.
+func CheckEnv(env map[string]string, dir string) error {
+	for k, v := range env {
+		if !envNameRE.MatchString(k) {
+			return fmt.Errorf("environment variable name %q: use letters, digits and _", k)
+		}
+		if strings.ContainsRune(v, 0) {
+			return fmt.Errorf("environment variable %s: value has a NUL byte", k)
+		}
+	}
+	if strings.ContainsRune(dir, 0) {
+		return errors.New("directory has a NUL byte")
+	}
+	return nil
 }

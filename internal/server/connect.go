@@ -154,9 +154,10 @@ func (h *handlers) registerConnect(s *mcp.Server) {
 			if err != nil {
 				return nil, err
 			}
-			res, err := a.Exec(ctx, host, app.HostExec{Command: in.Command, Stdin: in.Stdin, Dir: in.Dir, Env: in.Env, Shell: in.Interp,
-				Timeout: timeout(in.Timeout), MaxOutput: in.MaxOutput})
-			detail := in.Command
+			req := app.HostExec{Command: in.Command, Stdin: in.Stdin, Dir: in.Dir, Env: in.Env, Shell: in.Interp,
+				Timeout: timeout(in.Timeout), MaxOutput: in.MaxOutput}
+			res, err := a.Exec(ctx, host, req)
+			detail := app.ExecDetail(req)
 			if res != nil {
 				detail += fmt.Sprintf("\n=> exit %d", res.ExitCode)
 			}

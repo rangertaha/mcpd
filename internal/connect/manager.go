@@ -472,6 +472,9 @@ func (m *Manager) Exec(ctx context.Context, t Target, r ExecRequest) (*ExecResul
 }
 
 func (m *Manager) exec(ctx context.Context, t Target, r ExecRequest) (*ExecResult, error) {
+	if err := CheckEnv(r.Env, r.Dir); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(r.Command) == "" {
 		return nil, errors.New("command is empty")
 	}

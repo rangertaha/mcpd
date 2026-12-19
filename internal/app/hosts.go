@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -185,6 +186,21 @@ func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + 
 
 // Exec runs one command on a host.
 func (a *App) Exec(ctx context.Context, h Host, r HostExec) (*connect.ExecResult, error) {
+	if err := connect.CheckEnv(r.Env, r.Dir); err != nil {
+		return nil, err
+	}
+	if h.Kind == KindWindows && r.Shell == "cmd" {
+		// cmd.exe has no escape inside "...": a quote or line break in a
+		// value or the directory would end it and run what follows.
+		for k, v := range r.Env {
+			if strings.ContainsAny(v, "\"\r\n") {
+				return nil, fmt.Errorf("environment variable %s: quotes and line breaks cannot be passed to cmd", k)
+			}
+		}
+		if strings.ContainsAny(r.Dir, "\"\r\n") {
+			return nil, errors.New("directory: quotes and line breaks cannot be passed to cmd")
+		}
+	}
 	if h.Kind == KindK8s {
 		return a.podExec(ctx, h, r)
 	}
@@ -351,4 +367,22 @@ func (a *App) FindHost(ctx context.Context, ref string) (Host, error) {
 		refs[i] = h.Ref
 	}
 	return Host{}, fmt.Errorf("%q names %d hosts; use one of: %s", ref, len(found), strings.Join(refs, ", "))
+}
+
+// ExecDetail describes a command for the audit log: the command, and the
+// directory and environment names it ran with (values may be secret).
+func ExecDetail(r HostExec) string {
+	d := r.Command
+	if r.Dir != "" {
+		d += "\n(in " + r.Dir + ")"
+	}
+	if len(r.Env) > 0 {
+		names := make([]string, 0, len(r.Env))
+		for k := range r.Env {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		d += "\n(env " + strings.Join(names, ", ") + ")"
+	}
+	return d
 }
