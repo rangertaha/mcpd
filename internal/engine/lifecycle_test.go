@@ -663,3 +663,24 @@ func TestImportAlreadyManaged(t *testing.T) {
 		t.Fatalf("plan left locked: %v", err)
 	}
 }
+
+// A successful destroy clears the plan's outputs.
+func TestDestroyClearsOutputs(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	f := filepath.Join(t.TempDir(), "f")
+	put(t, st, "o", `{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "`+f+`", "content": "x"}}},
+	  "outputs": {"id": {"value": "${resource.f.id}"}}}`)
+	if rep, err := e.Execute(ctx, "o", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	if p, _ := st.GetPlan(ctx, "o"); !strings.Contains(fmt.Sprint(p.Outputs), f) {
+		t.Fatalf("outputs not saved: %s", p.Outputs)
+	}
+	if rep, err := e.Execute(ctx, "o", Options{Action: ActionDestroy}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	if p, _ := st.GetPlan(ctx, "o"); strings.Contains(fmt.Sprint(p.Outputs), f) {
+		t.Fatalf("outputs kept after destroy: %s", p.Outputs)
+	}
+}

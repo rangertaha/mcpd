@@ -257,6 +257,10 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		_ = e.Store.SetPlanStatus(dbctx, name, store.StatusApplied)
 	case o.Action == ActionDestroy && rep.Status == StatusOK:
 		_ = e.Store.SetPlanStatus(dbctx, name, store.StatusDestroyed)
+		// Nothing is left: outputs of the destroyed objects are stale.
+		if err := e.Store.SetPlanOutputs(dbctx, name, map[string]any{}); err != nil {
+			r.errorf("clear outputs: %v", err)
+		}
 	case (o.Action == ActionApply || o.Action == ActionDestroy) && rep.Status != StatusOK:
 		_ = e.Store.SetPlanStatus(dbctx, name, store.StatusFailed)
 	}
