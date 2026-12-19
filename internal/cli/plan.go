@@ -262,7 +262,7 @@ func actionCmd(g *globals, action string) *cli.Command {
 		use = "preview"
 	}
 	var vars []string
-	var noRefresh bool
+	var noRefresh, yes bool
 	var par int
 	c := &cli.Command{
 		Name:      use,
@@ -274,7 +274,17 @@ func actionCmd(g *globals, action string) *cli.Command {
 				return err
 			}
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
-				rep, err := a.Runs.Run(ctx, args[0], engine.Options{Action: action, Variables: vm, NoRefresh: noRefresh, Parallelism: par}, true)
+				o := engine.Options{Action: action, Variables: vm, NoRefresh: noRefresh, Parallelism: par}
+				if !yes {
+					// Show what will change and ask first, as for single
+					// resources; apply then does only what was shown.
+					ok, expect, err := g.previewRun(ctx, a, args[0], o)
+					if err != nil || !ok {
+						return err
+					}
+					o.Expect = expect
+				}
+				rep, err := a.Runs.Run(ctx, args[0], o, true)
 				if rep != nil {
 					g.report(rep)
 					if err == nil && rep.Status != engine.StatusOK {
@@ -290,7 +300,65 @@ func actionCmd(g *globals, action string) *cli.Command {
 		c.Flags = append(c.Flags, &cli.BoolFlag{Name: "no-refresh", Usage: "skip reading resources before planning", Destination: &noRefresh})
 	}
 	c.Flags = append(c.Flags, &cli.IntFlag{Name: "parallelism", Usage: "nodes run at once", Destination: &par})
+	if action == engine.ActionApply || action == engine.ActionDestroy {
+		c.Flags = append(c.Flags, &cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "do not preview or ask for confirmation", Destination: &yes})
+	}
 	return c
+}
+
+// previewRun shows what an apply or destroy would change and asks to go
+// on. It returns false to stop (declined, or nothing to do), and for an
+// apply the previewed action of each node, which the apply must keep.
+func (g *globals) previewRun(ctx context.Context, a *app.App, name string, o engine.Options) (bool, map[string]string, error) {
+	switch o.Action {
+	case engine.ActionApply:
+		po := o
+		po.Action = engine.ActionPlan
+		rep, err := a.Runs.Run(ctx, name, po, true)
+		if err != nil {
+			return false, nil, err
+		}
+		if g.json {
+			// stdout holds only the final report.
+			enc := json.NewEncoder(g.stderr)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(rep)
+		} else {
+			g.report(rep)
+		}
+		if rep.Status != engine.StatusOK {
+			return false, nil, fmt.Errorf("preview %s", rep.Status)
+		}
+		if noChange(rep) {
+			g.say("Nothing to change.")
+			return false, nil, nil
+		}
+		expect := map[string]string{}
+		for _, n := range rep.Nodes {
+			if n.Action != "no-op" && n.Action != "read" {
+				expect[n.Address] = n.Action
+			}
+		}
+		return g.confirm(fmt.Sprintf("Apply these changes to %s?", name)), expect, nil
+	case engine.ActionDestroy:
+		res, err := a.Store.Resources(ctx, name)
+		if err != nil {
+			return false, nil, err
+		}
+		n := 0
+		for _, r := range res {
+			if r.Kind == "resource" || r.Kind == "" {
+				g.say("- delete   %s", r.Address)
+				n++
+			}
+		}
+		if n == 0 {
+			g.say("Nothing to delete.")
+			return false, nil, nil
+		}
+		return g.confirm(fmt.Sprintf("Delete these %d resources of %s?", n, name)), nil, nil
+	}
+	return true, nil, nil
 }
 
 func (g *globals) report(rep *engine.Report) {

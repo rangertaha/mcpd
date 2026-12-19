@@ -244,3 +244,17 @@ func kv(pairs []string) (map[string]string, error) {
 	}
 	return out, nil
 }
+
+// msgs is where messages and prompts for a person go: stdout, or stderr
+// with --json, so stdout holds only the JSON.
+func (g *globals) msgs() io.Writer {
+	if g.json {
+		return g.stderr
+	}
+	return g.stdout
+}
+
+// say writes a message line for a person.
+func (g *globals) say(format string, a ...any) {
+	fmt.Fprintf(g.msgs(), format+"\n", a...)
+}

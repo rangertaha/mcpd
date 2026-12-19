@@ -560,7 +560,7 @@ func (g *globals) typeCmd(a *app.App, cat *catalog.Provider, t *catalog.Type) *c
 						return err
 					}
 					if cmd.Bool("dry-run") {
-						fmt.Fprintln(g.stdout, "Dry run: nothing changed.")
+						g.say("Dry run: nothing changed.")
 						return ch.Cancel(ctx)
 					}
 					if noChange(ch.Report) {
@@ -568,10 +568,10 @@ func (g *globals) typeCmd(a *app.App, cat *catalog.Provider, t *catalog.Type) *c
 							if _, err := ch.Commit(ctx); err != nil {
 								return err
 							}
-							fmt.Fprintln(g.stdout, "No changes to the resource; lifecycle settings saved.")
+							g.say("No changes to the resource; lifecycle settings saved.")
 							return nil
 						}
-						fmt.Fprintln(g.stdout, "No changes.")
+						g.say("No changes.")
 						return ch.Cancel(ctx)
 					}
 					ask := verb == catalog.VerbDelete || app.Replaces(ch.Report) || verb == catalog.VerbUpdate
@@ -583,7 +583,7 @@ func (g *globals) typeCmd(a *app.App, cat *catalog.Provider, t *catalog.Type) *c
 							prompt = "Delete it?"
 						}
 						if !g.confirm(prompt) {
-							fmt.Fprintln(g.stdout, "Nothing changed.")
+							g.say("Nothing changed.")
 							return ch.Cancel(ctx)
 						}
 					}
@@ -594,7 +594,10 @@ func (g *globals) typeCmd(a *app.App, cat *catalog.Provider, t *catalog.Type) *c
 						}
 						return err
 					}
-					fmt.Fprintf(g.stdout, "%s\n", strings.TrimPrefix(rep.Summary, "apply: "))
+					if g.json {
+						return g.printJSON(rep)
+					}
+					g.say("%s", strings.TrimPrefix(rep.Summary, "apply: "))
 					return nil
 				}),
 			}
@@ -771,10 +774,10 @@ func mergeFile(attrs map[string]any, path string) error {
 
 // confirm asks a yes/no question on the terminal.
 func (g *globals) confirm(prompt string) bool {
-	fmt.Fprintf(g.stdout, "%s [y/N] ", prompt)
+	fmt.Fprintf(g.msgs(), "%s [y/N] ", prompt)
 	line, err := bufio.NewReader(g.stdin).ReadString('\n')
 	if err != nil && line == "" {
-		fmt.Fprintln(g.stdout, "\n(no answer; use --yes to confirm without asking)")
+		fmt.Fprintln(g.msgs(), "\n(no answer; use --yes to confirm without asking)")
 		return false
 	}
 	ans := strings.ToLower(strings.TrimSpace(line))
