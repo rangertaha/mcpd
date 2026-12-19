@@ -297,3 +297,27 @@ func TestStandsInOtherRegistry(t *testing.T) {
 		t.Fatal("another registry's provider accepted")
 	}
 }
+
+// Re-pointing a plugin at a remote URL never sends its old process
+// environment, or another host's headers, to the new host.
+func TestAddRemoteDropsCredentials(t *testing.T) {
+	a := open(t)
+	ctx := context.Background()
+	if err := a.Store.PutPlugin(ctx, store.Plugin{Name: "gh", Kind: store.KindMCP, Path: "/bin/gh-mcp", Enabled: true,
+		Env: map[string]string{"GITHUB_TOKEN": "secret:github/token"}}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := a.AddRemote(ctx, "gh", "https://other.example/mcp", "", nil)
+	if err != nil || len(p.Env) != 0 {
+		t.Fatalf("local env became headers: %v %v", p.Env, err)
+	}
+	if p, _ = a.AddRemote(ctx, "gh", "https://one.example/mcp", "", map[string]string{"Authorization": "secret:gh_auth"}); len(p.Env) != 1 {
+		t.Fatalf("headers: %v", p.Env)
+	}
+	if p, _ = a.AddRemote(ctx, "gh", "https://one.example/v2/mcp", "", nil); p.Env["Authorization"] != "secret:gh_auth" {
+		t.Fatalf("same host lost its headers: %v", p.Env)
+	}
+	if p, _ = a.AddRemote(ctx, "gh", "https://two.example/mcp", "", nil); len(p.Env) != 0 {
+		t.Fatalf("headers followed to another host: %v", p.Env)
+	}
+}

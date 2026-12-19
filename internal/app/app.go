@@ -284,6 +284,13 @@ func (a *App) AddRemote(ctx context.Context, name, url, transport string, header
 	if err != nil {
 		p = store.Plugin{Name: name, Enabled: true}
 	}
+	// Headers carry credentials for one host. Kept only when the plugin
+	// was already remote on the same host: a local server's environment
+	// never becomes headers, and moving to another host drops them,
+	// unless new headers are given.
+	if headers == nil && !sameOrigin(p.URL, url) {
+		headers = map[string]string{}
+	}
 	p.Kind, p.URL, p.Transport, p.Path, p.Source = store.KindMCP, url, transport, "", url
 	if headers != nil {
 		p.Env = headers
@@ -293,6 +300,13 @@ func (a *App) AddRemote(ctx context.Context, name, url, transport string, header
 	}
 	a.Reset(name)
 	return a.Store.GetPlugin(ctx, name)
+}
+
+// sameOrigin reports whether two URLs have the same scheme and host.
+func sameOrigin(a, b string) bool {
+	ua, errA := neturl.Parse(a)
+	ub, errB := neturl.Parse(b)
+	return a != "" && errA == nil && errB == nil && strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
 }
 
 // Remove uninstalls a plugin: its record, binaries and scoped secrets.
