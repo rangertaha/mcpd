@@ -90,6 +90,11 @@ func Start(t testing.TB) *Server {
 				return
 			}
 			s.mu.Lock()
+			if s.closing.Load() { // accepted as cleanup began
+				s.mu.Unlock()
+				c.Close()
+				return
+			}
 			s.conns = append(s.conns, c)
 			s.mu.Unlock()
 			s.wg.Add(1)
@@ -100,7 +105,9 @@ func Start(t testing.TB) *Server {
 	// cleanup goes on (its temp directories are removed next), so none
 	// writes files after the test.
 	t.Cleanup(func() {
+		s.mu.Lock()
 		s.closing.Store(true)
+		s.mu.Unlock()
 		s.ln.Close()
 		s.mu.Lock()
 		for _, c := range s.conns {

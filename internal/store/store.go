@@ -116,6 +116,16 @@ func private(path string) error {
 	return nil
 }
 
+// CheckDSN reports whether dsn names a database mcpd can open (an empty
+// one is the built-in SQLite file), without opening it.
+func CheckDSN(dsn string) error {
+	if dsn == "" {
+		return nil
+	}
+	_, err := dialect(dsn)
+	return err
+}
+
 func dialect(dsn string) (gorm.Dialector, error) {
 	scheme, _, ok := strings.Cut(dsn, "://")
 	if !ok {

@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"github.com/rangertaha/mcpd/internal/store"
 	"net"
 	"os"
 	"path/filepath"
@@ -34,7 +35,7 @@ var Settings = []Setting{
 	{"parallelism", "number", "10", "nodes one run executes at once", func(c Config) string { return itoa(c.Parallelism) }},
 	{"max_concurrent_runs", "number", "8", "runs in progress at once, across plans", func(c Config) string { return itoa(c.MaxConcurrentRuns) }},
 	{"max_parallel_nodes", "number", "32", "provider operations at once, across runs", func(c Config) string { return itoa(c.MaxParallelNodes) }},
-	{"history_runs", "number", "100", "runs kept per plan, with their changes", func(c Config) string { return itoa(c.HistoryRuns) }},
+	{"history_runs", "number", "100", "runs kept per plan, with their changes; 0 keeps all", func(c Config) string { return itoa(c.HistoryRuns) }},
 	{"provider_idle", "duration", "5m", "how long an unused provider stays running", func(c Config) string { return c.ProviderIdle }},
 	{"connection_idle", "duration", "10m", "how long an unused SSH connection or shell stays open", func(c Config) string { return c.ConnectionIdle }},
 	{"auto_install", "bool", "true", "install providers plans use from the Terraform Registry", func(c Config) string { return strconv.FormatBool(c.AutoInstalls()) }},
@@ -70,6 +71,11 @@ func Keys() []string {
 func (s Setting) Value(c Config) string { return s.get(c) }
 
 func (s Setting) parse(v string) (cty.Value, error) {
+	if s.Key == "database" {
+		if err := store.CheckDSN(v); err != nil {
+			return cty.NilVal, err
+		}
+	}
 	switch s.Kind {
 	case "number":
 		n, err := strconv.Atoi(v)
@@ -92,8 +98,12 @@ func (s Setting) parse(v string) (cty.Value, error) {
 		}
 	case "address":
 		if v != "" {
-			if _, _, err := net.SplitHostPort(v); err != nil {
+			_, port, err := net.SplitHostPort(v)
+			if err != nil {
 				return cty.NilVal, fmt.Errorf("%s: want host:port, got %q", s.Key, v)
+			}
+			if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+				return cty.NilVal, fmt.Errorf("%s: want a port from 1 to 65535, got %q", s.Key, port)
 			}
 		}
 	case "level":
