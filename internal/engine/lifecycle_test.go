@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/rangertaha/mcpd/internal/store"
+	"github.com/rangertaha/mcpd/internal/tfplugin"
+	"github.com/zclconf/go-cty/cty"
 )
 
 func lcSpec(t *testing.T, res map[string]map[string]any) string {
@@ -854,5 +856,22 @@ func TestImportErrorScrubbed(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "bad credentials for (sensitive)") {
 		t.Fatalf("error lost: %v", err)
+	}
+}
+
+// A whole resource referenced: only its sensitive attributes are hidden
+// from error text, not its ids and names.
+func TestScrubWholeResourceOnlySensitive(t *testing.T) {
+	r := &runState{
+		values: map[string]cty.Value{"resource.db": cty.ObjectVal(map[string]cty.Value{
+			"region": cty.StringVal("us-east-1"), "password": cty.StringVal("hunter22")})},
+		sens:   map[string]map[string]bool{"resource.db": {"password": true}},
+		blocks: map[string]*tfplugin.Block{},
+	}
+	if _, err := r.resolver(context.Background(), "")(Ref{Kind: "resource", Name: "db"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.scrub("db in us-east-1 refused hunter22"); got != "db in us-east-1 refused (sensitive)" {
+		t.Fatalf("scrubbed: %q", got)
 	}
 }

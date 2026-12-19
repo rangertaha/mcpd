@@ -547,21 +547,54 @@ func (r *runState) resolver(ctx context.Context, plugin string) Resolver {
 	return func(ref Ref) (cty.Value, error) {
 		v, err := inner(ref)
 		if err == nil {
-			r.remember(v)
+			r.remember(v, r.sensitiveIn(ref))
 		}
 		return v, err
 	}
 }
 
-// remember records the strings of a sensitive value.
-func (r *runState) remember(v cty.Value) {
+// sensitiveIn says which parts of a whole resource or data value are
+// sensitive (its sensitive attributes), so only those are remembered, not
+// its ids and names; nil means every part of a sensitive value.
+func (r *runState) sensitiveIn(ref Ref) func(cty.Path) bool {
+	switch ref.Kind {
+	case "var", "secret", "context":
+		return nil
+	}
+	if len(ref.Path) > 0 {
+		return nil // the value is one attribute: marked only when sensitive
+	}
+	addr := ref.Address()
+	r.mu.Lock()
+	sens, blk := r.sens[addr], r.blocks[addr]
+	r.mu.Unlock()
+	return func(p cty.Path) bool {
+		names := make([]string, 0, len(p))
+		for _, step := range p {
+			switch s := step.(type) {
+			case cty.GetAttrStep:
+				names = append(names, s.Name)
+			case cty.IndexStep:
+				names = append(names, fmt.Sprint(s.Key))
+			}
+		}
+		return len(names) > 0 && (sens[names[0]] || blk != nil && blk.SensitivePath(names))
+	}
+}
+
+// remember records the strings of a sensitive value; with in, only those
+// at paths it reports sensitive.
+func (r *runState) remember(v cty.Value, in func(cty.Path) bool) {
 	if !v.IsMarked() && !v.ContainsMarked() {
 		return
 	}
 	plain, _ := v.UnmarkDeep()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_ = cty.Walk(plain, func(_ cty.Path, x cty.Value) (bool, error) {
+	_ = cty.Walk(plain, func(p cty.Path, x cty.Value) (bool, error) {
+		if in != nil && !in(p) {
+			return true, nil
+		}
 		if x.IsKnown() && !x.IsNull() && x.Type() == cty.String {
 			if s := x.AsString(); len(s) >= minSecret {
 				if r.secrets == nil {
