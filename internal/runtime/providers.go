@@ -67,6 +67,27 @@ func (l *Launcher) Start(ctx context.Context, plugin string) (*tfplugin.Provider
 	return prov, p, err
 }
 
+// Fingerprint hashes what Start would start plugin with: its path,
+// version, arguments, enabled flag and resolved env (secret values
+// included), without starting it.
+func (l *Launcher) Fingerprint(ctx context.Context, plugin string) (string, error) {
+	name, version := SplitRef(plugin)
+	p, err := l.get(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	if version != "" && version != p.Version && l.VersionPath != nil {
+		if path, err := l.VersionPath(name, version); err == nil {
+			p.Path, p.Version = path, version
+		}
+	}
+	env, err := l.vault.Env(ctx, p)
+	if err != nil {
+		return "", err
+	}
+	return settingsHash(p, env)
+}
+
 // Secret resolves a secret reference on behalf of plugin.
 func (l *Launcher) Secret(ctx context.Context, plugin, ref string) (string, error) {
 	return l.vault.Lookup(ctx, plugin, ref)

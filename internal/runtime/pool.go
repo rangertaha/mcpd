@@ -31,6 +31,15 @@ type Pool struct {
 	entries map[string]*poolEntry
 	stop    chan struct{}
 	stopped sync.Once
+
+	// Epoch and Fingerprint, if both set, retire providers whose settings
+	// changed in any process sharing the database: Epoch changes whenever
+	// a secret or plugin does, and Fingerprint hashes what a plugin would
+	// be started with now (env secrets included). A provider holding a
+	// rotated or revoked secret, or a disabled or reconfigured plugin's
+	// provider, is not handed out again.
+	Epoch       func(context.Context) (int64, error)
+	Fingerprint func(ctx context.Context, plugin string) (string, error)
 }
 
 type poolEntry struct {
@@ -42,6 +51,8 @@ type poolEntry struct {
 	lastUsed time.Time
 	name     string // the plugin ref it runs (NAME or NAME@VERSION)
 	stale    bool   // forgotten: stop when the last user releases it
+	epoch    int64  // Epoch when its settings were read
+	fp       string // Fingerprint of those settings
 }
 
 // NewPool returns a pool. Providers unused for idle are stopped; zero
@@ -107,17 +118,77 @@ func (p *Pool) Acquire(ctx context.Context, plugin string, config func(*tfplugin
 	return prov, pl, release, err
 }
 
+func (p *Pool) watching() bool { return p.Epoch != nil && p.Fingerprint != nil }
+
+// current reports whether ready entry e (read at epoch had) may still be
+// handed out; if its plugin's settings changed it is retired.
+func (p *Pool) current(ctx context.Context, key string, e *poolEntry, had int64) bool {
+	now, err := p.Epoch(ctx)
+	if err != nil || now == had {
+		return true
+	}
+	fp, err := p.Fingerprint(ctx, e.name)
+	p.mu.Lock()
+	if p.entries[key] != e {
+		p.mu.Unlock()
+		return false
+	}
+	yes, sure := changed(fp, e.fp, err)
+	if !sure {
+		p.mu.Unlock()
+		return true // could not tell: keep it, check again next time
+	}
+	if !yes {
+		if e.epoch < now {
+			e.epoch = now
+		}
+		p.mu.Unlock()
+		return true
+	}
+	delete(p.entries, key)
+	e.stale = true
+	var dead tfplugin.Interface
+	if e.users == 0 {
+		dead, e.prov = e.prov, nil
+	}
+	p.mu.Unlock()
+	if dead != nil {
+		dead.Close()
+	}
+	return false
+}
+
 func (p *Pool) get(ctx context.Context, plugin, key string, create func(context.Context) (tfplugin.Interface, store.Plugin, error)) (tfplugin.Interface, store.Plugin, func(), error) {
 	p.mu.Lock()
 	e, ok := p.entries[key]
+	for ok && p.watching() && e.isReady() && e.err == nil {
+		had := e.epoch
+		p.mu.Unlock()
+		fresh := p.current(ctx, key, e, had)
+		p.mu.Lock()
+		if fresh && p.entries[key] == e {
+			break
+		}
+		e, ok = p.entries[key]
+	}
 	if !ok {
 		e = &poolEntry{ready: make(chan struct{}), name: plugin}
 		p.entries[key] = e
 		go func() {
+			bg := context.WithoutCancel(ctx)
+			// Read before starting: a change made while it starts leaves
+			// an old epoch, so the next use checks it again.
+			var epoch int64
+			var fp string
+			if p.watching() {
+				epoch, _ = p.Epoch(bg)
+				fp, _ = p.Fingerprint(bg, plugin)
+			}
 			// Started outside the caller's context: the process outlives it.
-			prov, pl, err := create(context.WithoutCancel(ctx))
+			prov, pl, err := create(bg)
 			p.mu.Lock()
 			e.prov, e.plugin, e.err = prov, pl, err
+			e.epoch, e.fp = epoch, fp
 			close(e.ready)
 			orphan := e.stale && e.users == 0 && prov != nil
 			p.mu.Unlock()
@@ -146,6 +217,15 @@ func (p *Pool) get(ctx context.Context, plugin, key string, create func(context.
 	}
 	var once sync.Once
 	return e.prov, e.plugin, func() { once.Do(func() { p.release(key, e) }) }, nil
+}
+
+func (e *poolEntry) isReady() bool {
+	select {
+	case <-e.ready:
+		return true
+	default:
+		return false
+	}
 }
 
 func (p *Pool) release(_ string, e *poolEntry) {

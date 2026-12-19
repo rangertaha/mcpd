@@ -113,6 +113,9 @@ func Open(ctx context.Context, dirs paths.Dirs, o Options) (*App, error) {
 	a.Launcher = runtime.NewLauncher(a.Vault, st.GetPlugin)
 	a.Launcher.Logger = hclog.New(&hclog.LoggerOptions{Name: "provider", Level: hclog.Warn, Output: providerLog(o.Stderr)})
 	a.Pool = runtime.NewPool(a.start, o.Idle)
+	// Warm providers started with a secret or settings that have since
+	// changed (here or in another process) are not reused.
+	a.Pool.Epoch, a.Pool.Fingerprint = st.SettingsEpoch, a.fingerprint
 	a.Engine = &engine.Engine{Store: st, Providers: a.Pool, Secret: a.Vault.Lookup, Parallelism: cfg.Parallelism, HistoryRuns: cfg.HistoryRuns}
 	a.Runs = runs.New(a.Engine, runs.Limits{Runs: cfg.MaxConcurrentRuns, Nodes: cfg.MaxParallelNodes})
 	a.Installer = &installer.Installer{Dir: dirs.Plugins(), Cache: dirs.Cache}
@@ -189,6 +192,17 @@ func (a *App) start(ctx context.Context, plugin string) (tfplugin.Interface, sto
 	metrics.ProviderStarts.WithLabelValues(plugin).Inc()
 	metrics.ProviderStartSeconds.WithLabelValues(plugin).Observe(time.Since(t).Seconds())
 	return metrics.Instrument(plugin, p), pl, nil
+}
+
+// fingerprint hashes what plugin would be started with now. A built-in
+// provider runs in process with nothing to change.
+func (a *App) fingerprint(ctx context.Context, plugin string) (string, error) {
+	if builtin(plugin) {
+		if _, err := a.Store.GetPlugin(ctx, plugin); errors.Is(err, store.ErrNotFound) {
+			return "builtin", nil
+		}
+	}
+	return a.Launcher.Fingerprint(ctx, plugin)
 }
 
 // Schema returns a plugin's provider schema, starting it if needed.

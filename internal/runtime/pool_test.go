@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 
@@ -57,5 +59,96 @@ func TestPoolForget(t *testing.T) {
 	relBusy()
 	if !busyA.closed.Load() {
 		t.Error("forgotten provider not stopped on release")
+	}
+}
+
+// Only a definite settings change retires a pooled provider: a failed or
+// cancelled fingerprint read keeps it, a gone plugin or a different
+// fingerprint stops it (once its users release it).
+func TestPoolEpoch(t *testing.T) {
+	ctx := context.Background()
+	p := NewPool(nil, 0)
+	defer p.Close()
+	var epoch atomic.Int64
+	var fp atomic.Value
+	var fpErr atomic.Value
+	fp.Store("a")
+	type box struct{ err error }
+	fpErr.Store(box{})
+	p.Epoch = func(context.Context) (int64, error) { return epoch.Load(), nil }
+	p.Fingerprint = func(context.Context, string) (string, error) {
+		if e := fpErr.Load().(box).err; e != nil {
+			return "", e
+		}
+		return fp.Load().(string), nil
+	}
+	starts := 0
+	get := func() (*fakeProv, func()) {
+		prov, _, release, err := p.get(ctx, "x", "k", func(context.Context) (tfplugin.Interface, store.Plugin, error) {
+			starts++
+			return &fakeProv{}, store.Plugin{}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prov.(*fakeProv), release
+	}
+	first, rel := get()
+	rel()
+	// The epoch moves, the settings do not: same provider.
+	epoch.Add(1)
+	if again, r := get(); again != first || starts != 1 {
+		t.Fatal("unchanged settings restarted the provider")
+	} else {
+		r()
+	}
+	// A read that fails is no answer: keep it.
+	epoch.Add(1)
+	fpErr.Store(box{context.Canceled})
+	if again, r := get(); again != first || first.closed.Load() {
+		t.Fatal("a failed fingerprint read dropped the provider")
+	} else {
+		r()
+	}
+	// Changed settings: a new provider; the old one stops when released.
+	fpErr.Store(box{})
+	fp.Store("b")
+	busy, relBusy := get() // still checked against the old epoch: changed
+	if busy == first || !first.closed.Load() || starts != 2 {
+		t.Fatalf("changed settings kept the provider (starts %d)", starts)
+	}
+	epoch.Add(1)
+	fpErr.Store(box{fmtErr(store.ErrNotFound)})
+	if again, r := get(); again == busy {
+		t.Fatal("a removed plugin's provider reused")
+	} else {
+		r()
+	}
+	if busy.closed.Load() {
+		t.Fatal("stopped while in use")
+	}
+	relBusy()
+	if !busy.closed.Load() {
+		t.Fatal("retired provider not stopped on release")
+	}
+}
+
+func fmtErr(err error) error { return fmt.Errorf("plugin %q: %w", "x", err) }
+
+func TestChanged(t *testing.T) {
+	for _, c := range []struct {
+		fp, old   string
+		err       error
+		yes, sure bool
+	}{
+		{"a", "a", nil, false, true},
+		{"b", "a", nil, true, true},
+		{"", "a", fmtErr(store.ErrNotFound), true, true},
+		{"", "a", context.Canceled, false, false},
+		{"", "a", errors.New("database is locked"), false, false},
+	} {
+		if yes, sure := changed(c.fp, c.old, c.err); yes != c.yes || sure != c.sure {
+			t.Errorf("changed(%q, %q, %v) = %v, %v", c.fp, c.old, c.err, yes, sure)
+		}
 	}
 }

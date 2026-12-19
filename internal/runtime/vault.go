@@ -4,6 +4,9 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -124,4 +127,32 @@ func join(scope, name string) string {
 		return name
 	}
 	return scope + "/" + name
+}
+
+// settingsHash hashes what a plugin process is started with.
+func settingsHash(p store.Plugin, env []string) (string, error) {
+	b, err := json.Marshal(struct {
+		Kind, Path, URL, Transport, Version string
+		Args, Env                           []string
+		Enabled                             bool
+	}{p.Kind, p.Path, p.URL, p.Transport, p.Version, p.Args, env, p.Enabled})
+	if err != nil {
+		return "", err
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:]), nil
+}
+
+// changed says, from a fresh fingerprint (or the error reading it),
+// whether settings differ from old. Only a definite answer counts: a
+// different fingerprint, or a plugin or secret that is gone. A cancelled
+// context or a failed read keeps what is running.
+func changed(fp, old string, err error) (yes, sure bool) {
+	switch {
+	case err == nil:
+		return fp != old, true
+	case errors.Is(err, store.ErrNotFound):
+		return true, true
+	}
+	return false, false
 }

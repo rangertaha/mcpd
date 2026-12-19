@@ -2,8 +2,6 @@ package runtime
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -223,7 +221,14 @@ func (s *Sessions) current(ctx context.Context, server string, cs *mcp.ClientSes
 		s.mu.Unlock()
 		return false // replaced meanwhile: look again
 	}
-	if err == nil && fp == s.fp[server] {
+	yes, sure := changed(fp, s.fp[server], err)
+	if !sure {
+		// Could not tell (a cancelled call, a failed read): keep the
+		// session, shared with other callers, and check again next time.
+		s.mu.Unlock()
+		return true
+	}
+	if !yes {
 		if s.epoch[server] < now {
 			s.epoch[server] = now
 		}
@@ -247,16 +252,7 @@ func (s *Sessions) fingerprint(ctx context.Context, server string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	b, err := json.Marshal(struct {
-		Kind, Path, URL, Transport string
-		Args, Env                  []string
-		Enabled                    bool
-	}{p.Kind, p.Path, p.URL, p.Transport, p.Args, env, p.Enabled})
-	if err != nil {
-		return "", err
-	}
-	h := sha256.Sum256(b)
-	return hex.EncodeToString(h[:]), nil
+	return settingsHash(p, env)
 }
 
 func (s *Sessions) connect(ctx context.Context, server string) (*mcp.ClientSession, error) {

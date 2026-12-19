@@ -224,6 +224,9 @@ func (e *echo) Read(ctx context.Context, req datasource.ReadRequest, r *datasour
 	var m echoModel
 	r.Diagnostics.Append(req.Config.Get(ctx, &m)...)
 	m.Output = types.StringValue(fmt.Sprintf("echo: %s", m.Input.ValueString()))
+	if k, ok := strings.CutPrefix(m.Input.ValueString(), "env:"); ok { // test hook: the process env
+		m.Output = types.StringValue(os.Getenv(k))
+	}
 	if f, ok := strings.CutPrefix(m.Input.ValueString(), "file:"); ok { // test hook: read a file
 		b, err := os.ReadFile(f)
 		if err != nil {
