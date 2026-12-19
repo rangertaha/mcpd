@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 
@@ -107,6 +108,11 @@ func LoadKey(keyFile string) ([]byte, error) {
 	}
 	// The link (or the new file) must survive a crash before any secret
 	// is sealed with this key: sync the directory that holds it.
+	// Windows cannot fsync a directory (opening one for Sync is refused)
+	// and NTFS makes the rename durable itself.
+	if runtime.GOOS == "windows" {
+		return key, nil
+	}
 	if d, err := os.Open(filepath.Dir(keyFile)); err == nil {
 		serr := d.Sync()
 		d.Close()
