@@ -591,3 +591,57 @@ func TestReplacePreviewMatchesApply(t *testing.T) {
 		t.Fatalf("b has %q", b)
 	}
 }
+
+// Orphans and tainted objects are refreshed too: one deleted outside
+// mcpd is forgotten (orphan) or created afresh (tainted), not sent a
+// delete the provider refuses ("sticky" makes the test provider fail
+// every delete).
+func TestRefreshOrphanAndTainted(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	put(t, st, "o", fmt.Sprintf(`{"resources": {
+	  "a": {"type": "mcpdtest_file", "config": {"filename": %q, "content": "x"}},
+	  "b": {"type": "mcpdtest_file", "config": {"filename": %q, "content": "sticky"}}}}`, a, b))
+	if rep, err := e.Execute(ctx, "o", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	_ = os.Remove(b)
+	put(t, st, "o", fmt.Sprintf(`{"resources": {"a": {"type": "mcpdtest_file", "config": {"filename": %q, "content": "x"}}}}`, a))
+	rep, err := e.Execute(ctx, "o", Options{Action: ActionPlan})
+	if err != nil || rep.Status != StatusOK || node(rep, "resource.b").Action != store.ActionNoop {
+		t.Fatalf("plan for a gone orphan: %v %+v", err, node(rep, "resource.b"))
+	}
+	expect := map[string]string{}
+	for _, n := range rep.Nodes {
+		expect[n.Address] = n.Action
+	}
+	if rep, err := e.Execute(ctx, "o", Options{Action: ActionApply, Expect: expect}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("apply for a gone orphan: %v %+v", err, node(rep, "resource.b"))
+	}
+	if _, err := st.GetResource(ctx, "o", "resource.b"); err == nil {
+		t.Fatal("gone orphan still in state")
+	}
+
+	// A tainted object deleted outside mcpd: a plain create.
+	f := filepath.Join(dir, "t")
+	put(t, st, "t", `{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "`+f+`", "content": "partial-fail sticky"}}}}`)
+	if rep, _ := e.Execute(ctx, "t", Options{Action: ActionApply}); rep.Status == StatusOK {
+		t.Fatal("failed create reported ok")
+	}
+	if r, err := st.GetResource(ctx, "t", "resource.f"); err != nil || !r.Tainted {
+		t.Fatalf("not tainted: %v %+v", err, r)
+	}
+	_ = os.Remove(f)
+	put(t, st, "t", `{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "`+f+`", "content": "fine"}}}}`)
+	if rep, _ := e.Execute(ctx, "t", Options{Action: ActionPlan}); node(rep, "resource.f").Action != store.ActionCreate {
+		t.Fatalf("plan for a gone tainted object: %+v", node(rep, "resource.f"))
+	}
+	if rep, err := e.Execute(ctx, "t", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("apply for a gone tainted object: %v %+v", err, node(rep, "resource.f"))
+	}
+	if r, err := st.GetResource(ctx, "t", "resource.f"); err != nil || r.Tainted {
+		t.Fatalf("after create: %v %+v", err, r)
+	}
+}

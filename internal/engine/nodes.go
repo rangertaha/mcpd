@@ -273,7 +273,8 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 	// Refresh: plan against the object as it is now, so changes made
 	// outside mcpd are seen and a deleted object is created again.
 	refreshed := false
-	if r.refreshFirst && !prior.IsNull() && !stored.Tainted {
+	// A tainted object is read too: if it is gone, a plain create.
+	if r.refreshFirst && !prior.IsNull() {
 		rr, err := prov.Read(ctx, n.Type, prior, private)
 		if err != nil {
 			nr.Action, nr.Diagnostics = store.ActionRead, rr.Diagnostics.String()
@@ -543,6 +544,31 @@ func (r *runState) destroy(ctx context.Context, s store.Resource) (err error) {
 	if r.protected(s) {
 		return errProtected(s.Address, "delete")
 	}
+	// Refresh first: an object already deleted outside mcpd is only
+	// forgotten, rather than sent a delete the provider may refuse.
+	var rc *replaceCtx
+	if r.refreshFirst {
+		var err error
+		if rc, err = r.replaceCtxFor(ctx, s); err != nil {
+			return err
+		}
+		rr, err := rc.prov.Read(ctx, rc.typ, rc.prior, rc.private)
+		if err != nil {
+			nr.Diagnostics = rr.Diagnostics.String()
+			return fmt.Errorf("refresh: %w", err)
+		}
+		if rr.State.IsNull() {
+			nr.Action = store.ActionNoop
+			if r.action == ActionPlan {
+				nr.Diagnostics = "already deleted outside mcpd; it will be removed from state"
+				return nil
+			}
+			nr.Diagnostics = "already deleted outside mcpd; removed from state"
+			r.changed.Store(true)
+			return r.e.Store.DeleteResource(context.WithoutCancel(ctx), r.plan, s.Address)
+		}
+		rc.prior, rc.private = rr.State, rr.Private
+	}
 	if err := r.expected(s.Address, store.ActionDelete); err != nil {
 		return err
 	}
@@ -552,7 +578,7 @@ func (r *runState) destroy(ctx context.Context, s store.Resource) (err error) {
 			Status: StatusPlanned, Before: store.JSON(s.View)})
 		return err
 	}
-	return r.destroyWith(ctx, s, nil)
+	return r.destroyWith(ctx, s, rc)
 }
 
 // destroyWith deletes a stored resource, or the old object of a resource
