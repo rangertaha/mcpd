@@ -155,6 +155,10 @@ func (c *capped) Write(p []byte) (int, error) {
 
 const maxOut = 1 << 20
 
+// MaxFile is the largest file read from a pod in one call, as on SSH and
+// WinRM hosts.
+const MaxFile = 64 << 20
+
 // Run runs a shell command line (sh -c) and collects its output.
 func (m *Manager) Run(ctx context.Context, t Target, ref PodRef, line string, stdin io.Reader, timeout time.Duration) (_ *ExecResult, err error) {
 	defer func(start time.Time) { m.observe("run", t, start, err) }(time.Now()) // connect and resolve included
@@ -185,6 +189,7 @@ func (m *Manager) ReadFile(ctx context.Context, t Target, ref PodRef, path strin
 	if limit <= 0 {
 		limit = 10 << 20
 	}
+	limit = min(limit, MaxFile) // the whole file is held in memory
 	ctx, cancel := context.WithTimeout(ctx, fileTimeout(t))
 	defer cancel()
 	c, err := m.connect(ctx, t, false)

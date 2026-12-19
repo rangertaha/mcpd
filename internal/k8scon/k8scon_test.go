@@ -272,6 +272,12 @@ func TestResolveExecFiles(t *testing.T) {
 	if _, err := m.ReadFile(ctx, tgt, pod, f, 2); err == nil || !strings.Contains(err.Error(), "larger") {
 		t.Fatalf("limit: %v", err)
 	}
+	// A huge limit is capped: an endless file fails at MaxFile instead of
+	// filling memory.
+	start := time.Now()
+	if _, err := m.ReadFile(ctx, tgt, pod, "/dev/zero", 8<<30); err == nil || !strings.Contains(err.Error(), "larger") || time.Since(start) > 30*time.Second {
+		t.Fatalf("uncapped read: %v after %s", err, time.Since(start))
+	}
 	if _, err := m.ReadFile(ctx, tgt, pod, filepath.Join(dir, "none"), 0); err == nil {
 		t.Fatal("missing file")
 	}

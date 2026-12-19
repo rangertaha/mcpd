@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/rangertaha/mcpd/internal/connect"
 	"os"
 	"strconv"
 	"strings"
@@ -212,6 +213,7 @@ func (h *handlers) registerConnect(s *mcp.Server) {
 			if max <= 0 {
 				max = 1 << 20
 			}
+			max = min(max, connect.MaxFile) // the same cap on every kind of host
 			b, fi, err := a.ReadFile(ctx, host, in.Path, max)
 			a.Audit(ctx, host, "read", in.Path, err)
 			if err != nil {
