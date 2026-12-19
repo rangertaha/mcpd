@@ -32,7 +32,8 @@ var (
 	Clients = []string{"/internal/cli", "/internal/server"}
 	// Owners are the packages only app may call into.
 	Owners = []string{"/internal/store", "/internal/engine", "/internal/runtime", "/internal/runs",
-		"/internal/connect", "/internal/k8scon", "/internal/wincon", "/internal/tfplugin"}
+		"/internal/connect", "/internal/k8scon", "/internal/wincon", "/internal/tfplugin",
+		"/internal/installer", "/internal/secrets"}
 	// renderOK are methods fine to call on any value, for output.
 	renderOK = map[string]bool{"String": true, "Error": true}
 

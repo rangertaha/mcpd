@@ -119,9 +119,11 @@ internal/server/server.go (*store.Store).SearchPlans 1
 internal/server/server.go (*store.Store).UpdatePlanIf 2
 internal/server/server.go (*store.Store).Views 2
 internal/server/server.go (*store.Store).Walk 1
+internal/server/server.go (installer.Source).GuessName 1
 internal/server/server.go engine.IsReadOnly 1
 internal/server/server.go engine.Parse 2
 internal/server/server.go engine.ReadOnly 1
+internal/server/server.go installer.ParseSource 1
 internal/server/server.go runtime.CheckValue 1
 internal/server/server.go runtime.SplitName 3
 internal/server/server.go tfplugin.Names 2
