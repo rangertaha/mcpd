@@ -264,7 +264,8 @@ func (rt headerRT) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // Tools lists a server's tools.
-func (s *Sessions) Tools(ctx context.Context, server string) ([]*mcp.Tool, error) {
+func (s *Sessions) Tools(ctx context.Context, server string) (_ []*mcp.Tool, err error) {
+	defer func() { err = redactErr(err) }()
 	cs, release, err := s.acquire(ctx, server)
 	if err != nil {
 		return nil, err
@@ -284,7 +285,8 @@ func (s *Sessions) Tools(ctx context.Context, server string) ([]*mcp.Tool, error
 }
 
 // Call calls a tool on a server.
-func (s *Sessions) Call(ctx context.Context, server, tool string, args map[string]any) (*ToolResult, error) {
+func (s *Sessions) Call(ctx context.Context, server, tool string, args map[string]any) (_ *ToolResult, err error) {
+	defer func() { err = redactErr(err) }()
 	cs, release, err := s.acquire(ctx, server)
 	if err != nil {
 		return nil, err

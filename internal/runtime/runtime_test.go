@@ -239,3 +239,25 @@ func TestSessionsResetWhileConnecting(t *testing.T) {
 		t.Fatalf("stale session kept: key %v %v", auth.Load(), err)
 	}
 }
+
+// Errors from a remote MCP server never show the API key in its URL.
+func TestSessionErrorsRedactURL(t *testing.T) {
+	v, st := vault(t)
+	ctx := context.Background()
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := hs.URL + "/mcp?api_key=k3y"
+	hs.Close() // connection refused: the HTTP error prints the URL
+	st.PutPlugin(ctx, store.Plugin{Name: "r", Kind: store.KindMCP, URL: url, Enabled: true})
+	s := NewSessions(v, st.GetPlugin)
+	defer s.Close()
+	_, err := s.Tools(ctx, "r")
+	if err == nil || strings.Contains(err.Error(), "k3y") {
+		t.Fatalf("tools error: %v", err)
+	}
+	if _, err := s.Call(ctx, "r", "x", nil); err == nil || strings.Contains(err.Error(), "k3y") {
+		t.Fatalf("call error: %v", err)
+	}
+	if RedactURL("https://u:p@h/x?a=1") != "https://redacted@h/x?a=redacted" {
+		t.Fatal(RedactURL("https://u:p@h/x?a=1"))
+	}
+}

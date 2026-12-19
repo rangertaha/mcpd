@@ -317,20 +317,4 @@ func (a *App) Close() error {
 
 // RedactURL hides what a URL may carry that is secret: user info and
 // query values. Agents see this form.
-func RedactURL(raw string) string {
-	u, err := neturl.Parse(raw)
-	if err != nil {
-		return "(unparsable URL)"
-	}
-	if u.User != nil {
-		u.User = neturl.User("redacted")
-	}
-	if u.RawQuery != "" {
-		q := u.Query()
-		for k := range q {
-			q[k] = []string{"redacted"}
-		}
-		u.RawQuery = q.Encode()
-	}
-	return u.String()
-}
+func RedactURL(raw string) string { return runtime.RedactURL(raw) }
