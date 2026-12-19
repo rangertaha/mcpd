@@ -1,0 +1,323 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strings"
+
+	"github.com/urfave/cli/v3"
+
+	"github.com/rangertaha/mcpd/internal/app"
+	"github.com/rangertaha/mcpd/internal/engine"
+	"github.com/rangertaha/mcpd/internal/store"
+)
+
+func readSpec(stdin io.Reader, file string) ([]byte, error) {
+	if file == "" {
+		return nil, errors.New("-f FILE is required (- for stdin)")
+	}
+	if file == "-" {
+		return io.ReadAll(io.LimitReader(stdin, 16<<20))
+	}
+	return os.ReadFile(file)
+}
+
+func planCmd(g *globals) *cli.Command {
+	cmd := &cli.Command{Name: "plan", Aliases: []string{"plans"}, Usage: "Create, inspect and run plans"}
+	var file, desc, status string
+
+	put := func(use, short string, create bool) *cli.Command {
+		c := &cli.Command{
+			Name:      use,
+			ArgsUsage: "NAME -f FILE",
+			Usage:     short,
+			Hidden:    true, // plans are written by agents
+			Action: run(exact(1), func(ctx context.Context, cmd *cli.Command, args []string) error {
+				raw, err := readSpec(g.stdin, file)
+				if err != nil {
+					return err
+				}
+				spec, err := engine.Parse(raw)
+				if err != nil {
+					return err
+				}
+				if desc == "" {
+					desc = spec.Description
+				}
+				return g.with(ctx, func(ctx context.Context, a *app.App) error {
+					p := store.Plan{Name: args[0], Description: desc, Spec: string(raw)}
+					if create {
+						err = a.Store.CreatePlan(ctx, p)
+					} else {
+						err = a.Store.UpdatePlan(ctx, p)
+					}
+					if err == nil {
+						fmt.Fprintf(g.stdout, "%sd plan %s\n", use, args[0])
+					}
+					return err
+				})
+			}),
+		}
+		c.Flags = append(c.Flags, &cli.StringFlag{Name: "file", Aliases: []string{"f"}, Usage: "plan document (JSON), - for stdin", Destination: &file})
+		c.Flags = append(c.Flags, &cli.StringFlag{Name: "description", Usage: "description (default: the spec's)", Destination: &desc})
+		return c
+	}
+
+	validate := &cli.Command{
+		Name:      "validate",
+		ArgsUsage: "-f FILE",
+		Usage:     "Check a plan document and print its execution order",
+		Hidden:    true,
+		Action: run(exact(0), func(ctx context.Context, cmd *cli.Command, _ []string) error {
+			raw, err := readSpec(g.stdin, file)
+			if err != nil {
+				return err
+			}
+			spec, err := engine.Parse(raw)
+			if err != nil {
+				return err
+			}
+			gr, _ := spec.Graph()
+			levels, err := gr.Order()
+			if err != nil {
+				return err
+			}
+			if g.json {
+				return g.printJSON(map[string]any{"valid": true, "levels": levels})
+			}
+			for i, l := range levels {
+				fmt.Fprintf(g.stdout, "%d: %s\n", i+1, strings.Join(l, ", "))
+			}
+			return nil
+		}),
+	}
+	validate.Flags = append(validate.Flags, &cli.StringFlag{Name: "file", Aliases: []string{"f"}, Usage: "plan document (JSON), - for stdin", Destination: &file})
+
+	list := &cli.Command{
+		Name:      "list",
+		ArgsUsage: "[QUERY]",
+		Usage:     "List plans",
+		Action: run(between(0, 1), func(ctx context.Context, cmd *cli.Command, args []string) error {
+			q := ""
+			if len(args) == 1 {
+				q = args[0]
+			}
+			return g.with(ctx, func(ctx context.Context, a *app.App) error {
+				ps, err := a.Store.SearchPlans(ctx, q, status)
+				if err != nil {
+					return err
+				}
+				var rows [][]string
+				for _, p := range ps {
+					rows = append(rows, []string{p.Name, p.Status, p.Description, ago(p.UpdatedAt)})
+				}
+				return g.table(ps, []string{"NAME", "STATUS", "DESCRIPTION", "UPDATED"}, rows)
+			})
+		}),
+	}
+	list.Flags = append(list.Flags, &cli.StringFlag{Name: "status", Usage: "only draft, applied, failed or destroyed", Destination: &status})
+
+	show := &cli.Command{
+		Name:      "show",
+		ArgsUsage: "NAME",
+		Usage:     "Show a plan's spec, status and outputs",
+		Action: run(exact(1), func(ctx context.Context, cmd *cli.Command, args []string) error {
+			return g.with(ctx, func(ctx context.Context, a *app.App) error {
+				p, err := a.Store.GetPlan(ctx, args[0])
+				if err != nil {
+					return err
+				}
+				out := map[string]any{"name": p.Name, "description": p.Description, "status": p.Status, "outputs": p.Outputs, "updated": p.UpdatedAt}
+				if spec, err := engine.Parse([]byte(p.Spec)); err == nil {
+					var nodes []string
+					for n, r := range spec.Resources {
+						nodes = append(nodes, "resource."+n+"  ("+r.Type+")")
+					}
+					for n, d := range spec.Data {
+						nodes = append(nodes, "data."+n+"  ("+d.Type+")")
+					}
+					sort.Strings(nodes)
+					out["nodes"] = nodes
+				}
+				if locks, _ := a.Store.Locks(ctx, p.Name); len(locks) > 0 {
+					var ps []string
+					for _, l := range locks {
+						ps = append(ps, l.Name+"  "+l.Source+" "+l.Version)
+					}
+					out["providers"] = ps
+				}
+				return g.show(out)
+			})
+		}),
+	}
+
+	var force bool
+	del := &cli.Command{
+		Name:      "delete",
+		ArgsUsage: "NAME",
+		Usage:     "Delete a plan (destroy its resources first, or --force to forget them)",
+		Action: run(exact(1), func(ctx context.Context, cmd *cli.Command, args []string) error {
+			return g.with(ctx, func(ctx context.Context, a *app.App) error {
+				views, err := a.Store.Views(ctx, args[0])
+				if err != nil {
+					return err
+				}
+				n := 0
+				for _, v := range views {
+					if v.Kind == store.NodeResource {
+						n++
+					}
+				}
+				if n > 0 && !force {
+					return fmt.Errorf("plan %s still manages %d resources: run 'mcpd plan destroy %s' first, or --force", args[0], n, args[0])
+				}
+				if err := a.Store.DeletePlan(ctx, args[0]); err != nil {
+					return err
+				}
+				fmt.Fprintf(g.stdout, "deleted plan %s\n", args[0])
+				return nil
+			})
+		}),
+	}
+	del.Flags = append(del.Flags, &cli.BoolFlag{Name: "force", Usage: "delete even if resources are managed (they are forgotten, not destroyed)", Destination: &force})
+
+	unlock := &cli.Command{
+		Name:      "unlock",
+		ArgsUsage: "NAME",
+		Usage:     "Release a plan's lock left by a dead run",
+		Action: run(exact(1), func(ctx context.Context, cmd *cli.Command, args []string) error {
+			return g.with(ctx, func(ctx context.Context, a *app.App) error {
+				return a.Store.UnlockPlan(ctx, args[0], 0)
+			})
+		}),
+	}
+
+	var id string
+	imp := &cli.Command{
+		Name:      "import",
+		ArgsUsage: "PLAN RESOURCE ID",
+		Usage:     "Adopt an existing object as a resource of a plan",
+		Action: run(exact(3), func(ctx context.Context, cmd *cli.Command, args []string) error {
+			return g.with(ctx, func(ctx context.Context, a *app.App) error {
+				rep, err := a.Engine.Import(ctx, args[0], args[1], args[2])
+				if rep != nil {
+					g.report(rep)
+				}
+				return err
+			})
+		}),
+	}
+	_ = id
+
+	upgrade := &cli.Command{
+		Name:      "upgrade",
+		ArgsUsage: "NAME [PROVIDER]",
+		Usage:     "Unlock a plan's provider versions so the next run takes the newest allowed",
+		Action: run(between(1, 2), func(ctx context.Context, cmd *cli.Command, args []string) error {
+			prov := ""
+			if len(args) == 2 {
+				prov = args[1]
+			}
+			return g.with(ctx, func(ctx context.Context, a *app.App) error {
+				if _, err := a.Store.GetPlan(ctx, args[0]); err != nil {
+					return err
+				}
+				if err := a.Store.DeleteLocks(ctx, args[0], prov); err != nil {
+					return err
+				}
+				fmt.Fprintf(g.stdout, "unlocked; the next run of %s resolves provider versions again\n", args[0])
+				return nil
+			})
+		}),
+	}
+	cmd.Commands = append(cmd.Commands, upgrade)
+	cmd.Commands = append(cmd.Commands, put("create", "Create a plan from a JSON document", true), put("update", "Replace a plan's document", false),
+		validate, list, show, del, unlock, imp)
+	for _, action := range []string{engine.ActionPlan, engine.ActionApply, engine.ActionDestroy, engine.ActionRefresh} {
+		cmd.Commands = append(cmd.Commands, actionCmd(g, action))
+	}
+	return cmd
+}
+
+func actionCmd(g *globals, action string) *cli.Command {
+	short := map[string]string{
+		engine.ActionPlan:    "Preview a plan's changes",
+		engine.ActionApply:   "Apply a plan: create, update and delete to match it",
+		engine.ActionDestroy: "Delete every resource a plan manages",
+		engine.ActionRefresh: "Re-read a plan's resources from their providers",
+	}[action]
+	use := action
+	if action == engine.ActionPlan {
+		use = "preview"
+	}
+	var vars []string
+	var noRefresh bool
+	var par int
+	c := &cli.Command{
+		Name:      use,
+		ArgsUsage: "NAME",
+		Usage:     short,
+		Action: run(exact(1), func(ctx context.Context, cmd *cli.Command, args []string) error {
+			vm := map[string]any{}
+			for _, v := range vars {
+				k, val, ok := strings.Cut(v, "=")
+				if !ok {
+					return fmt.Errorf("--var %q: want NAME=VALUE", v)
+				}
+				var j any
+				if json.Unmarshal([]byte(val), &j) == nil {
+					vm[k] = j
+				} else {
+					vm[k] = val
+				}
+			}
+			return g.with(ctx, func(ctx context.Context, a *app.App) error {
+				rep, err := a.Runs.Run(ctx, args[0], engine.Options{Action: action, Variables: vm, NoRefresh: noRefresh, Parallelism: par}, true)
+				if rep != nil {
+					g.report(rep)
+					if err == nil && rep.Status != engine.StatusOK {
+						err = fmt.Errorf("%s %s", action, rep.Status)
+					}
+				}
+				return err
+			})
+		}),
+	}
+	c.Flags = append(c.Flags, &cli.StringSliceFlag{Name: "var", Usage: "override a variable: NAME=VALUE (JSON or text; repeatable)", Destination: &vars})
+	if action != engine.ActionRefresh && action != engine.ActionDestroy {
+		c.Flags = append(c.Flags, &cli.BoolFlag{Name: "no-refresh", Usage: "skip reading resources before planning", Destination: &noRefresh})
+	}
+	c.Flags = append(c.Flags, &cli.IntFlag{Name: "parallelism", Usage: "nodes run at once", Destination: &par})
+	return c
+}
+
+func (g *globals) report(rep *engine.Report) {
+	if g.json {
+		_ = g.printJSON(rep)
+		return
+	}
+	for _, n := range rep.Nodes {
+		mark := map[string]string{engine.StatusOK: "✓", engine.StatusPlanned: "~", engine.StatusFailed: "✗", engine.StatusSkipped: "-"}[n.Status]
+		line := fmt.Sprintf("%s %-8s %-40s %6dms", mark, n.Action, n.Address, n.Millis)
+		if n.Error != "" {
+			line += "  " + n.Error
+		}
+		fmt.Fprintln(g.stdout, line)
+	}
+	for _, e := range rep.Errors {
+		fmt.Fprintln(g.stdout, "error:", e)
+	}
+	if len(rep.Outputs) > 0 {
+		fmt.Fprintln(g.stdout, "outputs:")
+		for k, v := range rep.Outputs {
+			b, _ := json.Marshal(v)
+			fmt.Fprintf(g.stdout, "  %s = %s\n", k, b)
+		}
+	}
+	fmt.Fprintf(g.stdout, "run %d %s: %s (%dms)\n", rep.Run, rep.Status, rep.Summary, rep.Millis)
+}

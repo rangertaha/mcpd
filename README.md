@@ -2,8 +2,12 @@
 
 [![License: GPL v3+](https://img.shields.io/github/license/rangertaha/mcpd)](LICENSE)
 
-Orchestrator for MCP (Model Context Protocol) servers: run, manage and route
-many MCP servers behind a single endpoint.
+**The MCP orchestrator: thousands of tools, a handful of calls, far fewer tokens.**
+
+A Terraform-compatible control plane for AI agents: run any Terraform provider
+and MCP server through one MCP server and one consistent CLI, with state,
+locks, drift detection, lifecycle protection and encrypted secrets, plus
+shells and port forwarding to connections and compute resources.
 
 > Early development. Nothing to install yet.
 

@@ -1,0 +1,292 @@
+// Package app wires mcpd together: state database, secret vault, plugin
+// installer, warm provider pool, MCP sessions, plan engine and run
+// manager. The daemon, the CLI and stdio MCP sessions all build one.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/hashicorp/go-hclog"
+
+	"github.com/rangertaha/mcpd/internal/config"
+	"github.com/rangertaha/mcpd/internal/connect"
+	"github.com/rangertaha/mcpd/internal/engine"
+	"github.com/rangertaha/mcpd/internal/installer"
+	"github.com/rangertaha/mcpd/internal/k8scon"
+	"github.com/rangertaha/mcpd/internal/k8sprovider"
+	"github.com/rangertaha/mcpd/internal/mcpprovider"
+	"github.com/rangertaha/mcpd/internal/metrics"
+	"github.com/rangertaha/mcpd/internal/paths"
+	"github.com/rangertaha/mcpd/internal/rdpprovider"
+	"github.com/rangertaha/mcpd/internal/runs"
+	"github.com/rangertaha/mcpd/internal/runtime"
+	"github.com/rangertaha/mcpd/internal/secrets"
+	"github.com/rangertaha/mcpd/internal/sshprovider"
+	"github.com/rangertaha/mcpd/internal/store"
+	"github.com/rangertaha/mcpd/internal/tfplugin"
+	"github.com/rangertaha/mcpd/internal/wincon"
+)
+
+// App is a running mcpd.
+type App struct {
+	Dirs      paths.Dirs
+	Config    config.Config
+	Store     *store.Store
+	Vault     *runtime.Vault
+	Sessions  *runtime.Sessions
+	Launcher  *runtime.Launcher
+	Pool      *runtime.Pool
+	Engine    *engine.Engine
+	Runs      *runs.Manager
+	Installer *installer.Installer
+	Connect   *connect.Manager
+	Win       *wincon.Manager
+	K8s       *k8scon.Manager
+	reads     atomic.Int64
+	Log       *slog.Logger
+}
+
+// Options tune Open.
+type Options struct {
+	// Idle is how long an unused provider stays warm. The daemon keeps
+	// providers for minutes; one-shot CLI commands stop them on exit.
+	Idle   time.Duration
+	Log    *slog.Logger
+	Stderr io.Writer // provider stderr; nil discards
+}
+
+// Open builds an App from dirs, creating directories and the key as needed.
+func Open(ctx context.Context, dirs paths.Dirs, o Options) (*App, error) {
+	if err := dirs.Ensure(); err != nil {
+		return nil, err
+	}
+	cfg, err := config.Load(dirs.ConfigFile())
+	if err != nil {
+		return nil, err
+	}
+	log := o.Log
+	if log == nil {
+		log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	dsn := cfg.Database
+	if dsn == "" {
+		dsn = dirs.Database()
+	}
+	st, err := store.Open(ctx, dsn)
+	if err != nil {
+		return nil, err
+	}
+	key, err := secrets.LoadKey(dirs.SecretKey())
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	sealer, err := secrets.New(key)
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	a := &App{Dirs: dirs, Config: cfg, Store: st, Log: log}
+	a.Vault = runtime.NewVault(st, sealer)
+	a.Sessions = runtime.NewSessions(a.Vault, st.GetPlugin)
+	a.Sessions.StartReaper(o.Idle)
+	a.Sessions.Observe = func(server string, d time.Duration, failed bool) {
+		metrics.MCPCall.WithLabelValues(server).Observe(d.Seconds())
+		if failed {
+			metrics.MCPErrors.WithLabelValues(server).Inc()
+		}
+	}
+	a.Launcher = runtime.NewLauncher(a.Vault, st.GetPlugin)
+	a.Launcher.Logger = hclog.New(&hclog.LoggerOptions{Name: "provider", Level: hclog.Warn, Output: providerLog(o.Stderr)})
+	a.Pool = runtime.NewPool(a.start, o.Idle)
+	a.Engine = &engine.Engine{Store: st, Providers: a.Pool, Secret: a.Vault.Lookup, Parallelism: cfg.Parallelism, HistoryRuns: cfg.HistoryRuns}
+	a.Runs = runs.New(a.Engine, runs.Limits{Runs: cfg.MaxConcurrentRuns, Nodes: cfg.MaxParallelNodes})
+	a.Installer = &installer.Installer{Dir: dirs.Plugins(), Cache: dirs.Cache}
+	a.Launcher.VersionPath = a.Installer.VersionPath
+	connIdle, _ := time.ParseDuration(cfg.ConnectionIdle)
+	a.Connect = connect.New(func(ctx context.Context, name string) (string, error) {
+		return a.Vault.Lookup(ctx, sshprovider.Name, name)
+	}, connIdle)
+	a.Connect.Observe = func(op string, d time.Duration, failed bool) {
+		metrics.ConnectOp.WithLabelValues(op).Observe(d.Seconds())
+		if failed {
+			metrics.ConnectErrors.WithLabelValues(op).Inc()
+		}
+	}
+	a.Win = wincon.New(func(ctx context.Context, name string) (string, error) {
+		return a.Vault.Lookup(ctx, rdpprovider.Name, name)
+	}, connIdle)
+	a.Win.Observe = a.Connect.Observe
+	a.K8s = k8scon.New(func(ctx context.Context, name string) (string, error) {
+		return a.Vault.Lookup(ctx, k8sprovider.Name, name)
+	})
+	a.K8s.Observe = a.Connect.Observe
+	res := &resolver{a: a, locks: map[string]*sync.Mutex{}, hashes: map[string]hashed{}}
+	a.Engine.Resolve = res.Resolve
+	if tok, err := a.Vault.Get(ctx, "", cfg.GitHubTokenSecret); err == nil {
+		a.Installer.GitHubToken = tok
+	} else if v := os.Getenv("GITHUB_TOKEN"); v != "" {
+		a.Installer.GitHubToken = v
+	}
+	return a, nil
+}
+
+func providerLog(w io.Writer) io.Writer {
+	if w == nil {
+		return io.Discard
+	}
+	return w
+}
+
+// builtin reports whether name is a provider built into mcpd.
+func builtin(name string) bool {
+	return name == mcpprovider.Name || name == sshprovider.Name || name == rdpprovider.Name || name == k8sprovider.Name
+}
+
+// start launches a provider for the pool: a built-in provider, or an
+// installed plugin, wrapped to record metrics.
+func (a *App) start(ctx context.Context, plugin string) (tfplugin.Interface, store.Plugin, error) {
+	if builtin(plugin) {
+		if _, err := a.Store.GetPlugin(ctx, plugin); errors.Is(err, store.ErrNotFound) {
+			var p tfplugin.Interface = mcpprovider.New(a.Sessions)
+			switch plugin {
+			case sshprovider.Name:
+				p = sshprovider.New(a.Connect)
+			case rdpprovider.Name:
+				p = rdpprovider.New(a.Win)
+			case k8sprovider.Name:
+				p = k8sprovider.New(a.K8s)
+			}
+			return metrics.Instrument(plugin, p), store.Plugin{Name: plugin, Kind: store.KindTerraform, Source: "builtin", Enabled: true}, nil
+		}
+	}
+	t := time.Now()
+	p, pl, err := a.Launcher.Start(ctx, plugin)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			err = fmt.Errorf("%w; install it with: mcpd plugin install <owner/repo> --name %s", err, plugin)
+		}
+		return nil, pl, err
+	}
+	metrics.ProviderStarts.WithLabelValues(plugin).Inc()
+	metrics.ProviderStartSeconds.WithLabelValues(plugin).Observe(time.Since(t).Seconds())
+	return metrics.Instrument(plugin, p), pl, nil
+}
+
+// Schema returns a plugin's provider schema, starting it if needed.
+func (a *App) Schema(ctx context.Context, plugin string) (*tfplugin.ProviderSchema, error) {
+	if plugin == mcpprovider.Name {
+		if _, err := a.Store.GetPlugin(ctx, plugin); errors.Is(err, store.ErrNotFound) {
+			return mcpprovider.Schema(), nil
+		}
+	}
+	p, _, err := a.start(ctx, plugin)
+	if err != nil {
+		return nil, err
+	}
+	defer p.Close()
+	return p.Schema(), nil
+}
+
+// Install installs a plugin from source and records it. An existing
+// plugin keeps its settings (env, args, config) across upgrades.
+func (a *App) Install(ctx context.Context, source, kind, name string) (store.Plugin, error) {
+	src, err := installer.ParseSource(source)
+	if err != nil {
+		return store.Plugin{}, err
+	}
+	if name == "" {
+		name = src.GuessName()
+	}
+	if builtinSchema(name) != nil && kind != store.KindMCP {
+		return store.Plugin{}, fmt.Errorf("plugin name %q is a built-in provider; choose another with --name", name)
+	}
+	res, err := a.Installer.Install(ctx, src, kind, name)
+	if err != nil {
+		return store.Plugin{}, err
+	}
+	p, err := a.Store.GetPlugin(ctx, res.Name)
+	if err != nil {
+		p = store.Plugin{Name: res.Name, Enabled: true}
+	}
+	p.Kind, p.Source, p.Version, p.Path, p.URL = res.Kind, res.Source, res.Version, res.Path, ""
+	if err := a.Store.PutPlugin(ctx, p); err != nil {
+		return p, err
+	}
+	keep, _ := a.Store.LockedVersions(ctx, res.Name)
+	_ = a.Installer.Prune(res.Name, append(keep, res.Version)...)
+	a.Reset(p.Name)
+	if p.Kind == store.KindTerraform {
+		// Cache the catalog now, so commands and help never wait for it.
+		if _, err := a.Catalog(ctx, p.Name); err != nil {
+			a.Log.Warn("reading provider schema", "plugin", p.Name, "err", err)
+		}
+	}
+	return a.Store.GetPlugin(ctx, p.Name)
+}
+
+// AddRemote registers a remote MCP server by URL.
+func (a *App) AddRemote(ctx context.Context, name, url, transport string, headers map[string]string) (store.Plugin, error) {
+	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
+		return store.Plugin{}, fmt.Errorf("url %q: want http:// or https://", url)
+	}
+	if transport != "" && transport != "http" && transport != "sse" {
+		return store.Plugin{}, fmt.Errorf("transport %q: want http or sse", transport)
+	}
+	p, err := a.Store.GetPlugin(ctx, name)
+	if err != nil {
+		p = store.Plugin{Name: name, Enabled: true}
+	}
+	p.Kind, p.URL, p.Transport, p.Path, p.Source = store.KindMCP, url, transport, "", url
+	if headers != nil {
+		p.Env = headers
+	}
+	if err := a.Store.PutPlugin(ctx, p); err != nil {
+		return p, err
+	}
+	a.Reset(name)
+	return a.Store.GetPlugin(ctx, name)
+}
+
+// Remove uninstalls a plugin: its record, binaries and scoped secrets.
+func (a *App) Remove(ctx context.Context, name string) error {
+	p, err := a.Store.GetPlugin(ctx, name)
+	if err != nil {
+		return err
+	}
+	if err := a.Store.DeletePlugin(ctx, name); err != nil {
+		return err
+	}
+	_ = a.Store.DeleteCatalogs(ctx, name)
+	a.Reset(name)
+	if p.Path != "" && strings.HasPrefix(p.Path, a.Dirs.Plugins()) {
+		return a.Installer.Remove(name)
+	}
+	return nil
+}
+
+// Reset drops warm sessions and providers of a plugin after a change.
+func (a *App) Reset(name string) {
+	a.Sessions.Reset(name)
+	a.Pool.Forget(name)
+}
+
+// Close stops runs, providers and sessions and closes the database.
+func (a *App) Close() error {
+	a.Runs.Close()
+	a.Pool.Close()
+	a.Sessions.Close()
+	a.Connect.Close()
+	a.Win.Close()
+	a.K8s.Close()
+	return a.Store.Close()
+}

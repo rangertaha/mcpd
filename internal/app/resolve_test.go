@@ -1,0 +1,182 @@
+package app
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	goruntime "runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/rangertaha/mcpd/internal/engine"
+	"github.com/rangertaha/mcpd/internal/installer"
+	"github.com/rangertaha/mcpd/internal/paths"
+	"github.com/rangertaha/mcpd/internal/store"
+)
+
+// fakeRegistry serves the test provider as hashicorp/mcpdtest 1.0.0 and 1.1.0.
+func fakeRegistry(t *testing.T) *atomic.Int32 {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "p")
+	if out, err := exec.Command("go", "build", "-o", bin, "../testprovider").CombinedOutput(); err != nil {
+		t.Fatal(string(out))
+	}
+	raw, _ := os.ReadFile(bin)
+	zips := map[string][]byte{}
+	for _, v := range []string{"1.0.0", "1.1.0"} {
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		w, _ := zw.CreateHeader(&zip.FileHeader{Name: "terraform-provider-mcpdtest_v" + v, Method: zip.Store})
+		w.Write(raw)
+		zw.Close()
+		zips[v] = buf.Bytes()
+	}
+	var downloads atomic.Int32
+	plat := fmt.Sprintf(`{"os":%q,"arch":%q}`, goruntime.GOOS, goruntime.GOARCH)
+	var srv *httptest.Server
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/providers/hashicorp/mcpdtest/versions", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"versions":[{"version":"1.0.0","protocols":["6.0"],"platforms":[%s]},{"version":"1.1.0","protocols":["6.0"],"platforms":[%s]}]}`, plat, plat)
+	})
+	mux.HandleFunc("/v1/providers/hashicorp/mcpdtest/", func(w http.ResponseWriter, r *http.Request) {
+		v := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/providers/hashicorp/mcpdtest/"), "/")[0]
+		h := sha256.Sum256(zips[v])
+		json.NewEncoder(w).Encode(map[string]string{"filename": "p_" + v + ".zip", "download_url": srv.URL + "/dl/" + v, "shasum": hex.EncodeToString(h[:])})
+	})
+	mux.HandleFunc("/dl/", func(w http.ResponseWriter, r *http.Request) {
+		downloads.Add(1)
+		w.Write(zips[strings.TrimPrefix(r.URL.Path, "/dl/")])
+	})
+	srv = httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	old := installer.RegistryBase
+	installer.RegistryBase = func(string) string { return srv.URL + "/v1/providers" }
+	t.Cleanup(func() { installer.RegistryBase = old })
+	return &downloads
+}
+
+func open(t *testing.T) *App {
+	t.Helper()
+	base := t.TempDir()
+	t.Setenv("MCPD_SECRET_KEY", "")
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	a, err := Open(context.Background(), paths.Dirs{Config: filepath.Join(base, "c"), State: filepath.Join(base, "s"),
+		Cache: filepath.Join(base, "k"), Runtime: filepath.Join(base, "r")}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Close() })
+	return a
+}
+
+func plan(t *testing.T, a *App, name, dir, decl string) {
+	t.Helper()
+	spec := fmt.Sprintf(`{%s"resources":{"f":{"type":"mcpdtest_file","config":{"filename":%q,"content":"x"}}}}`, decl, filepath.Join(dir, name))
+	if _, err := a.Store.GetPlan(context.Background(), name); err == nil {
+		if err := a.Store.UpdatePlan(context.Background(), store.Plan{Name: name, Spec: spec}); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if err := a.Store.CreatePlan(context.Background(), store.Plan{Name: name, Spec: spec}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func apply(t *testing.T, a *App, name string) *engine.Report {
+	t.Helper()
+	rep, err := a.Runs.Run(context.Background(), name, engine.Options{Action: "apply"}, true)
+	if err != nil || rep.Status != "ok" {
+		t.Fatalf("%s: %v %+v", name, err, rep)
+	}
+	return rep
+}
+
+func TestRegistryAutoInstallAndLock(t *testing.T) {
+	downloads := fakeRegistry(t)
+	a := open(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	// Undeclared provider: installed from hashicorp/<name>, newest version, locked.
+	plan(t, a, "p1", dir, "")
+	apply(t, a, "p1")
+	l, err := a.Store.GetLock(ctx, "p1", "mcpdtest")
+	if err != nil || l.Version != "v1.1.0" || l.Source != "registry.terraform.io/hashicorp/mcpdtest" || len(l.Hashes[a.Installer.Platform()]) != 64 {
+		t.Fatalf("lock %+v %v", l, err)
+	}
+
+	// Declared with a constraint the installed version does not meet: a
+	// second version is installed side by side and locked for p2 only.
+	plan(t, a, "p2", dir, `"providers":{"mcpdtest":{"source":"hashicorp/mcpdtest","version":"~> 1.0.0"}},`)
+	apply(t, a, "p2")
+	if l, _ := a.Store.GetLock(ctx, "p2", "mcpdtest"); l.Version != "v1.0.0" {
+		t.Fatalf("p2 lock %+v", l)
+	}
+	if l, _ := a.Store.GetLock(ctx, "p1", "mcpdtest"); l.Version != "v1.1.0" {
+		t.Fatalf("p1 lock changed: %+v", l)
+	}
+	n := downloads.Load()
+
+	// Re-runs use the locks: no downloads.
+	apply(t, a, "p1")
+	apply(t, a, "p2")
+	if downloads.Load() != n {
+		t.Fatal("re-run downloaded again")
+	}
+
+	// Pruning on install keeps locked versions.
+	if _, err := a.Install(ctx, "tf:hashicorp/mcpdtest@1.1.0", "", "mcpdtest"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Installer.VersionPath("mcpdtest", "v1.0.0"); err != nil {
+		t.Fatal("locked version pruned")
+	}
+
+	// A tampered binary is refused.
+	path, _ := a.Installer.VersionPath("mcpdtest", "v1.0.0")
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.Write([]byte("tamper"))
+	f.Close()
+	a.Pool.ForgetAll()
+	rep, _ := a.Runs.Run(ctx, "p2", engine.Options{Action: "apply"}, true)
+	if rep == nil || rep.Status == "ok" || !strings.Contains(strings.Join(rep.Errors, " ")+fmt.Sprint(rep.Nodes), "does not match the plan's lock") {
+		t.Fatalf("tampered binary accepted: %+v", rep)
+	}
+
+	// Unlocking re-resolves.
+	if err := a.Store.DeleteLocks(ctx, "p2", ""); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(path)
+	apply(t, a, "p2")
+
+	// A different source under the same local name is refused.
+	plan(t, a, "p3", dir, `"providers":{"mcpdtest":{"source":"other/mcpdtest"}},`)
+	rep, _ = a.Runs.Run(ctx, "p3", engine.Options{Action: "plan"}, true)
+	if rep == nil || !strings.Contains(fmt.Sprint(rep), "the plan wants registry.terraform.io/other/mcpdtest") {
+		t.Fatalf("source clash: %+v", rep)
+	}
+}
+
+func TestAutoInstallOff(t *testing.T) {
+	fakeRegistry(t)
+	a := open(t)
+	off := false
+	a.Config.AutoInstall = &off
+	plan(t, a, "p", t.TempDir(), "")
+	rep, _ := a.Runs.Run(context.Background(), "p", engine.Options{Action: "plan"}, true)
+	if rep == nil || !strings.Contains(fmt.Sprint(rep), "auto_install is off") {
+		t.Fatalf("%+v", rep)
+	}
+}
