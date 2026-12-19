@@ -144,3 +144,29 @@ func TestNoQueueCancelAndLookup(t *testing.T) {
 		t.Fatal("submit after close")
 	}
 }
+
+// A job queued behind another run of its plan stops at once when
+// cancelled, instead of waiting for that run to end.
+func TestCancelQueuedBehindSamePlan(t *testing.T) {
+	f := &fakeExec{running: map[string]int{}, delay: 5 * time.Second}
+	m := New(f, Limits{Runs: 4})
+	defer m.Close()
+	j1, _ := m.Submit("a", engine.Options{Action: "apply"}, true)
+	for i := 0; i < 200; i++ {
+		if s, _, _ := m.Get(j1.ID); s.State == Running {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	j2, _ := m.Submit("a", engine.Options{Action: "apply"}, true)
+	time.Sleep(20 * time.Millisecond)
+	if err := m.Cancel(j2.ID); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, err := m.Wait(ctx, j2.ID); !errors.Is(err, context.Canceled) {
+		t.Fatalf("queued job still waiting: %v", err)
+	}
+	_ = m.Cancel(j1.ID)
+}

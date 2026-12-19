@@ -53,7 +53,7 @@ type Manager struct {
 	mu     sync.Mutex
 	jobs   map[string]*Job
 	byRun  map[int64]*Job
-	plans  map[string]*sync.Mutex
+	plans  map[string]chan struct{} // one slot per plan: serializes its runs
 	seq    int64
 	closed bool
 	wg     sync.WaitGroup
@@ -78,7 +78,7 @@ func New(exec Executor, l Limits) *Manager {
 		l.Keep = time.Hour
 	}
 	return &Manager{exec: exec, runs: make(chan struct{}, l.Runs), slots: make(chan struct{}, l.Nodes), keep: l.Keep,
-		jobs: map[string]*Job{}, byRun: map[int64]*Job{}, plans: map[string]*sync.Mutex{}}
+		jobs: map[string]*Job{}, byRun: map[int64]*Job{}, plans: map[string]chan struct{}{}}
 }
 
 // ErrBusy is returned when a plan already has a job and queueing is off.
@@ -107,7 +107,7 @@ func (m *Manager) Submit(plan string, o engine.Options, queue bool) (Job, error)
 	m.jobs[j.ID] = j
 	pl, ok := m.plans[plan]
 	if !ok {
-		pl = &sync.Mutex{}
+		pl = make(chan struct{}, 1)
 		m.plans[plan] = pl
 	}
 	m.wg.Add(1)
@@ -126,9 +126,15 @@ func (m *Manager) Submit(plan string, o engine.Options, queue bool) (Job, error)
 			}
 			m.mu.Unlock()
 		}
-		// Runs of one plan go in submission order.
-		pl.Lock()
-		defer pl.Unlock()
+		// Runs of one plan go in submission order; a queued job that is
+		// cancelled stops waiting at once.
+		select {
+		case pl <- struct{}{}:
+		case <-ctx.Done():
+			finish(nil, ctx.Err())
+			return
+		}
+		defer func() { <-pl }()
 		select {
 		case m.runs <- struct{}{}:
 		case <-ctx.Done():
