@@ -414,6 +414,7 @@ func describeSet(s store.ForwardSet) string {
 }
 
 func forwardCmd(g *globals) *cli.Command {
+	var fwdDelYes bool
 	dyn := func() cli.Flag {
 		return &cli.StringSliceFlag{Name: "dynamic", Aliases: []string{"D"}, Usage: "SOCKS5 proxy on [BIND:]PORT (repeat)"}
 	}
@@ -573,8 +574,17 @@ forces the host.`,
 			},
 			{
 				Name: "delete", Usage: "Delete saved forwards", ArgsUsage: "NAME...",
+				Flags: []cli.Flag{yesFlag(&fwdDelYes)},
 				Action: run(between(1, 100), func(ctx context.Context, cmd *cli.Command, args []string) error {
 					return g.with(ctx, func(ctx context.Context, a *app.App) error {
+						for _, n := range args {
+							if _, err := a.Store.GetForwardSet(ctx, n); err != nil {
+								return err
+							}
+						}
+						if err := g.sure(fwdDelYes, fmt.Sprintf("Delete saved forwards %s?", strings.Join(args, ", "))); err != nil {
+							return err
+						}
 						for _, n := range args {
 							if err := a.Store.DeleteForwardSet(ctx, n); err != nil {
 								return err

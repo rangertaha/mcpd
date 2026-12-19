@@ -14,6 +14,7 @@ import (
 
 	"github.com/zclconf/go-cty/cty"
 
+	"github.com/rangertaha/mcpd/internal/runtime"
 	"github.com/rangertaha/mcpd/internal/store"
 	"github.com/rangertaha/mcpd/internal/tfplugin"
 )
@@ -608,8 +609,8 @@ func (r *runState) remember(v cty.Value, in func(cty.Path) bool) {
 }
 
 // minSecret is the shortest value scrubbed: shorter ones would blank out
-// ordinary words.
-const minSecret = 4
+// ordinary words. Storing a shorter secret is refused.
+const minSecret = runtime.MinSecretLen
 
 // maxRecorded caps one error or output text kept in history and reports.
 const maxRecorded = 64 << 10

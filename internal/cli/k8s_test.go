@@ -9,9 +9,9 @@ import (
 
 func TestKubernetesCLI(t *testing.T) {
 	e := newEnv(t)
-	k := k8stest.Start(t, "tok")
+	k := k8stest.Start(t, "tok-value")
 	k.AddPod("web", "api-0", map[string]string{"app": "api"}, true)
-	e.ok("tok\n", "s", "set", "k8s/tok")
+	e.ok("tok-value\n", "s", "set", "k8s/tok")
 	e.ok("", "p", "k8s", "cluster", "create", "--ref", "prod", "--server", k.URL, "--token-secret", "tok", "--namespace", "web")
 
 	out := e.ok("", "p", "k8s", "cluster", "get", "--ref", "prod")

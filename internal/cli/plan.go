@@ -164,7 +164,7 @@ func planCmd(g *globals) *cli.Command {
 		}),
 	}
 
-	var force bool
+	var force, delYes bool
 	del := &cli.Command{
 		Name:      "delete",
 		ArgsUsage: "NAME",
@@ -180,6 +180,16 @@ func planCmd(g *globals) *cli.Command {
 						return fmt.Errorf("plan %s is used as a module by %s: delete or change those first, or --force", args[0], strings.Join(users, ", "))
 					}
 				}
+				if _, err := a.Store.GetPlan(ctx, args[0]); err != nil {
+					return err
+				}
+				prompt := fmt.Sprintf("Delete plan %s?", args[0])
+				if force {
+					prompt = fmt.Sprintf("Delete plan %s and forget the resources it manages (they are not destroyed)?", args[0])
+				}
+				if err := g.sure(delYes, prompt); err != nil {
+					return err
+				}
 				n, err := a.Store.DeleteUnmanagedPlan(ctx, args[0], force)
 				if errors.Is(err, store.ErrPlanManages) {
 					return fmt.Errorf("plan %s still manages %d resources: run 'mcpd plan destroy %s' first, or --force", args[0], n, args[0])
@@ -191,7 +201,7 @@ func planCmd(g *globals) *cli.Command {
 			})
 		}),
 	}
-	del.Flags = append(del.Flags, &cli.BoolFlag{Name: "force", Usage: "delete even if resources are managed (they are forgotten, not destroyed)", Destination: &force})
+	del.Flags = append(del.Flags, &cli.BoolFlag{Name: "force", Usage: "delete even if resources are managed (they are forgotten, not destroyed)", Destination: &force}, yesFlag(&delYes))
 
 	var forceUnlock bool
 	unlock := &cli.Command{
@@ -368,6 +378,9 @@ func (g *globals) previewRun(ctx context.Context, a *app.App, name string, o eng
 		}
 		return expect, nil, nil
 	case engine.ActionDestroy:
+		if _, err := a.Store.GetPlan(ctx, name); err != nil {
+			return nil, nil, err
+		}
 		res, err := a.Store.Resources(ctx, name)
 		if err != nil {
 			return nil, nil, err
@@ -395,6 +408,20 @@ func (g *globals) previewRun(ctx context.Context, a *app.App, name string, o eng
 // errNotConfirmed ends a command whose question was not answered yes:
 // nothing changed, and the exit status says so.
 var errNotConfirmed = errors.New("not confirmed: nothing was changed (pass --yes to skip the question)")
+
+// sure asks before something that cannot be undone, unless yes (--yes)
+// was given; without a terminal to answer it is refused.
+func (g *globals) sure(yes bool, prompt string) error {
+	if yes || g.confirm(prompt) {
+		return nil
+	}
+	return g.declined()
+}
+
+// yesFlag is --yes/-y for a command that asks before deleting.
+func yesFlag(dst *bool) cli.Flag {
+	return &cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "do not ask for confirmation", Destination: dst}
+}
 
 // declined is the error for a question not answered yes: the interrupt,
 // if that is why, so the command reports it as one.

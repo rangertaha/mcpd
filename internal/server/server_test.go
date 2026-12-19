@@ -100,7 +100,7 @@ func startWith(t *testing.T, a *app.App) *client {
 }
 
 func TestAgentWorkflow(t *testing.T) {
-	c, _ := start(t)
+	c, a := start(t)
 	dir := t.TempDir()
 
 	// Install the test provider from a local path.
@@ -108,7 +108,12 @@ func TestAgentWorkflow(t *testing.T) {
 	if p["name"] != "mcpdtest" || p["kind"] != "terraform" {
 		t.Fatalf("install %v", p)
 	}
-	c.ok("secret_set", map[string]any{"name": "mcpdtest/prefix", "value": "> "})
+	// Shorter than the scrubbing floor (so not redacted from the outputs
+	// checked below), hence stored directly, as an agent would, rather
+	// than through secret_set.
+	if err := a.Vault.SetBy(context.Background(), "mcpdtest", "prefix", "> ", "", true); err != nil {
+		t.Fatal(err)
+	}
 	c.ok("context_set", map[string]any{"scope": "site", "key": "msg", "value": map[string]any{"text": "hi"}})
 	c.ok("plugin_configure", map[string]any{"name": "mcpdtest", "config": map[string]any{"prefix": "${secret.prefix}"}})
 

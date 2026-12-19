@@ -95,7 +95,7 @@ func TestResourceFileChecked(t *testing.T) {
 		}
 	}
 	// A secret reference is fine.
-	e.ok("s3\n", "s", "set", "mcpdtest/pw")
+	e.ok("s3cret\n", "s", "set", "mcpdtest/pw")
 	j := filepath.Join(dir, "ok.json")
 	_ = os.WriteFile(j, []byte(`{"password": "${secret.pw}"}`), 0o600)
 	e.ok("", "p", "mcpdtest", "file", "create", "--name", "a", "--filename", f, "--content", "x", "-f", j, "--yes")

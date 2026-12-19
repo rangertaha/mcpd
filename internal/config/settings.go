@@ -127,7 +127,40 @@ func Set(path, key, value string) error {
 	if err != nil {
 		return err
 	}
+	if other, ok := listeners[key]; ok && value != "" {
+		cfg, err := Load(path)
+		if err != nil {
+			return err
+		}
+		cur := map[string]string{"listen": cfg.Listen, "metrics_listen": cfg.MetricsListen}[other]
+		if sameListener(value, cur) {
+			return fmt.Errorf("%s: %s is already %s's address; the daemon could not listen on both", key, value, other)
+		}
+	}
 	return edit(path, func(b *hclwrite.Body) { b.SetAttributeValue(key, v) })
+}
+
+// listeners pairs the two TCP address settings, which must differ.
+var listeners = map[string]string{"listen": "metrics_listen", "metrics_listen": "listen"}
+
+// sameListener reports whether listening on a and on b would conflict:
+// the same port, on the same host or on all interfaces.
+func sameListener(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	ha, pa, errA := net.SplitHostPort(a)
+	hb, pb, errB := net.SplitHostPort(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	na, errA := net.LookupPort("tcp", pa)
+	nb, errB := net.LookupPort("tcp", pb)
+	if errA != nil || errB != nil || na != nb {
+		return false
+	}
+	any := func(h string) bool { return h == "" || h == "0.0.0.0" || h == "::" }
+	return ha == hb || any(ha) || any(hb)
 }
 
 // Unset returns key to its default.

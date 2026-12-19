@@ -58,6 +58,20 @@ func (v *Vault) SetBy(ctx context.Context, scope, name, value, description strin
 	return v.st.PutSecretBy(ctx, scope, name, box, description, byAgent)
 }
 
+// MinSecretLen is the shortest secret value mcpd scrubs from output:
+// shorter ones would blank out ordinary words.
+const MinSecretLen = 4
+
+// CheckValue refuses a secret value too short to be scrubbed from
+// errors, history and run reports. People and agents storing secrets
+// call it; values set by mcpd itself are not checked.
+func CheckValue(value string) error {
+	if len(value) < MinSecretLen {
+		return fmt.Errorf("secret values shorter than %d characters can't be scrubbed from output, so they are refused", MinSecretLen)
+	}
+	return nil
+}
+
 // Seal seals value for the secret scope/name without storing it.
 func (v *Vault) Seal(scope, name, value string) ([]byte, error) {
 	return v.s.Seal(scope, name, []byte(value))

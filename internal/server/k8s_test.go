@@ -12,10 +12,10 @@ import (
 
 func TestAgentKubernetes(t *testing.T) {
 	c, a := start(t)
-	k := k8stest.Start(t, "tok")
+	k := k8stest.Start(t, "tok-value")
 	k.AddPod("web", "api-0", map[string]string{"app": "api"}, true)
 	k.AddPod("web", "api-1", map[string]string{"app": "api"}, false)
-	c.ok("secret_set", map[string]any{"name": "k8s/tok", "value": "tok"})
+	c.ok("secret_set", map[string]any{"name": "k8s/tok", "value": "tok-value"})
 	c.ok("resource_create", map[string]any{"provider": "k8s", "type": "cluster", "name": "prod",
 		"attributes": map[string]any{"server": k.URL, "token_secret": "tok", "namespace": "web"}})
 
