@@ -390,6 +390,15 @@ func (h *handlers) register(s *mcp.Server) {
 		})
 	tool(s, "plan_delete", "Delete a plan and its history. Refuses while it manages resources unless force is set; run action destroy first to remove them.", destructive,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in planDeleteIn) (any, error) {
+			if !in.Force {
+				users, err := a.Engine.ModuleUsers(ctx, in.Name)
+				if err != nil {
+					return nil, err
+				}
+				if len(users) > 0 {
+					return nil, fmt.Errorf("plan %s is used as a module by %s: their objects could not be planned without it; set force to delete it anyway", in.Name, strings.Join(users, ", "))
+				}
+			}
 			managed, err := a.Store.DeleteUnmanagedPlan(ctx, in.Name, in.Force)
 			if errors.Is(err, store.ErrPlanManages) {
 				return nil, fmt.Errorf("plan %s still manages %d resources; run plan_run with action destroy first, or set force to forget them", in.Name, managed)

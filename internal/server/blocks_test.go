@@ -88,8 +88,12 @@ func TestBuildingBlocksAndPrompts(t *testing.T) {
 		t.Fatalf("module state %v", st)
 	}
 
-	// Deleting the block's plan removes its prompts.
-	c.ok("plan_delete", map[string]any{"name": "file"})
+	// Deleting the block's plan removes its prompts. site still uses it
+	// as a module, so the delete needs force.
+	if res, isErr := c.call("plan_delete", map[string]any{"name": "file"}); !isErr || !strings.Contains(res, "site") {
+		t.Fatalf("used module deleted without force: %s", res)
+	}
+	c.ok("plan_delete", map[string]any{"name": "file", "force": true})
 	list, _ = c.cs.ListPrompts(ctx, nil)
 	for _, p := range list.Prompts {
 		if strings.HasPrefix(p.Name, "file") {

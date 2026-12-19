@@ -139,7 +139,16 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 	if err != nil {
 		return nil, err
 	}
-	if spec, err = Expand(ctx, spec, e.loader()); err != nil {
+	var fallback string
+	if expanded, err := Expand(ctx, spec, e.loader()); err == nil {
+		spec = expanded
+	} else if o.Action == ActionDestroy {
+		// Destroy needs only state (each object's provider declaration is
+		// recorded): a module plan deleted or changed since must not
+		// strand the objects made from it.
+		fallback = fmt.Sprintf("modules could not be expanded (%v); destroying from state", err)
+		spec = &Spec{Providers: spec.Providers, Inputs: spec.Inputs}
+	} else {
 		return nil, err
 	}
 	for _, c := range spec.Context {
@@ -216,6 +225,9 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		refreshFirst: !o.NoRefresh, expect: o.Expect,
 	}
 	defer r.releaseProviders()
+	if fallback != "" {
+		r.logf("%s", fallback)
+	}
 
 	switch o.Action {
 	case ActionPlan, ActionApply:
@@ -259,7 +271,7 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		_ = e.Store.SetPlanStatus(dbctx, name, store.StatusDestroyed)
 		// Nothing is left: outputs of the destroyed objects are stale.
 		if err := e.Store.SetPlanOutputs(dbctx, name, map[string]any{}); err != nil {
-			r.errorf("clear outputs: %v", err)
+			rep.Errors = append(rep.Errors, "clear outputs: "+err.Error()) // the report is built already
 		}
 	case (o.Action == ActionApply || o.Action == ActionDestroy) && rep.Status != StatusOK:
 		_ = e.Store.SetPlanStatus(dbctx, name, store.StatusFailed)
@@ -731,4 +743,29 @@ func (r *runState) decl(key string) string {
 	}
 	b, _ := json.Marshal(p)
 	return string(b)
+}
+
+// ModuleUsers lists the saved plans that use plan name as a module.
+func (e *Engine) ModuleUsers(ctx context.Context, name string) ([]string, error) {
+	plans, err := e.Store.SearchPlans(ctx, "", "")
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, p := range plans {
+		if p.Name == name {
+			continue
+		}
+		spec, err := Parse([]byte(p.Spec))
+		if err != nil {
+			continue
+		}
+		for _, m := range spec.Modules {
+			if m != nil && m.Plan == name {
+				out = append(out, p.Name)
+				break
+			}
+		}
+	}
+	return out, nil
 }

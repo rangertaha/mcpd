@@ -280,3 +280,35 @@ func TestImportIntoModule(t *testing.T) {
 		t.Fatalf("imported object not managed: %v %+v", err, rep)
 	}
 }
+
+// A parent's objects made from a module can still be destroyed after the
+// module plan is deleted: destroy works from state.
+func TestDestroyAfterModuleDeleted(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	f := filepath.Join(t.TempDir(), "f")
+	put(t, st, "child", `{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "`+f+`", "content": "x"}}}}`)
+	put(t, st, "parent", `{"modules": {"m": {"plan": "child"}}}`)
+	if rep, err := e.Execute(ctx, "parent", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	if users, err := e.ModuleUsers(ctx, "child"); err != nil || len(users) != 1 || users[0] != "parent" {
+		t.Fatalf("module users: %v %v", users, err)
+	}
+	if err := st.DeletePlan(ctx, "child"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute(ctx, "parent", Options{Action: ActionPlan}); err == nil {
+		t.Fatal("plan without its module worked")
+	}
+	rep, err := e.Execute(ctx, "parent", Options{Action: ActionDestroy})
+	if err != nil || rep.Status != StatusOK {
+		t.Fatalf("destroy without the module: %v %+v", err, rep)
+	}
+	if _, err := os.Stat(f); err == nil {
+		t.Fatal("object not destroyed")
+	}
+	if res, _ := st.Resources(ctx, "parent"); len(res) != 0 {
+		t.Fatalf("state left: %+v", res)
+	}
+}

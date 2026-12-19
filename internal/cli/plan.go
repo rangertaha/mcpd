@@ -171,6 +171,15 @@ func planCmd(g *globals) *cli.Command {
 		Usage:     "Delete a plan (destroy its resources first, or --force to forget them)",
 		Action: run(exact(1), func(ctx context.Context, cmd *cli.Command, args []string) error {
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
+				if !force {
+					users, err := a.Engine.ModuleUsers(ctx, args[0])
+					if err != nil {
+						return err
+					}
+					if len(users) > 0 {
+						return fmt.Errorf("plan %s is used as a module by %s: delete or change those first, or --force", args[0], strings.Join(users, ", "))
+					}
+				}
 				n, err := a.Store.DeleteUnmanagedPlan(ctx, args[0], force)
 				if errors.Is(err, store.ErrPlanManages) {
 					return fmt.Errorf("plan %s still manages %d resources: run 'mcpd plan destroy %s' first, or --force", args[0], n, args[0])

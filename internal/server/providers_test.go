@@ -285,3 +285,14 @@ func TestAgentDeleteGoneResource(t *testing.T) {
 		t.Fatalf("second delete: %s", res)
 	}
 }
+
+// A plan another plan uses as a module is not deleted without force.
+func TestAgentDeleteUsedModule(t *testing.T) {
+	c, _ := start(t)
+	c.ok("plan_create", map[string]any{"name": "child", "spec": map[string]any{"outputs": map[string]any{"x": map[string]any{"value": "1"}}}})
+	c.ok("plan_create", map[string]any{"name": "parent", "spec": map[string]any{"modules": map[string]any{"m": map[string]any{"plan": "child"}}}})
+	if res, isErr := c.call("plan_delete", map[string]any{"name": "child"}); !isErr || !strings.Contains(res, "parent") {
+		t.Fatalf("used module deleted: %s", res)
+	}
+	c.ok("plan_delete", map[string]any{"name": "child", "force": true})
+}
