@@ -252,7 +252,7 @@ func (h *handlers) registerProviders(s *mcp.Server) {
 		}
 	}
 	tool(s, "resource_create", "Create a resource of any provider type in one call: mcpd plans and applies it and records its state. dry_run shows the plan only.", write, change("create"))
-	tool(s, "resource_update", "Change a managed resource's attributes; others keep their values. Refuses a replacement unless allow_replace. dry_run shows the plan only.", write, change("update"))
+	tool(s, "resource_update", "Change a managed resource's attributes; others keep their values. Refuses a replacement unless allow_replace. dry_run shows the plan only.", destructive, change("update"))
 	tool(s, "resource_protect", "Protect a managed resource: deletes and replacements are refused until a person lifts it. Agents cannot unprotect.", write,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in resIn) (any, error) {
 			_, t, err := h.typeOf(ctx, in.Provider, in.Type)

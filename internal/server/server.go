@@ -81,12 +81,24 @@ var errReadOnly = errors.New("mcpd is in read-only mode (setting read_only): thi
 // name twice silently replaces the first tool, so it is a bug.
 var toolNames sync.Map // *mcp.Server -> *sync.Map of names
 
+// openWorld lists the tools that reach outside mcpd: providers, hosts,
+// pods, MCP servers or the network. The rest work on mcpd's own state.
+var openWorld = map[string]bool{
+	"shell_exec": true, "shell_open": true, "pod_list": true,
+	"file_read": true, "file_write": true, "file_copy": true,
+	"provider_test": true, "resource_get": true, "resource_create": true,
+	"resource_update": true, "resource_delete": true, "resource_import": true,
+	"data_read": true, "plan_run": true, "plan_import": true,
+	"plugin_install": true, "plugin_add_remote": true, "plugin_schema": true,
+	"server_tools": true, "server_call": true,
+}
+
 func tool[In any](s *mcp.Server, name, desc string, k kind, fn func(context.Context, *mcp.CallToolRequest, In) (any, error)) {
 	names, _ := toolNames.LoadOrStore(s, &sync.Map{})
 	if _, dup := names.(*sync.Map).LoadOrStore(name, true); dup {
 		panic("mcpd: tool " + name + " registered twice")
 	}
-	ann := &mcp.ToolAnnotations{ReadOnlyHint: k == readOnly, IdempotentHint: k == readOnly, OpenWorldHint: bptr(false)}
+	ann := &mcp.ToolAnnotations{ReadOnlyHint: k == readOnly, IdempotentHint: k == readOnly, OpenWorldHint: bptr(openWorld[name])}
 	if k != readOnly {
 		ann.DestructiveHint = bptr(k == destructive)
 	}
@@ -598,7 +610,7 @@ func (h *handlers) register(s *mcp.Server) {
 			}
 			return pluginSummary(p), nil
 		})
-	tool(s, "plugin_configure", "Change a plugin's stored provider config, env (secret:NAME values allowed), args or enabled flag.", write,
+	tool(s, "plugin_configure", "Change a plugin's stored provider config, env (secret:NAME values allowed), args or enabled flag.", destructive,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in pluginConfigureIn) (any, error) {
 			p, err := a.Store.GetPlugin(ctx, in.Name)
 			if err != nil {
@@ -671,7 +683,7 @@ func (h *handlers) register(s *mcp.Server) {
 			}
 			return out, nil
 		})
-	tool(s, "server_call", "Call a tool on an installed MCP server directly, outside any plan. For calls that should be recorded in state, use a plan with resource mcp_call.", write,
+	tool(s, "server_call", "Call a tool on an installed MCP server directly, outside any plan. For calls that should be recorded in state, use a plan with resource mcp_call.", destructive,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in serverCallIn) (any, error) {
 			res, err := a.Sessions.Call(ctx, in.Server, in.Tool, in.Arguments)
 			if err != nil {
@@ -685,7 +697,7 @@ func (h *handlers) register(s *mcp.Server) {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in secretListIn) (any, error) {
 			return a.Vault.List(ctx, in.Scope, in.All)
 		})
-	tool(s, "secret_set", "Store a secret, encrypted at rest. Name it plugin/name to scope it to one plugin. Reference it in plans as ${secret.name}.", write,
+	tool(s, "secret_set", "Store a secret, encrypted at rest. Name it plugin/name to scope it to one plugin. Reference it in plans as ${secret.name}.", destructive,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in secretSetIn) (any, error) {
 			scope, name, err := runtime.SplitName(in.Name)
 			if err != nil {
