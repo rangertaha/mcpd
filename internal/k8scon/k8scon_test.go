@@ -254,6 +254,18 @@ func TestResolveExecFiles(t *testing.T) {
 	if last := strings.Join(wexecs[len(wexecs)-2], " "); !strings.Contains(last, "umask 077") || !strings.Contains(last, "set -eC") || !strings.Contains(last, "trap") {
 		t.Fatalf("write script: %s", last)
 	}
+	// A directory, or a link to one, is not written into.
+	sub := filepath.Join(dir, "sub")
+	os.Mkdir(sub, 0o755)
+	os.Symlink(sub, filepath.Join(dir, "link"))
+	for _, target := range []string{sub, filepath.Join(dir, "link")} {
+		if err := m.WriteFile(ctx, tgt, pod, target, []byte("x"), 0o600); err == nil || !strings.Contains(err.Error(), "directory") {
+			t.Fatalf("write onto %s: %v", target, err)
+		}
+	}
+	if e, _ := os.ReadDir(sub); len(e) != 0 {
+		t.Fatalf("written into the directory: %v", e)
+	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "*.mcpd-*")); len(left) != 0 {
 		t.Fatalf("temp files left: %v", left)
 	}

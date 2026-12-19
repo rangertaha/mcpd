@@ -236,7 +236,10 @@ func (m *Manager) WriteFile(ctx context.Context, t Target, ref PodRef, path stri
 	// umask 077: the temp file is never readable by others, even before
 	// chmod. noclobber (-C): a file or link already at the temp name is
 	// not written through. The trap removes the temp file on failure.
-	script := fmt.Sprintf("set -eC; umask 077; t=%s.mcpd-$$; trap 'rm -f \"$t\"' EXIT; cat > \"$t\"; chmod %o \"$t\"; mv -f \"$t\" %s; trap - EXIT", q, mode, q)
+	// mv onto a directory (or a link to one) would move the file into it
+	// and succeed: refuse that first.
+	script := fmt.Sprintf("set -eC; if [ -d %s ]; then echo 'is a directory' >&2; exit 1; fi; "+
+		"umask 077; t=%s.mcpd-$$; trap 'rm -f \"$t\"' EXIT; cat > \"$t\"; chmod %o \"$t\"; mv -f \"$t\" %s; trap - EXIT", q, q, mode, q)
 	var errb capped
 	errb.n = 4096
 	code, err := c.exec(ctx, res, ExecRequest{Command: []string{"/bin/sh", "-c", script}, Stdin: bytes.NewReader(data), Stderr: &errb})
