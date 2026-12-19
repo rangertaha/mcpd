@@ -16,3 +16,13 @@ PLAN.md
 
 # Local env
 .env
+
+# Eval results, fixture caches, binaries, keys
+eval/results/
+fixtures-cache/
+/mcpd
+*.test
+*.out
+*.key
+*.pem
+*.p12

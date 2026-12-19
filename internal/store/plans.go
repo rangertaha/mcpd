@@ -1,0 +1,297 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// Plan statuses.
+const (
+	StatusDraft     = "draft"
+	StatusApplied   = "applied"
+	StatusFailed    = "failed"
+	StatusDestroyed = "destroyed"
+)
+
+// Plan is a stored plan. Spec is the plan document as JSON; Outputs holds
+// the values its outputs evaluated to on the last apply.
+type Plan struct {
+	Name        string         `json:"name" gorm:"primaryKey"`
+	Description string         `json:"description,omitempty"`
+	Spec        string         `json:"spec" gorm:"not null"`
+	Status      string         `json:"status" gorm:"not null;default:draft;index"`
+	Outputs     map[string]any `json:"outputs,omitempty" gorm:"serializer:json"`
+	LockedBy    int64          `json:"locked_by,omitempty" gorm:"not null;default:0"`
+	CreatedAt   time.Time      `json:"created_at"`
+	UpdatedAt   time.Time      `json:"updated_at"`
+}
+
+// Node kinds recorded in the resources table.
+const (
+	NodeResource = "resource" // a managed Terraform resource
+	NodeData     = "data"     // the last result of a data source
+)
+
+// Resource is the recorded state of one plan node: a managed resource,
+// or the last result of a data source. State is the raw
+// value (JSON, as Terraform stores it); View is the same value with
+// sensitive attributes redacted, safe to hand to agents without asking
+// the provider again.
+type Resource struct {
+	Plan          string   `json:"plan" gorm:"primaryKey"`
+	Address       string   `json:"address" gorm:"primaryKey"` // resource.NAME or data.NAME
+	Kind          string   `json:"kind" gorm:"not null;default:resource"`
+	Plugin        string   `json:"plugin" gorm:"not null"`
+	Type          string   `json:"type" gorm:"not null;index:resources_type"` // resource or data source type
+	SchemaVersion int64    `json:"schema_version"`
+	State         string   `json:"-" gorm:"not null"`
+	View          string   `json:"view" gorm:"not null;default:'null'"`
+	Private       []byte   `json:"-"`
+	DependsOn     []string `json:"depends_on,omitempty" gorm:"serializer:json"`
+	// Tainted marks an object whose create failed part way: the next
+	// apply replaces it.
+	Tainted bool `json:"tainted,omitempty"`
+	// Protected refuses deleting or replacing the object, until it is
+	// unprotected.
+	Protected bool      `json:"protected,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// Run records one execution of a plan.
+type Run struct {
+	ID         int64     `json:"id" gorm:"primaryKey"`
+	Plan       string    `json:"plan" gorm:"not null;index"`
+	Action     string    `json:"action" gorm:"not null"`
+	Status     string    `json:"status" gorm:"not null"`
+	Summary    string    `json:"summary,omitempty"`
+	Log        string    `json:"log,omitempty"`
+	Context    JSON      `json:"context,omitempty" gorm:"type:text"` // context entries the run read, with versions
+	StartedAt  time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at,omitzero"`
+}
+
+// CreatePlan inserts a new plan. It fails if the name is taken.
+func (s *Store) CreatePlan(ctx context.Context, p Plan) error {
+	if p.Status == "" {
+		p.Status = StatusDraft
+	}
+	return s.with(ctx).Create(&p).Error
+}
+
+// UpdatePlan replaces a plan's description and spec.
+func (s *Store) UpdatePlan(ctx context.Context, p Plan) error {
+	return affected(s.with(ctx).Model(&Plan{}).Where("name = ?", p.Name).
+		Updates(map[string]any{"description": p.Description, "spec": p.Spec, "updated_at": time.Now()}), "plan", p.Name)
+}
+
+// SetPlanStatus records a plan's status.
+func (s *Store) SetPlanStatus(ctx context.Context, name, status string) error {
+	return affected(s.with(ctx).Model(&Plan{}).Where("name = ?", name).
+		Updates(map[string]any{"status": status, "updated_at": time.Now()}), "plan", name)
+}
+
+// SetPlanOutputs records a plan's evaluated outputs.
+func (s *Store) SetPlanOutputs(ctx context.Context, name string, outputs map[string]any) error {
+	return affected(s.with(ctx).Model(&Plan{Name: name}).Where("name = ?", name).
+		Select("outputs", "updated_at").Updates(&Plan{Outputs: outputs, UpdatedAt: time.Now()}), "plan", name)
+}
+
+// GetPlan returns one plan.
+func (s *Store) GetPlan(ctx context.Context, name string) (Plan, error) {
+	var p Plan
+	err := s.with(ctx).Where("name = ?", name).Take(&p).Error
+	return p, notFound(err, "plan", name)
+}
+
+// SearchPlans returns plans whose name, description or spec contains
+// query, optionally only those with status.
+func (s *Store) SearchPlans(ctx context.Context, query, status string) ([]Plan, error) {
+	var out []Plan
+	l := like(query)
+	q := s.with(ctx).Where(`(name LIKE ? ESCAPE '\' OR description LIKE ? ESCAPE '\' OR spec LIKE ? ESCAPE '\')`, l, l, l).
+		Where(`name NOT LIKE ? ESCAPE '\'`, likePrefix(ResourcePlanPrefix))
+	if status != "" {
+		q = q.Where("status = ?", status)
+	}
+	return out, q.Order("name").Find(&out).Error
+}
+
+// DeletePlan removes a plan with its resource state, runs and changes.
+func (s *Store) DeletePlan(ctx context.Context, name string) error {
+	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := affected(tx.Where("name = ?", name).Delete(&Plan{}), "plan", name); err != nil {
+			return err
+		}
+		for _, m := range []any{&Resource{}, &Change{}, &Run{}, &Edge{}, &ProviderLock{}} {
+			if err := tx.Where("plan = ?", name).Delete(m).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// PutResource records a resource's state.
+func (s *Store) PutResource(ctx context.Context, r Resource) error {
+	return s.with(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&r).Error
+}
+
+// Commit records one node operation atomically: the resource state is
+// written (or deleted when put is nil) together with its change record.
+func (s *Store) Commit(ctx context.Context, plan, address string, put *Resource, c Change) error {
+	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		if put != nil {
+			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(put).Error; err != nil {
+				return err
+			}
+		} else if err := tx.Where("plan = ? AND address = ?", plan, address).Delete(&Resource{}).Error; err != nil {
+			return err
+		}
+		return tx.Create(&c).Error
+	})
+}
+
+// GetResource returns one recorded node.
+func (s *Store) GetResource(ctx context.Context, plan, address string) (Resource, error) {
+	var r Resource
+	err := s.with(ctx).Where("plan = ? AND address = ?", plan, address).Take(&r).Error
+	return r, notFound(err, "resource", plan+"/"+address)
+}
+
+// LockPlan marks a plan as being run by run id. It fails if another run
+// holds the lock, so two processes cannot apply the same plan at once.
+func (s *Store) LockPlan(ctx context.Context, name string, run int64) error {
+	tx := s.with(ctx).Model(&Plan{}).Where("name = ? AND locked_by = 0", name).Update("locked_by", run)
+	if tx.Error != nil {
+		return tx.Error
+	}
+	if tx.RowsAffected == 0 {
+		p, err := s.GetPlan(ctx, name)
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("plan %q is locked by run %d (mcpd plan unlock %s, if that run is dead)", name, p.LockedBy, name)
+	}
+	return nil
+}
+
+// UnlockPlan releases a plan's lock. With run 0 it releases any lock.
+func (s *Store) UnlockPlan(ctx context.Context, name string, run int64) error {
+	q := s.with(ctx).Model(&Plan{}).Where("name = ?", name)
+	if run != 0 {
+		q = q.Where("locked_by = ?", run)
+	}
+	return q.Update("locked_by", 0).Error
+}
+
+// DeleteResource forgets a resource.
+func (s *Store) DeleteResource(ctx context.Context, plan, address string) error {
+	return affected(s.with(ctx).Where("plan = ? AND address = ?", plan, address).Delete(&Resource{}), "resource", plan+"/"+address)
+}
+
+// Views returns a plan's nodes without their raw state or private data,
+// which can be large: what agents read.
+func (s *Store) Views(ctx context.Context, plan string) ([]Resource, error) {
+	var out []Resource
+	return out, s.with(ctx).Omit("state", "private").Where("plan = ?", plan).Order("address").Find(&out).Error
+}
+
+// Prune keeps the newest keep runs of every plan, with their changes,
+// and the newest keep revisions of every context entry.
+func (s *Store) Prune(ctx context.Context, keep int) error {
+	if keep <= 0 {
+		return nil
+	}
+	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		old := tx.Raw(`SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY plan ORDER BY id DESC) AS n FROM runs) r WHERE r.n > ?`, keep)
+		if err := tx.Where("run IN (?)", old).Delete(&Change{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("id IN (?)", old).Delete(&Run{}).Error; err != nil {
+			return err
+		}
+		oldRev := tx.Raw(`SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY scope, key ORDER BY id DESC) AS n FROM entry_revisions) r WHERE r.n > ?`, keep)
+		return tx.Where("id IN (?)", oldRev).Delete(&EntryRevision{}).Error
+	})
+}
+
+// Resources returns a plan's resources ordered by address.
+func (s *Store) Resources(ctx context.Context, plan string) ([]Resource, error) {
+	var out []Resource
+	return out, s.with(ctx).Where("plan = ?", plan).Order("address").Find(&out).Error
+}
+
+// StartRun records the start of a run and returns its id.
+func (s *Store) StartRun(ctx context.Context, plan, action string) (int64, error) {
+	r := Run{Plan: plan, Action: action, Status: "running", StartedAt: time.Now().UTC()}
+	err := s.with(ctx).Create(&r).Error
+	return r.ID, err
+}
+
+// FinishRun records a run's outcome and the context it used.
+func (s *Store) FinishRun(ctx context.Context, id int64, status, summary, log string, used JSON) error {
+	return affected(s.with(ctx).Model(&Run{}).Where("id = ?", id).Updates(map[string]any{
+		"status": status, "summary": summary, "log": log, "context": used, "finished_at": time.Now().UTC(),
+	}), "run", "")
+}
+
+// Interrupted marks runs left running by a crashed process and releases
+// their plan locks. Only the daemon calls it, at startup.
+func (s *Store) Interrupted(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&Run{}).Where("status = ?", "running").Updates(map[string]any{"status": "interrupted", "finished_at": time.Now().UTC()})
+		if res.Error != nil {
+			return res.Error
+		}
+		n = res.RowsAffected
+		return tx.Model(&Plan{}).Where("locked_by <> 0").Update("locked_by", 0).Error
+	})
+	return n, err
+}
+
+// ListRuns returns recent runs across plans, newest first, optionally
+// only those with status.
+func (s *Store) ListRuns(ctx context.Context, status string, limit int) ([]Run, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	q := s.with(ctx).Omit("log").Order("id DESC").Limit(limit)
+	if status != "" {
+		q = q.Where("status = ?", status)
+	}
+	var out []Run
+	return out, q.Find(&out).Error
+}
+
+// GetRun returns one run.
+func (s *Store) GetRun(ctx context.Context, id int64) (Run, error) {
+	var r Run
+	err := s.with(ctx).Where("id = ?", id).Take(&r).Error
+	return r, notFound(err, "run", "")
+}
+
+// Runs returns a plan's most recent runs, newest first.
+func (s *Store) Runs(ctx context.Context, plan string, limit int) ([]Run, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	var out []Run
+	return out, s.with(ctx).Where("plan = ?", plan).Order("id DESC").Limit(limit).Find(&out).Error
+}
+
+// ResourcesOfType returns every plan's resources of a type, with state.
+func (s *Store) ResourcesOfType(ctx context.Context, typ string) ([]Resource, error) {
+	var out []Resource
+	return out, s.with(ctx).Omit("private").Where("type = ? AND kind = ?", typ, NodeResource).Order("plan, address").Find(&out).Error
+}
+
+// SetProtected protects a resource from deletion and replacement, or
+// lifts the protection.
+func (s *Store) SetProtected(ctx context.Context, plan, address string, on bool) error {
+	return affected(s.with(ctx).Model(&Resource{}).Where("plan = ? AND address = ?", plan, address).Update("protected", on), "resource", plan+"/"+address)
+}

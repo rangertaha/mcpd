@@ -1,0 +1,165 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclwrite"
+	"github.com/zclconf/go-cty/cty"
+)
+
+// Setting describes one setting for `mcpd config`.
+type Setting struct {
+	Key     string
+	Kind    string // text, number, bool, duration, address, level
+	Default string
+	Help    string
+	get     func(Config) string
+}
+
+func itoa(i int) string { return strconv.Itoa(i) }
+
+// Settings lists every setting, in display order.
+var Settings = []Setting{
+	{"listen", "address", "", "TCP address for agents over HTTP, such as 127.0.0.1:8765 (Unix socket is always on)", func(c Config) string { return c.Listen }},
+	{"metrics_listen", "address", "", "TCP address for Prometheus metrics", func(c Config) string { return c.MetricsListen }},
+	{"log_level", "level", "info", "debug, info, warn or error", func(c Config) string { return c.LogLevel }},
+	{"parallelism", "number", "10", "nodes one run executes at once", func(c Config) string { return itoa(c.Parallelism) }},
+	{"max_concurrent_runs", "number", "8", "runs in progress at once, across plans", func(c Config) string { return itoa(c.MaxConcurrentRuns) }},
+	{"max_parallel_nodes", "number", "32", "provider operations at once, across runs", func(c Config) string { return itoa(c.MaxParallelNodes) }},
+	{"history_runs", "number", "100", "runs kept per plan, with their changes", func(c Config) string { return itoa(c.HistoryRuns) }},
+	{"provider_idle", "duration", "5m", "how long an unused provider stays running", func(c Config) string { return c.ProviderIdle }},
+	{"connection_idle", "duration", "10m", "how long an unused SSH connection or shell stays open", func(c Config) string { return c.ConnectionIdle }},
+	{"auto_install", "bool", "true", "install providers plans use from the Terraform Registry", func(c Config) string { return strconv.FormatBool(c.AutoInstalls()) }},
+	{"expose_server_tools", "bool", "false", "list each MCP server's tools as mcpd tools", func(c Config) string { return strconv.FormatBool(c.ExposeServerTools) }},
+	{"read_only", "bool", "false", "agents may only read: no applies, changes, installs, shell commands or file writes (file_read and lookups stay allowed); people at the CLI are not limited", func(c Config) string { return strconv.FormatBool(c.ReadOnly) }},
+	{"github_token_secret", "text", "github_token", "secret holding a GitHub token for release downloads", func(c Config) string { return c.GitHubTokenSecret }},
+	{"database", "text", "", "database location; empty uses the built-in SQLite file", func(c Config) string { return c.Database }},
+}
+
+// Lookup finds a setting by key.
+func Lookup(key string) (Setting, bool) {
+	for _, s := range Settings {
+		if s.Key == key {
+			return s, true
+		}
+	}
+	return Setting{}, false
+}
+
+// Keys lists setting keys.
+func Keys() []string {
+	out := make([]string, len(Settings))
+	for i, s := range Settings {
+		out[i] = s.Key
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Value is a setting's effective value in c.
+func (s Setting) Value(c Config) string { return s.get(c) }
+
+func (s Setting) parse(v string) (cty.Value, error) {
+	switch s.Kind {
+	case "number":
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return cty.NilVal, fmt.Errorf("%s: want a whole number, got %q", s.Key, v)
+		}
+		return cty.NumberIntVal(int64(n)), nil
+	case "bool":
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return cty.NilVal, fmt.Errorf("%s: want true or false, got %q", s.Key, v)
+		}
+		return cty.BoolVal(b), nil
+	case "duration":
+		if d, err := time.ParseDuration(v); err != nil || d <= 0 {
+			return cty.NilVal, fmt.Errorf("%s: want a duration such as 30s, 5m or 1h, got %q", s.Key, v)
+		}
+	case "address":
+		if v != "" {
+			if _, _, err := net.SplitHostPort(v); err != nil {
+				return cty.NilVal, fmt.Errorf("%s: want host:port, got %q", s.Key, v)
+			}
+		}
+	case "level":
+		switch v {
+		case "debug", "info", "warn", "error":
+		default:
+			return cty.NilVal, fmt.Errorf("%s: want debug, info, warn or error", s.Key)
+		}
+	}
+	return cty.StringVal(v), nil
+}
+
+// Set writes key = value to the config file at path, keeping the rest
+// of the file. The result is checked before it replaces the file.
+func Set(path, key, value string) error {
+	s, ok := Lookup(key)
+	if !ok {
+		return fmt.Errorf("no setting %q; settings are: %s", key, strings.Join(Keys(), ", "))
+	}
+	v, err := s.parse(value)
+	if err != nil {
+		return err
+	}
+	return edit(path, func(b *hclwrite.Body) { b.SetAttributeValue(key, v) })
+}
+
+// Unset returns key to its default.
+func Unset(path, key string) error {
+	if _, ok := Lookup(key); !ok {
+		return fmt.Errorf("no setting %q", key)
+	}
+	return edit(path, func(b *hclwrite.Body) { b.RemoveAttribute(key) })
+}
+
+func edit(path string, fn func(*hclwrite.Body)) error {
+	src, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if len(src) == 0 {
+		src = []byte(Header)
+	}
+	f, diags := hclwrite.ParseConfig(src, path, hcl.InitialPos)
+	if diags.HasErrors() {
+		return diags
+	}
+	fn(f.Body())
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(f.Bytes()); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if _, err := Load(tmp.Name()); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), 0o640); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// Header starts a config file written by mcpd.
+const Header = "# mcpd settings. Change them with: mcpd config set KEY VALUE\n# List them with: mcpd config list\n\n"

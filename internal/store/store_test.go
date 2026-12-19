@@ -1,0 +1,413 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func open(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func TestPlugins(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	p := Plugin{Name: "local", Kind: KindTerraform, Source: "hashicorp/terraform-provider-local", Version: "v2.5.0",
+		Path: "/x", Args: []string{"-a"}, Env: map[string]string{"K": "secret:k"}, Config: map[string]any{"x": "y"}, Enabled: true}
+	if err := s.PutPlugin(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutPlugin(ctx, Plugin{Name: "gh", Kind: KindMCP, URL: "http://x"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetPlugin(ctx, "local")
+	if err != nil || got.Env["K"] != "secret:k" || got.Args[0] != "-a" || got.Config["x"] != "y" || !got.Enabled || got.InstalledAt.IsZero() {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	p.Version = "v2.6.0"
+	if err := s.PutPlugin(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetPlugin(ctx, "local"); got.Version != "v2.6.0" {
+		t.Fatalf("update lost: %+v", got)
+	}
+	all, _ := s.ListPlugins(ctx, "", "")
+	tf, _ := s.ListPlugins(ctx, KindTerraform, "")
+	q, _ := s.ListPlugins(ctx, "", "hashicorp")
+	pct, _ := s.ListPlugins(ctx, "", "%")
+	if len(all) != 2 || len(tf) != 1 || len(q) != 1 || len(pct) != 0 {
+		t.Fatalf("list: %d %d %d %d", len(all), len(tf), len(q), len(pct))
+	}
+	if err := s.PutSecret(ctx, "local", "tok", []byte("x"), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeletePlugin(ctx, "local"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SealedSecret(ctx, "local", "tok"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("scoped secret survived plugin delete")
+	}
+	if _, err := s.GetPlugin(ctx, "local"); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := s.DeletePlugin(ctx, "local"); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+}
+
+func TestSecrets(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	if err := s.PutSecret(ctx, "", "a", []byte("1"), "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSecret(ctx, "", "a", []byte("2"), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSecret(ctx, "p", "b", []byte("3"), ""); err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.SealedSecret(ctx, "", "a")
+	if err != nil || string(v) != "2" {
+		t.Fatalf("got %q %v", v, err)
+	}
+	g, _ := s.ListSecrets(ctx, "", false)
+	all, _ := s.ListSecrets(ctx, "", true)
+	if len(g) != 1 || g[0].Description != "first" || g[0].Value != nil || len(all) != 2 {
+		t.Fatalf("list: %+v %d", g, len(all))
+	}
+	if err := s.DeleteSecret(ctx, "p", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteSecret(ctx, "p", "b"); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+}
+
+func TestPlansResourcesRunsChanges(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	if err := s.CreatePlan(ctx, Plan{Name: "web", Description: "site", Spec: `{"resources":[]}`}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreatePlan(ctx, Plan{Name: "web", Spec: "{}"}); err == nil {
+		t.Fatal("duplicate plan accepted")
+	}
+	if err := s.UpdatePlan(ctx, Plan{Name: "web", Description: "new", Spec: `{"x":1}`}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdatePlan(ctx, Plan{Name: "nope"}); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := s.SetPlanStatus(ctx, "web", StatusApplied); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPlanOutputs(ctx, "web", map[string]any{"url": "http://x"}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.GetPlan(ctx, "web")
+	if err != nil || p.Status != StatusApplied || p.Description != "new" || p.Outputs["url"] != "http://x" {
+		t.Fatalf("got %+v %v", p, err)
+	}
+	if out, _ := s.PlanOutputs(ctx, "web"); out["url"] != "http://x" {
+		t.Fatal("outputs")
+	}
+	if hits, _ := s.SearchPlans(ctx, "x", ""); len(hits) != 1 {
+		t.Fatal("search")
+	}
+	if hits, _ := s.SearchPlans(ctx, "", StatusDraft); len(hits) != 0 {
+		t.Fatal("status filter")
+	}
+
+	r := Resource{Plan: "web", Address: "local_file.a", Plugin: "local", Type: "local_file", State: `{"id":"1"}`}
+	if err := s.PutResource(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	r.State = `{"id":"2"}`
+	if err := s.PutResource(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	rs, _ := s.Resources(ctx, "web")
+	if len(rs) != 1 || rs[0].State != `{"id":"2"}` {
+		t.Fatalf("resources %+v", rs)
+	}
+
+	id, err := s.StartRun(ctx, "web", "apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddChange(ctx, Change{Run: id, Plan: "web", Address: "local_file.a", Action: ActionCreate, Status: "ok",
+		After: JSON(`{"id":"2"}`), Output: "created"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishRun(ctx, id, "ok", "1 created", "log", `{"_.k":{"version":1}}`); err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.GetRun(ctx, id)
+	if err != nil || run.Status != "ok" || run.FinishedAt.IsZero() {
+		t.Fatalf("run %+v %v", run, err)
+	}
+	runs, _ := s.Runs(ctx, "web", 0)
+	cs, _ := s.Changes(ctx, ChangeFilter{Plan: "web", Run: id, Address: "local_file.a"})
+	if len(runs) != 1 || len(cs) != 1 || string(cs[0].Before) != "null" || string(cs[0].After) != `{"id":"2"}` {
+		t.Fatalf("runs %+v changes %+v", runs, cs)
+	}
+
+	if err := s.DeleteResource(ctx, "web", "local_file.a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteResource(ctx, "web", "local_file.a"); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := s.DeletePlan(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if cs, _ := s.Changes(ctx, ChangeFilter{Plan: "web"}); len(cs) != 0 {
+		t.Fatal("changes survived plan delete")
+	}
+	if _, err := s.GetPlan(ctx, "web"); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := s.GetRun(ctx, 999); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := s.FinishRun(ctx, 999, "", "", "", ""); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+}
+
+func TestOpenTwice(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.db")
+	a, err := Open(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	b, err := Open(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if err := a.PutSecret(context.Background(), "", "x", []byte("1"), ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.SealedSecret(context.Background(), "", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(context.Background(), filepath.Join(t.TempDir(), "no", "dir", "x.db")); err == nil {
+		t.Fatal("expected error for missing dir")
+	}
+}
+
+func TestDialect(t *testing.T) {
+	if _, err := Open(context.Background(), "sqlite://"+filepath.Join(t.TempDir(), "u.db")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Open(context.Background(), "postgres://u:pw@host/db")
+	if err == nil || strings.Contains(err.Error(), "pw") {
+		t.Fatalf("want redacted unsupported error, got %v", err)
+	}
+	if redact("plain.db") != "plain.db" {
+		t.Fatal("redact changed a path")
+	}
+}
+
+func TestCommitAndLock(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	if err := s.CreatePlan(ctx, Plan{Name: "p", Spec: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	r := &Resource{Plan: "p", Address: "resource.a", Kind: NodeResource, Plugin: "x", Type: "t", State: `{"s":1}`, View: `{"s":1}`, DependsOn: []string{"data.b"}}
+	if err := s.Commit(ctx, "p", "resource.a", r, Change{Plan: "p", Address: "resource.a", Action: ActionCreate, Status: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetResource(ctx, "p", "resource.a")
+	if err != nil || got.DependsOn[0] != "data.b" || got.View != `{"s":1}` {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if err := s.Commit(ctx, "p", "resource.a", nil, Change{Plan: "p", Address: "resource.a", Action: ActionDelete, Status: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetResource(ctx, "p", "resource.a"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("not deleted")
+	}
+	if cs, _ := s.Changes(ctx, ChangeFilter{Plan: "p"}); len(cs) != 2 {
+		t.Fatal("changes")
+	}
+	if err := s.LockPlan(ctx, "p", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LockPlan(ctx, "p", 2); err == nil || !strings.Contains(err.Error(), "locked by run 1") {
+		t.Fatalf("second lock: %v", err)
+	}
+	if err := s.UnlockPlan(ctx, "p", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LockPlan(ctx, "p", 2); err == nil {
+		t.Fatal("wrong run unlocked")
+	}
+	if err := s.UnlockPlan(ctx, "p", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LockPlan(ctx, "p", 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LockPlan(ctx, "none", 3); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+}
+
+func TestEdgesWalk(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	// c -> b -> a, d -> a
+	err := s.SetEdges(ctx, "p", []Edge{
+		{From: "resource.b", To: "resource.a", Kind: EdgeReference},
+		{From: "resource.c", To: "resource.b", Kind: EdgeDependsOn},
+		{From: "data.d", To: "resource.a", Kind: EdgeReference},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	down, err := s.Walk(ctx, "p", "resource.a", true)
+	if err != nil || strings.Join(down, ",") != "data.d,resource.b,resource.c" {
+		t.Fatalf("downstream %v %v", down, err)
+	}
+	up, err := s.Walk(ctx, "p", "resource.c", false)
+	if err != nil || strings.Join(up, ",") != "resource.a,resource.b" {
+		t.Fatalf("upstream %v %v", up, err)
+	}
+	es, _ := s.Edges(ctx, "p")
+	if len(es) != 3 || es[0].Plan != "p" {
+		t.Fatalf("edges %+v", es)
+	}
+	if err := s.SetEdges(ctx, "p", nil); err != nil {
+		t.Fatal(err)
+	}
+	if es, _ := s.Edges(ctx, "p"); len(es) != 0 {
+		t.Fatal("edges not cleared")
+	}
+}
+
+func TestContextEntries(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	e, err := s.PutEntry(ctx, Entry{Scope: "aws", Key: "region", Value: `"us-east-1"`, Description: "default", Author: "agent"}, PutOptions{IfVersion: -1})
+	if err != nil || e.Version != 1 {
+		t.Fatalf("%+v %v", e, err)
+	}
+	if _, err := s.PutEntry(ctx, Entry{Scope: "aws", Key: "region", Value: `"x"`}, PutOptions{IfVersion: -1}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("create-only: %v", err)
+	}
+	if _, err := s.PutEntry(ctx, Entry{Scope: "aws", Key: "region", Value: `"x"`}, PutOptions{IfVersion: 7}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale version: %v", err)
+	}
+	e, err = s.PutEntry(ctx, Entry{Scope: "aws", Key: "region", Value: `"eu-west-1"`}, PutOptions{IfVersion: 1})
+	if err != nil || e.Version != 2 || e.Description != "default" {
+		t.Fatalf("%+v %v", e, err)
+	}
+	if _, err := s.PutEntry(ctx, Entry{Key: "owner", Value: `{"team":"ops"}`}, PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if g, err := s.GetEntry(ctx, "", "owner"); err != nil || g.Scope != GlobalScope {
+		t.Fatalf("%+v %v", g, err)
+	}
+	all, _ := s.ListEntries(ctx, "", "")
+	aws, _ := s.ListEntries(ctx, "aws", "")
+	ops, _ := s.ListEntries(ctx, "", "ops")
+	if len(all) != 2 || len(aws) != 1 || len(ops) != 1 {
+		t.Fatalf("%d %d %d", len(all), len(aws), len(ops))
+	}
+
+	// Locking.
+	lock := true
+	if _, err := s.PutEntry(ctx, Entry{Scope: "aws", Key: "region", Value: `"eu-west-1"`}, PutOptions{Lock: &lock}); err == nil {
+		t.Fatal("agent locked an entry")
+	}
+	if _, err := s.PutEntry(ctx, Entry{Scope: "aws", Key: "region", Value: `"eu-west-1"`, Author: "cli"}, PutOptions{Human: true, Lock: &lock}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PutEntry(ctx, Entry{Scope: "aws", Key: "region", Value: `"x"`}, PutOptions{}); !errors.Is(err, ErrLocked) {
+		t.Fatalf("locked write: %v", err)
+	}
+	if err := s.DeleteEntry(ctx, "aws", "region", "agent", false); !errors.Is(err, ErrLocked) {
+		t.Fatalf("locked delete: %v", err)
+	}
+	if e, err := s.PutEntry(ctx, Entry{Scope: "aws", Key: "region", Value: `"y"`}, PutOptions{Human: true}); err != nil || !e.Locked {
+		t.Fatalf("human write should keep lock: %+v %v", e, err)
+	}
+
+	// Hygiene.
+	if _, err := s.PutEntry(ctx, Entry{Key: "k", Value: `"AKIAABCDEFGHIJKLMNOP"`}, PutOptions{}); err == nil {
+		t.Fatal("credential accepted")
+	}
+	if _, err := s.PutEntry(ctx, Entry{Key: "k", Value: JSON(`"` + strings.Repeat("a", MaxEntrySize) + `"`)}, PutOptions{}); err == nil {
+		t.Fatal("oversized value accepted")
+	}
+
+	// History.
+	if err := s.DeleteEntry(ctx, "", "owner", "agent", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteEntry(ctx, "", "owner", "agent", false); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	h, _ := s.EntryHistory(ctx, "aws", "region", 0)
+	if len(h) != 4 || h[0].Version != 4 || string(h[len(h)-1].Value) != `"us-east-1"` || h[len(h)-1].Author != "agent" {
+		t.Fatalf("history %+v", h)
+	}
+	if h, _ := s.EntryHistory(ctx, "", "owner", 0); len(h) != 2 || h[0].Value != "null" {
+		t.Fatalf("delete history %+v", h)
+	}
+}
+
+func TestPruneAndViews(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	for i := 0; i < 5; i++ {
+		id, err := s.StartRun(ctx, "p", "apply")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.AddChange(ctx, Change{Run: id, Plan: "p", Address: "resource.a", Action: ActionCreate, Status: "ok"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.PutEntry(ctx, Entry{Key: "k", Value: JSON(fmt.Sprint(i))}, PutOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.StartRun(ctx, "q", "apply"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Prune(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	runs, _ := s.Runs(ctx, "p", 0)
+	cs, _ := s.Changes(ctx, ChangeFilter{Plan: "p"})
+	q, _ := s.Runs(ctx, "q", 0)
+	h, _ := s.EntryHistory(ctx, "", "k", 0)
+	if len(runs) != 2 || len(cs) != 2 || len(q) != 1 || len(h) != 2 || runs[0].ID < runs[1].ID {
+		t.Fatalf("runs %d changes %d q %d history %d", len(runs), len(cs), len(q), len(h))
+	}
+	if err := s.Prune(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutResource(ctx, Resource{Plan: "p", Address: "resource.a", Plugin: "x", Type: "t", State: `{"big":1}`, View: `{"v":1}`, Private: []byte("p")}); err != nil {
+		t.Fatal(err)
+	}
+	vs, err := s.Views(ctx, "p")
+	if err != nil || len(vs) != 1 || vs[0].State != "" || vs[0].Private != nil || vs[0].View != `{"v":1}` {
+		t.Fatalf("views %+v %v", vs, err)
+	}
+}

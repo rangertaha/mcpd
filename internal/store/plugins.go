@@ -1,0 +1,71 @@
+package store
+
+import (
+	"context"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// Plugin kinds.
+const (
+	KindTerraform = "terraform"
+	KindMCP       = "mcp"
+)
+
+// Plugin is an installed Terraform provider or MCP server.
+type Plugin struct {
+	Name    string `json:"name" gorm:"primaryKey"`
+	Kind    string `json:"kind" gorm:"not null;index"`
+	Source  string `json:"source,omitempty"`  // owner/repo, or a local path
+	Version string `json:"version,omitempty"` // release tag
+	Path    string `json:"path,omitempty"`    // executable
+	URL     string `json:"url,omitempty"`     // remote MCP endpoint, instead of Path
+	// Transport for MCP servers: stdio (Path), http (Streamable HTTP, the
+	// default for URL) or sse (the older HTTP+SSE transport).
+	Transport string            `json:"transport,omitempty"`
+	Args      []string          `json:"args,omitempty" gorm:"serializer:json"`
+	Env       map[string]string `json:"env,omitempty" gorm:"serializer:json"`    // values may be secret references
+	Config    map[string]any    `json:"config,omitempty" gorm:"serializer:json"` // provider configuration
+	Enabled   bool              `json:"enabled"`
+
+	InstalledAt time.Time `json:"installed_at" gorm:"autoCreateTime"`
+	UpdatedAt   time.Time `json:"updated_at" gorm:"autoUpdateTime"`
+}
+
+// PutPlugin inserts or replaces a plugin, keeping its install time.
+func (s *Store) PutPlugin(ctx context.Context, p Plugin) error {
+	return s.with(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "name"}},
+		DoUpdates: clause.AssignmentColumns([]string{"kind", "source", "version", "path", "url", "transport", "args", "env", "config", "enabled", "updated_at"}),
+	}).Create(&p).Error
+}
+
+// GetPlugin returns one plugin.
+func (s *Store) GetPlugin(ctx context.Context, name string) (Plugin, error) {
+	var p Plugin
+	err := s.with(ctx).Where("name = ?", name).Take(&p).Error
+	return p, notFound(err, "plugin", name)
+}
+
+// ListPlugins returns plugins of kind ("" for all) whose name or source
+// contains query, ordered by name.
+func (s *Store) ListPlugins(ctx context.Context, kind, query string) ([]Plugin, error) {
+	var out []Plugin
+	q := s.with(ctx).Where(`name LIKE ? ESCAPE '\' OR source LIKE ? ESCAPE '\'`, like(query), like(query))
+	if kind != "" {
+		q = q.Where("kind = ?", kind)
+	}
+	return out, q.Order("name").Find(&out).Error
+}
+
+// DeletePlugin removes a plugin and its scoped secrets.
+func (s *Store) DeletePlugin(ctx context.Context, name string) error {
+	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := affected(tx.Where("name = ?", name).Delete(&Plugin{}), "plugin", name); err != nil {
+			return err
+		}
+		return tx.Where("scope = ?", name).Delete(&Secret{}).Error
+	})
+}

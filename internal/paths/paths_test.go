@@ -1,0 +1,57 @@
+package paths
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+func TestResolveXDGDefaults(t *testing.T) {
+	d := resolve(env(map[string]string{"HOME": "/home/u"}), false)
+	want := Dirs{
+		Config:  "/home/u/.config/mcpd",
+		State:   "/home/u/.local/state/mcpd",
+		Cache:   "/home/u/.cache/mcpd",
+		Runtime: "/home/u/.cache/run/mcpd",
+	}
+	if d != want {
+		t.Fatalf("got %+v, want %+v", d, want)
+	}
+}
+
+func TestResolveXDGVars(t *testing.T) {
+	d := resolve(env(map[string]string{"HOME": "/h", "XDG_CONFIG_HOME": "/x/c", "XDG_RUNTIME_DIR": "/run/user/1"}), false)
+	if d.Config != "/x/c/mcpd" || d.Runtime != "/run/user/1/mcpd" {
+		t.Fatalf("got %+v", d)
+	}
+}
+
+func TestResolveRoot(t *testing.T) {
+	d := resolve(env(nil), true)
+	if d.Config != "/etc/mcpd" || d.State != "/var/lib/mcpd" || d.Cache != "/var/cache/mcpd" || d.Runtime != "/run/mcpd" {
+		t.Fatalf("got %+v", d)
+	}
+}
+
+func TestResolveSystemdAndOverride(t *testing.T) {
+	d := resolve(env(map[string]string{
+		"STATE_DIRECTORY": "/var/lib/mcpd:/var/lib/other",
+		"MCPD_CONFIG_DIR": "/opt/conf",
+	}), true)
+	if d.State != "/var/lib/mcpd" || d.Config != "/opt/conf" {
+		t.Fatalf("got %+v", d)
+	}
+}
+
+func TestEnsureAndHelpers(t *testing.T) {
+	base := t.TempDir()
+	d := Dirs{Config: filepath.Join(base, "c"), State: filepath.Join(base, "s"), Cache: filepath.Join(base, "k"), Runtime: filepath.Join(base, "r")}
+	if err := d.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if d.Database() != filepath.Join(base, "s", "mcpd.db") || d.Socket() != filepath.Join(base, "r", "mcpd.sock") ||
+		d.ConfigFile() != filepath.Join(base, "c", "config.hcl") || d.SecretKey() != filepath.Join(base, "s", "secret.key") {
+		t.Fatal("unexpected helper paths")
+	}
+}
