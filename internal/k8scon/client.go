@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"net"
 	"net/url"
 	"os"
@@ -49,6 +50,7 @@ type cluster struct {
 	params    runtime.ParameterCodec
 	namespace string
 	pin       string
+	made      time.Time
 }
 
 var scheme = func() *runtime.Scheme {
@@ -63,11 +65,32 @@ func New(secret SecretFunc) *Manager {
 	return &Manager{secret: secret, conns: map[string]*cluster{}, Probe: probeTLS}
 }
 
-func (m *Manager) observe(op string, start time.Time, err error) {
+func (m *Manager) observe(op string, t Target, start time.Time, err error) {
 	if m.Observe != nil {
 		m.Observe("k8s_"+op, time.Since(start), err != nil)
 	}
+	if unauthorized(err) {
+		// The credentials may have been rotated: build the client anew
+		// next time, from the current secrets.
+		m.Disconnect(t)
+	}
 }
+
+// unauthorized reports whether the API server refused the credentials.
+func unauthorized(err error) bool {
+	if err == nil {
+		return false
+	}
+	if apierrors.IsUnauthorized(err) {
+		return true
+	}
+	s := err.Error()
+	return strings.Contains(s, "Unauthorized") // exec and port-forward upgrades
+}
+
+// clientTTL bounds how long a cached client is used, so credentials read
+// from secrets are read again even when nothing failed.
+var clientTTL = 10 * time.Minute
 
 func probeTLS(ctx context.Context, addr, serverName string) ([]*x509.Certificate, error) {
 	d := &tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true, ServerName: serverName}} //nolint:gosec // the certificate is checked against the pin by the caller
@@ -226,6 +249,11 @@ func (m *Manager) connect(ctx context.Context, t Target, tofu bool) (*cluster, e
 	if !tofu {
 		m.mu.Lock()
 		c := m.conns[key]
+		if c != nil && time.Since(c.made) > clientTTL {
+			c.close()
+			delete(m.conns, key)
+			c = nil
+		}
 		m.mu.Unlock()
 		if c != nil {
 			return c, nil
@@ -258,7 +286,7 @@ func (m *Manager) connect(ctx context.Context, t Target, tofu bool) (*cluster, e
 	if err != nil {
 		return nil, err
 	}
-	c := &cluster{cfg: cfg, core: core, apps: apps, params: runtime.NewParameterCodec(scheme), namespace: ns, pin: pin}
+	c := &cluster{cfg: cfg, core: core, apps: apps, params: runtime.NewParameterCodec(scheme), namespace: ns, pin: pin, made: time.Now()}
 	if !tofu || t.CertPin == "" {
 		m.mu.Lock()
 		if t.CertPin != "" || t.Insecure {
@@ -279,7 +307,7 @@ type Info struct {
 // Check connects, pinning the API server certificate on first contact,
 // and reads the server version.
 func (m *Manager) Check(ctx context.Context, t Target) (_ *Info, err error) {
-	defer func(start time.Time) { m.observe("check", start, err) }(time.Now())
+	defer func(start time.Time) { m.observe("check", t, start, err) }(time.Now())
 	c, err := m.connect(ctx, t, true)
 	if err != nil {
 		return nil, err
@@ -402,7 +430,7 @@ func (c *cluster) listPods(ctx context.Context, ns, selector string) ([]corev1.P
 // Pods lists pods in a namespace ("*" for all), optionally by label
 // selector.
 func (m *Manager) Pods(ctx context.Context, t Target, namespace, selector string) (_ []PodInfo, err error) {
-	defer func(start time.Time) { m.observe("pods", start, err) }(time.Now())
+	defer func(start time.Time) { m.observe("pods", t, start, err) }(time.Now())
 	c, err := m.connect(ctx, t, false)
 	if err != nil {
 		return nil, err

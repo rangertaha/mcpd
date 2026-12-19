@@ -62,7 +62,7 @@ func (q *sizeQueue) Next() *remotecommand.TerminalSize {
 // Exec runs a command (or a shell) in the pod a reference resolves to and
 // returns its exit code. Cancelling ctx ends it.
 func (m *Manager) Exec(ctx context.Context, t Target, ref PodRef, r ExecRequest) (code int, err error) {
-	defer func(start time.Time) { m.observe("exec", start, err) }(time.Now())
+	defer func(start time.Time) { m.observe("exec", t, start, err) }(time.Now())
 	c, err := m.connect(ctx, t, false)
 	if err != nil {
 		return -1, err
@@ -157,7 +157,7 @@ const maxOut = 1 << 20
 
 // Run runs a shell command line (sh -c) and collects its output.
 func (m *Manager) Run(ctx context.Context, t Target, ref PodRef, line string, stdin io.Reader, timeout time.Duration) (_ *ExecResult, err error) {
-	defer func(start time.Time) { m.observe("run", start, err) }(time.Now()) // connect and resolve included
+	defer func(start time.Time) { m.observe("run", t, start, err) }(time.Now()) // connect and resolve included
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
@@ -181,7 +181,7 @@ func (m *Manager) Run(ctx context.Context, t Target, ref PodRef, line string, st
 
 // ReadFile reads a file from a pod's container (up to limit bytes).
 func (m *Manager) ReadFile(ctx context.Context, t Target, ref PodRef, path string, limit int) (_ []byte, err error) {
-	defer func(start time.Time) { m.observe("read_file", start, err) }(time.Now())
+	defer func(start time.Time) { m.observe("read_file", t, start, err) }(time.Now())
 	if limit <= 0 {
 		limit = 10 << 20
 	}
@@ -218,7 +218,7 @@ func (m *Manager) ReadFile(ctx context.Context, t Target, ref PodRef, path strin
 
 // WriteFile writes a file in a pod's container, replacing it in one step.
 func (m *Manager) WriteFile(ctx context.Context, t Target, ref PodRef, path string, data []byte, mode uint32) (err error) {
-	defer func(start time.Time) { m.observe("write_file", start, err) }(time.Now())
+	defer func(start time.Time) { m.observe("write_file", t, start, err) }(time.Now())
 	ctx, cancel := context.WithTimeout(ctx, fileTimeout(t))
 	defer cancel()
 	c, err := m.connect(ctx, t, false)

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -387,5 +388,35 @@ func TestReadFileEndless(t *testing.T) {
 	pod, _ := ParsePodRef("api-2", "", "")
 	if _, err := m.ReadFile(ctx, tgt, pod, "/dev/zero", 1000); err == nil || !strings.Contains(err.Error(), "larger") {
 		t.Fatalf("endless file: %v", err)
+	}
+}
+
+// A refused token drops the cached client, so a rotated secret is used
+// on the next call; cached clients also expire.
+func TestRotatedTokenPickedUp(t *testing.T) {
+	s := k8stest.Start(t, "tok")
+	var mu sync.Mutex
+	val := "old"
+	m := New(func(context.Context, string) (string, error) { mu.Lock(); defer mu.Unlock(); return val, nil })
+	ctx := context.Background()
+	tgt := Target{Server: s.URL, TokenSecret: "t", Namespace: "web", CertPin: Fingerprint(s.Cert().Raw)}
+	if _, err := m.Pods(ctx, tgt, "", ""); err == nil || !strings.Contains(err.Error(), "Unauthorized") {
+		t.Fatalf("old token: %v", err)
+	}
+	mu.Lock()
+	val = "tok"
+	mu.Unlock()
+	if _, err := m.Pods(ctx, tgt, "", ""); err != nil {
+		t.Fatalf("rotated token not used: %v", err)
+	}
+	// Expiry: a client older than the TTL is rebuilt.
+	old := clientTTL
+	clientTTL = 0
+	defer func() { clientTTL = old }()
+	mu.Lock()
+	val = "old"
+	mu.Unlock()
+	if _, err := m.Pods(ctx, tgt, "", ""); err == nil {
+		t.Fatal("expired client still used the old token")
 	}
 }
