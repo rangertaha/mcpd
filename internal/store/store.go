@@ -15,6 +15,7 @@ import (
 	"os"
 	goruntime "runtime"
 	"strings"
+	"syscall"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -84,18 +85,26 @@ func sqlitePath(dsn string) (path, query string, ok bool) {
 	return path, query, true
 }
 
-// private makes the database files owner-only, creating the database
-// file so SQLite does not make it with the umask. (Its directory is
-// mcpd's to tighten, in paths.Ensure, not here: a configured path may
+// private keeps the database files from other users: it creates the
+// database file owner-only, so SQLite does not make it with the umask,
+// and takes world access off files that have it. Group access, if the
+// owner gave it (a shared database), is kept; a file mcpd cannot change
+// (another user's, or on a read-only mount) is left as it is. (The
+// directory is mcpd's to tighten, in paths.Ensure: a configured path may
 // sit in a directory mcpd does not own.)
 func private(path string) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err == nil {
+		f.Close()
+	} else if !errors.Is(err, os.ErrExist) {
 		return err
 	}
-	f.Close()
 	for _, p := range []string{path, path + "-wal", path + "-shm", path + "-journal"} {
-		if err := os.Chmod(p, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+		fi, err := os.Stat(p)
+		if err != nil || fi.Mode().Perm()&0o007 == 0 {
+			continue
+		}
+		if err := os.Chmod(p, fi.Mode().Perm()&^0o007); err != nil && !errors.Is(err, os.ErrPermission) && !errors.Is(err, syscall.EROFS) {
 			return err
 		}
 	}

@@ -625,11 +625,58 @@ func TestDatabasePrivate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if fi.Mode().Perm()&0o077 != 0 {
+		if fi.Mode().Perm()&0o007 != 0 {
 			t.Fatalf("%s is %o", p, fi.Mode().Perm())
 		}
 	}
 	s.Close()
+
+	// A new database is owner-only.
+	fresh := dir + "/fresh.db"
+	fs, err := Open(context.Background(), fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs.Close()
+	if fi, _ := os.Stat(fresh); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("new database is %o", fi.Mode().Perm())
+	}
+	// A group-shared database keeps its group access.
+	shared := dir + "/shared.db"
+	if err := os.WriteFile(shared, nil, 0o660); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chmod(shared, 0o660)
+	ss, err := Open(context.Background(), shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss.Close()
+	if fi, _ := os.Stat(shared); fi.Mode().Perm() != 0o660 {
+		t.Fatalf("shared database is %o", fi.Mode().Perm())
+	}
+}
+
+// A database on a read-only file opens (read-only), as before.
+func TestDatabaseReadOnlyFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores file modes")
+	}
+	path := t.TempDir() + "/ro.db"
+	s, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	for _, p := range []string{path + "-wal", path + "-shm"} {
+		_ = os.Remove(p)
+	}
+	if err := os.Chmod(path, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := private(path); err != nil {
+		t.Fatalf("read-only database refused: %v", err)
+	}
 }
 
 // Paths with URI characters open the file named, and a query in the dsn
