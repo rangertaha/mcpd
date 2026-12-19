@@ -206,3 +206,34 @@ func TestPoolCloseStopsEverything(t *testing.T) {
 		t.Fatalf("get after Close: %v", err)
 	}
 }
+
+// A provider forgotten while starting whose start then fails leaves
+// nothing behind in the pool.
+func TestPoolForgetFailedStart(t *testing.T) {
+	ctx := context.Background()
+	p := NewPool(nil, 0)
+	defer p.Close()
+	gate := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, _, _, err := p.get(ctx, "a", "a1", func(context.Context) (tfplugin.Interface, store.Plugin, error) {
+			<-gate
+			return nil, store.Plugin{}, errors.New("start failed")
+		})
+		done <- err
+	}()
+	for p.Size() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	p.Forget("a")
+	close(gate)
+	if err := <-done; err == nil {
+		t.Fatal("failed start reported success")
+	}
+	p.mu.Lock()
+	n := len(p.retired)
+	p.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d retired entries left after a failed start", n)
+	}
+}

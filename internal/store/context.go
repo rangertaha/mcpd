@@ -91,12 +91,6 @@ func checkEntryName(what, v string) error {
 // PutEntry writes a context entry and records the revision.
 func (s *Store) PutEntry(ctx context.Context, e Entry, o PutOptions) (Entry, error) {
 	e.Scope = scopeOrGlobal(e.Scope)
-	if err := checkEntryName("key", e.Key); err != nil {
-		return e, err
-	}
-	if err := checkEntryName("scope", e.Scope); err != nil {
-		return e, err
-	}
 	if len(e.Value) > MaxEntrySize {
 		return e, fmt.Errorf("context %s.%s: value is %d bytes, limit %d", e.Scope, e.Key, len(e.Value), MaxEntrySize)
 	}
@@ -113,6 +107,14 @@ func (s *Store) PutEntry(ctx context.Context, e Entry, o PutOptions) (Entry, err
 		exists := err == nil
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
+		}
+		if !exists { // names are checked on creation; older entries stay usable
+			if err := checkEntryName("key", e.Key); err != nil {
+				return err
+			}
+			if err := checkEntryName("scope", e.Scope); err != nil {
+				return err
+			}
 		}
 		switch {
 		case o.IfVersion == -1 && exists:
@@ -169,6 +171,7 @@ func (s *Store) EntryHistory(ctx context.Context, scope, key string, limit int) 
 	if limit <= 0 {
 		limit = 50
 	}
+	limit = min(limit, maxRuns)
 	var out []EntryRevision
 	return out, s.with(ctx).Where("scope = ? AND key = ?", scopeOrGlobal(scope), key).Order("id DESC").Limit(limit).Find(&out).Error
 }
