@@ -3,6 +3,7 @@ package paths
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -72,5 +73,27 @@ func TestEnsureTightens(t *testing.T) {
 	}
 	if fi, _ := os.Stat(d.State); fi.Mode().Perm() != 0o700 {
 		t.Fatalf("state dir is %o", fi.Mode().Perm())
+	}
+}
+
+// A private directory is not touched (it may be read-only), and one that
+// cannot be changed (read-only mount, another owner) does not stop mcpd.
+func TestEnsureReadOnly(t *testing.T) {
+	base := t.TempDir()
+	d := Dirs{Config: base + "/c", State: base + "/s", Cache: base + "/k", Runtime: base + "/r"}
+	if err := d.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	chmod = func(string, os.FileMode) error { calls++; return &os.PathError{Op: "chmod", Err: syscall.EROFS} }
+	defer func() { chmod = os.Chmod }()
+	if err := d.Ensure(); err != nil || calls != 0 {
+		t.Fatalf("private dirs: %v, %d chmods", err, calls)
+	}
+	if err := os.Chmod(d.Config, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Ensure(); err != nil {
+		t.Fatalf("read-only loose dir: %v", err)
 	}
 }

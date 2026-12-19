@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 const name = "mcpd"
@@ -46,11 +47,29 @@ func (d Dirs) Ensure() error {
 		if err := os.MkdirAll(p, 0o700); err != nil {
 			return err
 		}
-		// Only the owner can tighten it: a directory shared by another
-		// user is theirs to set.
-		if err := os.Chmod(p, 0o700); err != nil && !errors.Is(err, os.ErrPermission) {
+		if err := tighten(p); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// chmod is os.Chmod; tests replace it.
+var chmod = os.Chmod
+
+// tighten makes a looser directory owner-only. One already private is
+// left alone (it may be on a read-only mount); one mcpd cannot change
+// (another user's, or read-only) is left as its owner set it.
+func tighten(p string) error {
+	fi, err := os.Stat(p)
+	if err != nil {
+		return err
+	}
+	if fi.Mode().Perm()&0o077 == 0 {
+		return nil
+	}
+	if err := chmod(p, 0o700); err != nil && !errors.Is(err, os.ErrPermission) && !errors.Is(err, syscall.EROFS) {
+		return err
 	}
 	return nil
 }
