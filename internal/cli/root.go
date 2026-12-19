@@ -118,7 +118,16 @@ func stdin(g *globals) io.Reader { return g.stdin }
 type argCheck func(cmd *cli.Command, args []string) error
 
 func usageErr(cmd *cli.Command, want string, got int) error {
-	return fmt.Errorf("%s takes %s, got %d (usage: %s %s)", cmd.FullName(), want, got, cmd.FullName(), cmd.ArgsUsage)
+	return fmt.Errorf("%s takes %s, got %d (usage: %s)", cmd.FullName(), want, got, usageLine(cmd))
+}
+
+// usageLine is how to call cmd: its usage text's first line, which names
+// the flags it needs, or else its name and arguments.
+func usageLine(cmd *cli.Command) string {
+	if u, _, _ := strings.Cut(strings.TrimSpace(cmd.UsageText), "\n"); u != "" {
+		return strings.TrimSpace(u)
+	}
+	return strings.TrimSpace(cmd.FullName() + " " + cmd.ArgsUsage)
 }
 
 // exact wants exactly n arguments.
