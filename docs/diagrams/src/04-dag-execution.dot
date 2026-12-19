@@ -9,7 +9,7 @@ digraph dag {
   lock [label="start run\nlock the plan"];
   subgraph cluster_node {
     label="each node, dependencies first, in parallel"; color="#9ca3af"; style="rounded,dashed";
-    refresh [label="refresh\nread current state"];
+    refresh [label="refresh\nread current state\n(leftover deposed objects\ncleaned up first)"];
     plan [label="plan\nproposed change"];
     check [label="lifecycle and expect\nprevent_destroy · ignore_changes\npreviewed action", fillcolor="#fee2e2", color="#dc2626", fontcolor="#7f1d1d"];
     apply [label="apply"];

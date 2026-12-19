@@ -47,8 +47,8 @@ planned.
 
 ![How secrets flow](diagrams/07-secrets.svg)
 
-Sealed at rest, unsealed only into a provider or server, and never returned
-to agents.
+Sealed at rest; unsealed only into provider config, MCP server env and
+headers, and connection credentials; never returned to agents.
 
 ## Guardrails
 
