@@ -202,15 +202,29 @@ func Parse(a *Attr, vals []string) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("--%s: %w", a.Flag, err)
 	}
+	// Every value of a sensitive attribute, and of sensitive members of
+	// objects, must be secret://NAME: "secret://a,hunter2" would store
+	// hunter2 in clear.
+	if a.Sensitive && !SecretOnly(v) {
+		return nil, fmt.Errorf("--%s is sensitive: give each value as secret://NAME (store it with: mcpd secret set PROVIDER/NAME)", a.Flag)
+	}
+	if m, ok := v.(map[string]any); ok {
+		if p := SensitiveLiteral(a.Attrs, m); p != "" {
+			return nil, fmt.Errorf("--%s: %s is sensitive: give it as secret://NAME", a.Flag, p)
+		}
+	} else if l, ok := v.([]any); ok {
+		for _, e := range l {
+			if m, ok := e.(map[string]any); ok {
+				if p := SensitiveLiteral(a.Attrs, m); p != "" {
+					return nil, fmt.Errorf("--%s: %s is sensitive: give it as secret://NAME", a.Flag, p)
+				}
+			}
+		}
+	}
 	return v, nil
 }
 
 func parseValues(a *Attr, vals []string) (any, error) {
-	if a.Sensitive {
-		if len(vals) != 1 || !strings.HasPrefix(vals[0], SecretPrefix) {
-			return nil, errors.New("is sensitive: give secret://NAME (store it with: mcpd secret set PROVIDER/NAME)")
-		}
-	}
 	switch a.Kind {
 	case KindString, KindNumber, KindBool:
 		if len(vals) != 1 {

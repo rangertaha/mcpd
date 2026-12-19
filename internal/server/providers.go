@@ -114,18 +114,17 @@ func checkAttrs(attrs []*catalog.Attr, set map[string]any) error {
 	for _, a := range attrs {
 		by[a.Name] = a
 	}
-	for k, v := range set {
+	for k := range set {
 		a, ok := by[k]
 		switch {
 		case !ok:
 			return fmt.Errorf("unknown attribute %q (see type_describe)", k)
 		case !a.Settable():
 			return fmt.Errorf("%s is computed by the provider and cannot be set", k)
-		case a.Sensitive:
-			if s, _ := v.(string); !strings.HasPrefix(s, "${secret.") {
-				return fmt.Errorf("%s is sensitive: give ${secret.NAME} (store it with secret_set), never the value", k)
-			}
 		}
+	}
+	if p := catalog.SensitiveLiteral(attrs, set); p != "" {
+		return fmt.Errorf("%s is sensitive: give each value as ${secret.NAME} (store it with secret_set), never the value", p)
 	}
 	return nil
 }

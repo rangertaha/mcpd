@@ -245,6 +245,20 @@ func attribute(n string, a *tfplugin.Attribute, depth int) *Attr {
 	}
 	out.CtyType, _ = ctyjson.MarshalType(t)
 	classify(out, t, depth)
+	if a.Nested != nil && len(out.Attrs) > 0 {
+		// Members from the schema, not the type: the type has no
+		// required, sensitive or write-only flags.
+		out.Attrs = nestedAttrs(a.Nested.Attributes, depth+1)
+	}
+	return out
+}
+
+func nestedAttrs(m map[string]*tfplugin.Attribute, depth int) []*Attr {
+	out := make([]*Attr, 0, len(m))
+	for n, a := range m {
+		out = append(out, attribute(n, a, depth))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 
@@ -335,45 +349,19 @@ func block(n string, nb *tfplugin.NestedBlock, depth int) *Attr {
 }
 
 // WriteOnlyLiteral returns the path of a write-only attribute that cfg
-// gives a literal value (no ${...} reference), or "".
+// gives a literal value (not a ${...} reference), or "".
 func WriteOnlyLiteral(attrs []*Attr, cfg map[string]any) string {
-	for _, a := range attrs {
-		v, ok := cfg[a.Name]
-		if !ok || v == nil {
-			continue
-		}
-		if a.WriteOnly && hasLiteral(v) {
-			return a.Name
-		}
-		if len(a.Attrs) == 0 {
-			continue
-		}
-		var objs []map[string]any
-		switch x := v.(type) {
-		case map[string]any:
-			objs = append(objs, x)
-		case []any:
-			for _, e := range x {
-				if m, ok := e.(map[string]any); ok {
-					objs = append(objs, m)
-				}
-			}
-		}
-		for _, m := range objs {
-			if p := WriteOnlyLiteral(a.Attrs, m); p != "" {
-				return a.Name + "." + p
-			}
-		}
-	}
-	return ""
+	return findIn(attrs, cfg, func(a *Attr, v any) bool { return a.WriteOnly && hasLiteral(v) })
 }
 
+// hasLiteral reports whether v holds a value that is not one whole
+// ${...} reference ("pa${x}" is partly literal).
 func hasLiteral(v any) bool {
 	switch x := v.(type) {
 	case nil:
 		return false
 	case string:
-		return !strings.Contains(x, "${")
+		return !oneRefRE.MatchString(x)
 	case []any:
 		for _, e := range x {
 			if hasLiteral(e) {

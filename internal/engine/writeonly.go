@@ -48,7 +48,9 @@ func literal(v any) bool {
 	case moduleExpr:
 		return literal(x.V)
 	case string:
-		return !strings.Contains(x, "${")
+		// Only one whole reference is not literal: "pa${x}" is.
+		m := refRE.FindStringIndex(x)
+		return m == nil || m[0] != 0 || m[1] != len(x)
 	case []any:
 		for _, e := range x {
 			if literal(e) {

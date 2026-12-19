@@ -529,15 +529,7 @@ func (a *App) ResourceImport(ctx context.Context, r ResourceRequest, cat *catalo
 	if err := json.Unmarshal([]byte(res.State), &st); err != nil {
 		return rep, err
 	}
-	attrs := map[string]any{}
-	for _, at := range cat.Resource {
-		if v, ok := st[at.Name]; ok && v != nil && (at.Required || at.Optional) && !at.Sensitive {
-			if s, isStr := v.(string); isStr && s == "" && !at.Required {
-				continue
-			}
-			attrs[at.Name] = v
-		}
-	}
+	attrs := catalog.Settable(cat.Resource, st)
 	for k, v := range r.Attrs {
 		attrs[k] = v
 	}

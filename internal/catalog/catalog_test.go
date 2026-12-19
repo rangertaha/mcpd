@@ -206,3 +206,86 @@ func TestPrefixAndEmptyBlocks(t *testing.T) {
 		t.Fatal("find")
 	}
 }
+
+// Nested attributes keep their schema flags, and secret and write-only
+// checks reach them; partly literal values don't pass as references.
+func TestNestedFlagsAndSecrets(t *testing.T) {
+	str := func(f func(*tfplugin.Attribute)) *tfplugin.Attribute {
+		a := &tfplugin.Attribute{Type: cty.String, Optional: true}
+		f(a)
+		return a
+	}
+	b := &tfplugin.Block{Attributes: map[string]*tfplugin.Attribute{
+		"profile": {Optional: true, Nested: &tfplugin.Object{Nesting: tfplugin.NestingSingle, Attributes: map[string]*tfplugin.Attribute{
+			"user":     str(func(a *tfplugin.Attribute) { a.Required, a.Optional = true, false }),
+			"password": str(func(a *tfplugin.Attribute) { a.Sensitive = true }),
+			"token_wo": str(func(a *tfplugin.Attribute) { a.WriteOnly = true }),
+		}}},
+		"keys":     {Type: cty.List(cty.String), Optional: true, Sensitive: true},
+		"label_wo": str(func(a *tfplugin.Attribute) { a.WriteOnly = true }),
+	}}
+	attrs := attrs(b, 0)
+	by := map[string]*Attr{}
+	for _, a := range attrs {
+		by[a.Name] = a
+	}
+	members := map[string]*Attr{}
+	for _, a := range by["profile"].Attrs {
+		members[a.Name] = a
+	}
+	if !members["user"].Required || !members["password"].Sensitive || !members["token_wo"].WriteOnly {
+		t.Fatalf("nested flags lost: %+v %+v %+v", members["user"], members["password"], members["token_wo"])
+	}
+	for cfg, want := range map[string]string{
+		`{"profile":{"user":"u","password":"hunter2"}}`:             "profile.password",
+		`{"profile":{"user":"u","password":"${secret.pw}"}}`:        "",
+		`{"profile":{"user":"u","password":"${secret.pw}hunter2"}}`: "profile.password",
+		`{"keys":["${secret.a}","hunter2"]}`:                        "keys",
+		`{"keys":["${secret.a}"]}`:                                  "",
+	} {
+		var m map[string]any
+		json.Unmarshal([]byte(cfg), &m)
+		if got := SensitiveLiteral(attrs, m); got != want {
+			t.Errorf("sensitive %s: %q, want %q", cfg, got, want)
+		}
+	}
+	for cfg, want := range map[string]string{
+		`{"profile":{"token_wo":"plain"}}`:       "profile.token_wo",
+		`{"profile":{"token_wo":"${secret.t}"}}`: "",
+		`{"label_wo":"pa${var.x}"}`:              "label_wo",
+		`{"label_wo":"${var.x}"}`:                "",
+	} {
+		var m map[string]any
+		json.Unmarshal([]byte(cfg), &m)
+		if got := WriteOnlyLiteral(attrs, m); got != want {
+			t.Errorf("write-only %s: %q, want %q", cfg, got, want)
+		}
+	}
+	// Shorthand: every value of a sensitive list must be a secret.
+	if _, err := Parse(by["keys"], []string{"secret://a,hunter2"}); err == nil {
+		t.Error("secret://a,hunter2 accepted")
+	}
+	if v, err := Parse(by["keys"], []string{"secret://a,secret://b"}); err != nil || len(v.([]any)) != 2 {
+		t.Errorf("secret list: %v %v", v, err)
+	}
+	if _, err := Parse(by["profile"], []string{"user=u,password=hunter2"}); err == nil || !strings.Contains(err.Error(), "password") {
+		t.Errorf("nested sensitive member accepted: %v", err)
+	}
+}
+
+// Imported state adopted as configuration drops sensitive and
+// computed-only members at every depth.
+func TestSettable(t *testing.T) {
+	b := &tfplugin.Block{Attributes: map[string]*tfplugin.Attribute{
+		"name": {Type: cty.String, Required: true},
+		"id":   {Type: cty.String, Computed: true},
+		"os": {Optional: true, Nested: &tfplugin.Object{Nesting: tfplugin.NestingList, Attributes: map[string]*tfplugin.Attribute{
+			"admin":    {Type: cty.String, Optional: true},
+			"password": {Type: cty.String, Optional: true, Sensitive: true},
+		}}},
+	}}
+	got := Settable(attrs(b, 0), map[string]any{"name": "vm", "id": "i-1", "os": []any{map[string]any{"admin": "root", "password": "hunter2"}}})
+	if b, _ := json.Marshal(got); string(b) != `{"name":"vm","os":[{"admin":"root"}]}` {
+		t.Fatalf("settable: %s", b)
+	}
+}
