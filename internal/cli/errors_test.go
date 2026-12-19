@@ -199,3 +199,33 @@ func TestHelpAndJSONShapes(t *testing.T) {
 		t.Errorf("context get %v vs list %v", got, listed)
 	}
 }
+
+// plan create and update refuse module cycles and updates that would
+// break plans using this one, unless --force.
+func TestPlanModuleChecks(t *testing.T) {
+	base := t.TempDir()
+	for k, v := range map[string]string{"MCPD_CONFIG_DIR": base + "/c", "MCPD_STATE_DIR": base + "/s", "MCPD_CACHE_DIR": base + "/k",
+		"MCPD_RUNTIME_DIR": base + "/r", "MCPD_SECRET_KEY": "", "CREDENTIALS_DIRECTORY": ""} {
+		t.Setenv(k, v)
+	}
+	mcpd := func(stdin string, args ...string) (int, string) {
+		var out, errb bytes.Buffer
+		code := runCLIContext(context.Background(), append([]string{"mcpd"}, args...), strings.NewReader(stdin), &out, &errb)
+		return code, out.String() + errb.String()
+	}
+	if code, out := mcpd(`{"modules":{"me":{"plan":"self"}}}`, "plan", "create", "self", "-f", "-"); code == 0 || !strings.Contains(out, "uses itself (self > self)") {
+		t.Errorf("self-use: %d %s", code, out)
+	}
+	if code, out := mcpd(`{"inputs":{"name":{"type":"string"}}}`, "plan", "create", "base", "-f", "-"); code != 0 {
+		t.Fatal(out)
+	}
+	if code, out := mcpd(`{"modules":{"b":{"plan":"base","inputs":{"name":"x"}}}}`, "plan", "create", "top", "-f", "-"); code != 0 {
+		t.Fatal(out)
+	}
+	if code, out := mcpd(`{}`, "plan", "update", "base", "-f", "-"); code == 0 || !strings.Contains(out, "would break plan top") || !strings.Contains(out, "--force") {
+		t.Errorf("breaking update: %d %s", code, out)
+	}
+	if code, out := mcpd(`{}`, "plan", "update", "base", "-f", "-", "--force"); code != 0 {
+		t.Errorf("forced update: %s", out)
+	}
+}
