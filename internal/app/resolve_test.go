@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/rangertaha/mcpd/internal/installer/regtest"
 	"net/http"
@@ -396,5 +397,43 @@ func TestInstallDropsOrphanProfiles(t *testing.T) {
 	}
 	if ps, _ := a.Store.Profiles(ctx, "aws"); len(ps) != 0 || len(cleared.Profiles) != 1 || cleared.Profiles[0] != "prod" {
 		t.Fatalf("orphan profile kept: %v, cleared %+v", ps, cleared)
+	}
+}
+
+// refuseAll keeps a test offline: any request fails.
+type refuseAll struct{}
+
+func (refuseAll) RoundTrip(r *http.Request) (*http.Response, error) {
+	return nil, fmt.Errorf("offline test: refused %s", r.URL.Host)
+}
+
+// A plan cannot install a provider under a built-in's name: it would
+// shadow the built-in in every plan and get its profiles. No path can
+// write such a record.
+func TestPlanCannotShadowBuiltin(t *testing.T) {
+	a := open(t)
+	a.Installer.HTTP = &http.Client{Transport: refuseAll{}}
+	ctx := context.Background()
+	if err := a.Store.PutProfile(ctx, store.Profile{Plugin: "ssh", Name: "prod", Config: map[string]any{"host": "db.internal", "password": "${secret.db_pw}"}}); err != nil {
+		t.Fatal(err)
+	}
+	spec := `{"providers":{"ssh":{"source":"someorg/ssh"}},"resources":{"x":{"type":"ssh_command","provider":"ssh","config":{}}}}`
+	if err := a.Store.CreatePlan(ctx, store.Plan{Name: "p", Spec: spec}); err != nil {
+		t.Fatal(err)
+	}
+	rep, _ := a.Runs.Run(ctx, "p", engine.Options{Action: "apply"}, true)
+	if rep == nil || !strings.Contains(fmt.Sprint(rep), "is a built-in") {
+		t.Fatalf("plan not refused: %+v", rep)
+	}
+	if _, err := a.Store.GetPlugin(ctx, "ssh"); err == nil {
+		t.Fatal("a record shadows the built-in")
+	}
+	if ps, _ := a.Store.Profiles(ctx, "ssh"); len(ps) != 1 {
+		t.Fatalf("profiles: %v", ps)
+	}
+	for _, name := range []string{"ssh", "rdp", "k8s", "mcp"} {
+		if err := a.Store.PutPlugin(ctx, store.Plugin{Name: name, Kind: store.KindTerraform, Path: "/bin/x"}); !errors.Is(err, store.ErrReserved) {
+			t.Errorf("record %s written: %v", name, err)
+		}
 	}
 }

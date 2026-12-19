@@ -96,6 +96,11 @@ func satisfies(constraint, v string) bool {
 
 // Resolve implements engine.ResolveFunc.
 func (r *resolver) Resolve(ctx context.Context, plan, plugin string, decl *engine.Provider) (string, error) {
+	if builtin(plugin) && decl != nil && decl.Source != "" {
+		// Installing it would shadow the built-in, in every plan, and hand
+		// it the built-in's profiles.
+		return "", fmt.Errorf("provider name %q is a built-in; give %s another local name in the plan's providers", plugin, decl.Source)
+	}
 	if builtin(plugin) && (decl == nil || decl.Source == "") {
 		if _, err := r.a.Store.GetPlugin(ctx, plugin); errors.Is(err, store.ErrNotFound) {
 			return plugin, nil

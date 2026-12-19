@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -34,8 +36,14 @@ type Plugin struct {
 	UpdatedAt   time.Time `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
+// ErrReserved is returned for a plugin record under a reserved name.
+var ErrReserved = errors.New("reserved name")
+
 // PutPlugin inserts or replaces a plugin, keeping its install time.
 func (s *Store) PutPlugin(ctx context.Context, p Plugin) error {
+	if s.Reserved != nil && s.Reserved(p.Name) {
+		return fmt.Errorf("plugin name %q is a built-in provider: %w", p.Name, ErrReserved)
+	}
 	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "name"}},

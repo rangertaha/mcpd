@@ -26,7 +26,12 @@ import (
 var ErrNotFound = errors.New("not found")
 
 // Store is an open state database.
-type Store struct{ db *gorm.DB }
+type Store struct {
+	db *gorm.DB
+	// Reserved reports names no plugin record may take (the built-in
+	// providers): every path that writes a record is refused them.
+	Reserved func(name string) bool
+}
 
 // Open opens the database named by dsn and migrates it. A dsn without a
 // URL scheme, or with sqlite://, is a SQLite file path, created if needed.

@@ -96,6 +96,7 @@ func Open(ctx context.Context, dirs paths.Dirs, o Options) (*App, error) {
 		st.Close()
 		return nil, err
 	}
+	st.Reserved = builtin
 	a := &App{Dirs: dirs, Config: cfg, Store: st, Log: log}
 	a.Vault = runtime.NewVault(st, sealer)
 	a.Sessions = runtime.NewSessions(a.Vault, st.GetPlugin)
