@@ -13,7 +13,7 @@ every target.
 
 ```sh
 make build       # bin/mcpd
-make check       # fmt-check, vet, staticcheck, race tests: run before every PR
+make check       # fmt-check, vet, lint (staticcheck + internal/lint), race tests
 make fuzz        # the fuzzers, 30s each (FUZZTIME=2m make fuzz for longer)
 make snapshot    # deb, rpm and archives into dist/, nothing published
 make diagrams    # re-render docs/diagrams/*.svg from docs/diagrams/src/*.dot
@@ -21,6 +21,39 @@ make diagrams    # re-render docs/diagrams/*.svg from docs/diagrams/src/*.dot
 
 Tests never reach real clouds or the network: providers, SSH, WinRM and
 Kubernetes are faked in process. Keep it that way.
+
+### Hooks
+
+Run `make hooks` once per clone. It points git at `scripts/hooks`, whose
+pre-push hook refuses:
+
+- a direct push to `main` or `develop` (they move only through merged pull
+  requests);
+- a commit with a `Co-authored-by` trailer or "generated with" in its message;
+- a commit whose message contains a word you have listed with
+  `git config --add hooks.denyword WORD` (words your commits must never
+  contain; kept in your local git config, not in the repository);
+- a `wip`, `fixup!` or `squash!` subject;
+- code that fails `make check`, or `make fuzz` unless you push with `FAST=1`.
+  The race tests always run. The checks run on exactly the commits being
+  pushed, in a temporary worktree.
+
+### Lint rules
+
+`make lint` also runs `internal/lint`, checks for mistakes that came back
+more than once:
+
+- in `internal/cli`, results reach stdout only through the `--json`-aware
+  printers (functions marked `//mcpd:stdout`, such as `g.done`);
+- in `internal/server`, every agent tool is registered through `tool`, which
+  enforces read-only mode;
+- `InsecureSkipVerify` only where a pin check replaces verification, marked
+  `mcpd:pinned`;
+- the CLI and the MCP server call `internal/app`, not the store, engine and
+  other core packages directly. Calls that remain are listed in
+  `internal/lint/boundary_allowlist.txt`. That list is edited by hand and only
+  ever shrinks: lower or delete an entry when you move a call into `app`, and
+  never add one.
 
 ## Branches and pull requests
 
@@ -33,8 +66,10 @@ Kubernetes are faked in process. Keep it that way.
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org):
   `fix: ...`, `feat: ...`, `docs: ...`, `build: ...`. Say what changed and why
   in the body. Every bug fix comes with a test that fails without it.
-- In the pull request, say what changed, why, and how you tested it (the
-  `make check` and `make fuzz` results).
+- Pull requests follow the template in `.github/pull_request_template.md`:
+  what changed, why, the test that fails on the old code, the gate results, the
+  surfaces touched (CLI, agent tools, docs), existing data and crash or
+  concurrency between steps, and the root cause when it fixes an earlier fix.
 
 ## Releases
 

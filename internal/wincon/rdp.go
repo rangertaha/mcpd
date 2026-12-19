@@ -99,7 +99,7 @@ func ProbeRDP(ctx context.Context, host string, port int, pin string, timeout ti
 		info.Millis = time.Since(start).Milliseconds()
 		return info, errors.New("rdp " + addr + ": server only offers legacy RDP security (no TLS): refuse to use it")
 	}
-	tc := tls.Client(conn, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}) // checked by pin below
+	tc := tls.Client(conn, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}) // mcpd:pinned: checked by pin below
 	if err := tc.HandshakeContext(ctx); err != nil {
 		return nil, fmt.Errorf("rdp %s: tls: %w", addr, err)
 	}

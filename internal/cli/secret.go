@@ -39,8 +39,7 @@ as secret:NAME in env or headers and ${secret.NAME} in plans and provider config
 				if err := a.Vault.Set(ctx, scope, name, v, desc); err != nil {
 					return err
 				}
-				fmt.Fprintf(g.stdout, "stored %s\n", args[0])
-				return nil
+				return g.done(map[string]any{"stored": args[0]}, "stored %s", args[0])
 			})
 		}),
 	}
@@ -88,8 +87,7 @@ as secret:NAME in env or headers and ${secret.NAME} in plans and provider config
 				if err != nil {
 					return err
 				}
-				fmt.Fprintln(g.stdout, v)
-				return nil
+				return g.done(map[string]any{"name": args[0], "value": v}, "%s", v)
 			})
 		}),
 	}
@@ -115,8 +113,7 @@ as secret:NAME in env or headers and ${secret.NAME} in plans and provider config
 				if err := a.Vault.Delete(ctx, scope, name); err != nil {
 					return err
 				}
-				fmt.Fprintf(g.stdout, "deleted %s\n", args[0])
-				return nil
+				return g.done(map[string]any{"deleted": args[0]}, "deleted %s", args[0])
 			})
 		}),
 	}

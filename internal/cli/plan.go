@@ -70,10 +70,10 @@ func planCmd(g *globals) *cli.Command {
 					} else {
 						err = a.Store.UpdatePlan(ctx, p)
 					}
-					if err == nil {
-						fmt.Fprintf(g.stdout, "%sd plan %s\n", use, args[0])
+					if err != nil {
+						return err
 					}
-					return err
+					return g.done(map[string]any{"plan": args[0], use + "d": true}, "%sd plan %s", use, args[0])
 				})
 			}),
 		}
@@ -108,7 +108,7 @@ func planCmd(g *globals) *cli.Command {
 				return g.printJSON(map[string]any{"valid": true, "levels": levels})
 			}
 			for i, l := range levels {
-				fmt.Fprintf(g.stdout, "%d: %s\n", i+1, strings.Join(l, ", "))
+				g.human("%d: %s\n", i+1, strings.Join(l, ", "))
 			}
 			return nil
 		}),
@@ -205,8 +205,7 @@ func planCmd(g *globals) *cli.Command {
 				} else if err != nil {
 					return err
 				}
-				fmt.Fprintf(g.stdout, "deleted plan %s\n", args[0])
-				return nil
+				return g.done(map[string]any{"deleted": args[0]}, "deleted plan %s", args[0])
 			})
 		}),
 	}
@@ -226,11 +225,9 @@ func planCmd(g *globals) *cli.Command {
 					return err
 				}
 				if run == 0 {
-					fmt.Fprintf(g.stdout, "%s is not locked\n", args[0])
-				} else {
-					fmt.Fprintf(g.stdout, "released %s from run %d\n", args[0], run)
+					return g.done(map[string]any{"plan": args[0], "released_run": 0}, "%s is not locked", args[0])
 				}
-				return nil
+				return g.done(map[string]any{"plan": args[0], "released_run": run}, "released %s from run %d", args[0], run)
 			})
 		}),
 	}
@@ -274,8 +271,7 @@ func planCmd(g *globals) *cli.Command {
 				if err := a.Store.DeleteLocks(ctx, args[0], prov); err != nil {
 					return err
 				}
-				fmt.Fprintf(g.stdout, "unlocked; the next run of %s resolves provider versions again\n", args[0])
-				return nil
+				return g.done(map[string]any{"plan": args[0], "providers_unlocked": true}, "unlocked; the next run of %s resolves provider versions again", args[0])
 			})
 		}),
 	}
@@ -453,6 +449,9 @@ func (g *globals) preview(rep *engine.Report, show func()) {
 	_ = enc.Encode(rep)
 }
 
+// report prints a run's result: JSON with --json, else a summary.
+//
+//mcpd:stdout
 func (g *globals) report(rep *engine.Report) {
 	if g.json {
 		_ = g.printJSON(rep)

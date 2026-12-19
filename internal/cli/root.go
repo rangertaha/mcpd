@@ -282,7 +282,7 @@ func versionCmd(g *globals) *cli.Command {
 			if g.json {
 				return g.printJSON(map[string]string{"version": internal.VERSION, "commit": internal.COMMIT, "compiled": internal.COMPILED})
 			}
-			fmt.Fprintf(g.stdout, "mcpd %s (commit %s, built %s)\n", internal.VERSION, internal.COMMIT, internal.COMPILED)
+			g.human("mcpd %s (commit %s, built %s)\n", internal.VERSION, internal.COMMIT, internal.COMPILED)
 			return nil
 		}),
 	}

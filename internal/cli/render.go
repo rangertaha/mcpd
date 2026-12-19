@@ -31,7 +31,29 @@ func (g *globals) show(v any) error {
 	return w.Flush()
 }
 
+// done reports the result of a command that changed something: v as
+// JSON with --json, else the message (format and args, plus a newline).
+//
+//mcpd:stdout
+func (g *globals) done(v any, format string, args ...any) error {
+	if g.json {
+		return g.printJSON(v)
+	}
+	_, err := fmt.Fprintf(g.stdout, format+"\n", args...)
+	return err
+}
+
+// human writes text for people: only where the --json case has already
+// been handled (returned) above it.
+//
+//mcpd:stdout
+func (g *globals) human(format string, args ...any) {
+	fmt.Fprintf(g.stdout, format, args...)
+}
+
 // fields prints ordered key/value pairs, skipping empty values.
+//
+//mcpd:stdout
 func (g *globals) fields(v any, pairs ...[2]string) error {
 	if g.json {
 		return g.printJSON(v)

@@ -46,8 +46,7 @@ Release checksums are verified; --insecure allows releases without them.`,
 				if g.json {
 					return g.printJSON(p)
 				}
-				fmt.Fprintf(g.stdout, "installed %s %s (%s) from %s\n", p.Name, p.Version, p.Kind, p.Source)
-				return nil
+				return g.done(map[string]any{"name": p.Name, "version": p.Version, "kind": p.Kind, "source": p.Source}, "installed %s %s (%s) from %s", p.Name, p.Version, p.Kind, p.Source)
 			})
 		}),
 	}
@@ -75,8 +74,7 @@ Release checksums are verified; --insecure allows releases without them.`,
 				if err != nil {
 					return err
 				}
-				fmt.Fprintf(g.stdout, "added %s (%s)\n", p.Name, p.URL)
-				return nil
+				return g.done(map[string]any{"name": p.Name, "url": p.URL}, "added %s (%s)", p.Name, p.URL)
 			})
 		}),
 	}
@@ -165,8 +163,7 @@ a named configuration to use with: mcpd p NAME --profile PROFILE ...`,
 						if err := a.Store.DeleteProfile(ctx, p.Name, profile); err != nil {
 							return err
 						}
-						fmt.Fprintf(g.stdout, "deleted profile %s of %s\n", profile, p.Name)
-						return nil
+						return g.done(map[string]any{"plugin": p.Name, "profile": profile, "deleted": true}, "deleted profile %s of %s", profile, p.Name)
 					}
 					pr, err := a.Store.GetProfile(ctx, p.Name, profile)
 					if err != nil {
@@ -185,8 +182,7 @@ a named configuration to use with: mcpd p NAME --profile PROFILE ...`,
 					if err := a.Store.PutProfile(ctx, pr); err != nil {
 						return err
 					}
-					fmt.Fprintf(g.stdout, "saved profile %s of %s\n", profile, p.Name)
-					return nil
+					return g.done(map[string]any{"plugin": p.Name, "profile": profile}, "saved profile %s of %s", profile, p.Name)
 				}
 				if p.Env == nil {
 					p.Env = map[string]string{}
@@ -224,8 +220,7 @@ a named configuration to use with: mcpd p NAME --profile PROFILE ...`,
 					return err
 				}
 				a.Reset(p.Name)
-				fmt.Fprintf(g.stdout, "updated %s\n", p.Name)
-				return nil
+				return g.done(map[string]any{"name": p.Name}, "updated %s", p.Name)
 			})
 		}),
 	}
@@ -257,8 +252,7 @@ a named configuration to use with: mcpd p NAME --profile PROFILE ...`,
 				if err := a.Remove(ctx, args[0]); err != nil {
 					return err
 				}
-				fmt.Fprintf(g.stdout, "removed %s\n", args[0])
-				return nil
+				return g.done(map[string]any{"removed": args[0]}, "removed %s", args[0])
 			})
 		}),
 	}
@@ -277,7 +271,7 @@ a named configuration to use with: mcpd p NAME --profile PROFILE ...`,
 					if g.json {
 						return g.printJSON(map[string]any{"resources": tfplugin.Names(ps.Resources), "data_sources": tfplugin.Names(ps.DataSources)})
 					}
-					fmt.Fprintf(g.stdout, "resources:\n  %s\ndata sources:\n  %s\n", strings.Join(tfplugin.Names(ps.Resources), "\n  "), strings.Join(tfplugin.Names(ps.DataSources), "\n  "))
+					g.human("resources:\n  %s\ndata sources:\n  %s\n", strings.Join(tfplugin.Names(ps.Resources), "\n  "), strings.Join(tfplugin.Names(ps.DataSources), "\n  "))
 					return nil
 				}
 				s, ok := ps.Resources[args[1]]
@@ -301,6 +295,8 @@ a named configuration to use with: mcpd p NAME --profile PROFILE ...`,
 }
 
 // schemaTable prints a block's attributes and nested blocks.
+//
+//mcpd:stdout
 func (g *globals) schemaTable(b *tfplugin.Block, prefix string) {
 	if b == nil {
 		return

@@ -67,7 +67,7 @@ func runCmd(g *globals) *cli.Command {
 				_ = g.fields(r, [2]string{"run", fmt.Sprint(r.ID)}, [2]string{"plan", r.Plan}, [2]string{"action", r.Action},
 					[2]string{"status", r.Status}, [2]string{"summary", r.Summary},
 					[2]string{"started", r.StartedAt.Local().Format("2006-01-02 15:04:05")})
-				fmt.Fprintln(g.stdout)
+				g.human("\n")
 				var rows [][]string
 				for _, c := range cs {
 					msg := c.Error
