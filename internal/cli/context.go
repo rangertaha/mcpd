@@ -13,16 +13,18 @@ import (
 
 func contextCmd(g *globals) *cli.Command {
 	cmd := &cli.Command{Name: "context", Usage: "Manage context agents keep for plugins, plans or globally",
-		Description: `Context entries are JSON values kept per scope (a plugin, a plan, or _ for
-global). Plans read them as ${context.SCOPE.KEY}. Every write is versioned
-with its author; locked entries can only be changed from the CLI.`}
+		Description: `Context entries are values kept per scope (a plugin, a plan, or _ for
+global): text, numbers, true/false, lists or objects. Plans read them as
+${context.SCOPE.KEY}. Every write is versioned with its author; locked
+entries can only be changed from the CLI.`}
 
 	var desc string
 	set := &cli.Command{
 		Name:      "set",
-		ArgsUsage: "SCOPE KEY JSON",
-		Usage:     "Write an entry (a JSON value; plain text is stored as a string)",
-		UsageText: `  mcpd context set aws default_region '"us-east-1"'`,
+		ArgsUsage: "SCOPE KEY VALUE",
+		Usage:     "Write an entry (plain text is stored as text)",
+		UsageText: `  mcpd context set aws default_region us-east-1
+  mcpd context set _ oncall ops --description "team on call"`,
 		Action: run(exact(3), func(ctx context.Context, cmd *cli.Command, args []string) error {
 			val := args[2]
 			if !json.Valid([]byte(val)) {
@@ -51,7 +53,11 @@ with its author; locked entries can only be changed from the CLI.`}
 				if err != nil {
 					return err
 				}
-				return g.show(map[string]any{"scope": e.Scope, "key": e.Key, "value": decodeJSON(string(e.Value)), "description": e.Description,
+				val := decodeJSON(string(e.Value))
+				if val == nil {
+					val = "(null)"
+				}
+				return g.show(map[string]any{"scope": e.Scope, "key": e.Key, "value": val, "description": e.Description,
 					"version": e.Version, "author": e.Author, "locked": e.Locked, "updated": e.UpdatedAt})
 			})
 		}),
@@ -74,10 +80,7 @@ with its author; locked entries can only be changed from the CLI.`}
 				}
 				var rows [][]string
 				for _, e := range es {
-					v := string(e.Value)
-					if len(v) > 60 {
-						v = v[:57] + "..."
-					}
+					v := cell(inline(decodeJSON(string(e.Value))), 60)
 					lock := ""
 					if e.Locked {
 						lock = "locked"
@@ -102,7 +105,11 @@ with its author; locked entries can only be changed from the CLI.`}
 				}
 				var rows [][]string
 				for _, r := range h {
-					rows = append(rows, []string{fmt.Sprint(r.Version), string(r.Value), r.Author, ago(r.CreatedAt)})
+					v := cell(inline(decodeJSON(string(r.Value))), 60)
+					if r.Deleted {
+						v = "(deleted)"
+					}
+					rows = append(rows, []string{fmt.Sprint(r.Version), v, r.Author, ago(r.CreatedAt)})
 				}
 				return g.table(h, []string{"VERSION", "VALUE", "AUTHOR", "WHEN"}, rows)
 			})
@@ -131,13 +138,25 @@ with its author; locked entries can only be changed from the CLI.`}
 		}
 	}
 
+	var delYes bool
 	del := &cli.Command{
 		Name:      "delete",
 		ArgsUsage: "SCOPE KEY",
 		Usage:     "Delete an entry",
+		Flags:     []cli.Flag{yesFlag(&delYes)},
 		Action: run(exact(2), func(ctx context.Context, cmd *cli.Command, args []string) error {
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
-				return a.Store.DeleteEntry(ctx, args[0], args[1], "cli", true)
+				if _, err := a.Store.GetEntry(ctx, args[0], args[1]); err != nil {
+					return err
+				}
+				if err := g.sure(delYes, fmt.Sprintf("Delete context %s.%s?", args[0], args[1])); err != nil {
+					return err
+				}
+				if err := a.Store.DeleteEntry(ctx, args[0], args[1], "cli", true); err != nil {
+					return err
+				}
+				fmt.Fprintf(g.stdout, "deleted %s.%s\n", args[0], args[1])
+				return nil
 			})
 		}),
 	}

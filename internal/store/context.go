@@ -35,6 +35,7 @@ type EntryRevision struct {
 	Key       string    `json:"key" gorm:"not null;index:rev_key"`
 	Version   int64     `json:"version" gorm:"not null"`
 	Value     JSON      `json:"value" gorm:"type:text;not null"` // null for a deletion
+	Deleted   bool      `json:"deleted,omitempty" gorm:"not null;default:false"`
 	Author    string    `json:"author,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -190,6 +191,6 @@ func (s *Store) DeleteEntry(ctx context.Context, scope, key, author string, huma
 		if err := tx.Delete(&cur).Error; err != nil {
 			return err
 		}
-		return tx.Create(&EntryRevision{Scope: scope, Key: key, Version: cur.Version + 1, Value: "null", Author: author}).Error
+		return tx.Create(&EntryRevision{Scope: scope, Key: key, Version: cur.Version + 1, Value: "null", Deleted: true, Author: author}).Error
 	})
 }

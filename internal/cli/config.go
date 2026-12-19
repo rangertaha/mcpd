@@ -81,7 +81,11 @@ func configCmd(g *globals) *cli.Command {
 				return err
 			}
 			s, _ := config.Lookup(args[0])
-			fmt.Fprintf(g.stdout, "%s back to default (%s)\n", args[0], s.Default)
+			def := s.Default
+			if def == "" {
+				def = "none"
+			}
+			fmt.Fprintf(g.stdout, "%s back to default (%s)\n", args[0], def)
 			return nil
 		}),
 	}

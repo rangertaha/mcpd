@@ -238,12 +238,22 @@ a named configuration to use with: mcpd p NAME --profile PROFILE ...`,
 	configure.Flags = append(configure.Flags, &cli.StringFlag{Name: "profile", Usage: "save --config as this named provider configuration", Destination: &profile})
 	configure.Flags = append(configure.Flags, &cli.BoolFlag{Name: "delete-profile", Usage: "delete the --profile", Destination: &dropProfile})
 
+	var removeYes bool
 	remove := &cli.Command{
 		Name:      "remove",
 		ArgsUsage: "NAME",
 		Usage:     "Uninstall a plugin and its plugin-scoped secrets",
+		Flags:     []cli.Flag{yesFlag(&removeYes)},
 		Action: run(exact(1), func(ctx context.Context, cmd *cli.Command, args []string) error {
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
+				if !builtinName(args[0]) {
+					if _, err := a.Store.GetPlugin(ctx, args[0]); err != nil {
+						return err
+					}
+					if err := g.sure(removeYes, fmt.Sprintf("Remove plugin %s, its settings and the secrets stored for it?", args[0])); err != nil {
+						return err
+					}
+				}
 				if err := a.Remove(ctx, args[0]); err != nil {
 					return err
 				}
@@ -343,4 +353,14 @@ func clearedNote(c app.Cleared) string {
 		parts = append(parts, "its profiles ("+strings.Join(c.Profiles, ", ")+") were removed")
 	}
 	return strings.Join(parts, " and ")
+}
+
+// builtinName reports whether name is a built-in provider.
+func builtinName(name string) bool {
+	for _, n := range app.Builtins() {
+		if n == name {
+			return true
+		}
+	}
+	return false
 }

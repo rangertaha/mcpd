@@ -387,6 +387,9 @@ func TestPruneAndViews(t *testing.T) {
 		if _, err := s.AddChange(ctx, Change{Run: id, Plan: "p", Address: "resource.a", Action: ActionCreate, Status: "ok"}); err != nil {
 			t.Fatal(err)
 		}
+		if err := s.FinishRun(ctx, id, "ok", "", "", ""); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := s.PutEntry(ctx, Entry{Key: "k", Value: JSON(fmt.Sprint(i))}, PutOptions{}); err != nil {
 			t.Fatal(err)
 		}

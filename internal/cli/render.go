@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -147,4 +148,52 @@ func decodeJSON(s string) any {
 		return s
 	}
 	return v
+}
+
+// inline renders a value on one line for a table cell, as plain text:
+// text unquoted, lists as a, b, maps as key=value, null as (null).
+func inline(v any) string { return inlineAt(v, 0) }
+
+func inlineAt(v any, depth int) string {
+	switch x := v.(type) {
+	case nil:
+		return "(null)"
+	case string:
+		return x
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case []any:
+		parts := make([]string, len(x))
+		for i, e := range x {
+			parts[i] = inlineAt(e, depth+1)
+		}
+		if depth > 0 {
+			return "[" + strings.Join(parts, ", ") + "]"
+		}
+		return strings.Join(parts, ", ")
+	case map[string]any:
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		parts := make([]string, len(keys))
+		for i, k := range keys {
+			parts[i] = k + "=" + inlineAt(x[k], depth+1)
+		}
+		if depth > 0 {
+			return "{" + strings.Join(parts, ", ") + "}"
+		}
+		return strings.Join(parts, ", ")
+	default:
+		return fmt.Sprint(x)
+	}
+}
+
+// cell shortens s to fit a table column.
+func cell(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-3]) + "..."
+	}
+	return s
 }
