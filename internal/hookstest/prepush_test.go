@@ -11,6 +11,20 @@ import (
 
 const zero = "0000000000000000000000000000000000000000"
 
+// env is the environment without anything an outer run passes down:
+// FAST (the hook's own switch), and GIT_* variables, which inside a git
+// hook could point these commands at the real repository.
+func env(extra ...string) []string {
+	var out []string
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "GIT_") || strings.HasPrefix(kv, "FAST=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, extra...)
+}
+
 // repo makes a repository with a stub Makefile whose check and fuzz
 // targets say they ran (check fails when FAILCHECK exists).
 func repo(t *testing.T) (string, func(args ...string) string) {
@@ -20,7 +34,7 @@ func repo(t *testing.T) (string, func(args ...string) string) {
 		t.Helper()
 		cmd := exec.Command("git", args...)
 		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
+		cmd.Env = env("GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com", "GIT_CONFIG_GLOBAL=/dev/null")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -39,12 +53,12 @@ func repo(t *testing.T) (string, func(args ...string) string) {
 }
 
 // push runs the hook as git would for pushing sha to remote ref.
-func push(t *testing.T, dir, ref, sha string, env ...string) (string, error) {
+func push(t *testing.T, dir, ref, sha string, extra ...string) (string, error) {
 	t.Helper()
 	hook, _ := filepath.Abs("../../scripts/hooks/pre-push")
 	cmd := exec.Command(hook, "origin", "/dev/null")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), append(env, "GIT_CONFIG_GLOBAL=/dev/null", "TMPDIR="+t.TempDir())...)
+	cmd.Env = env(append(extra, "GIT_CONFIG_GLOBAL=/dev/null", "TMPDIR="+t.TempDir())...)
 	cmd.Stdin = strings.NewReader("refs/heads/x " + sha + " " + ref + " " + zero + "\n")
 	out, err := cmd.CombinedOutput()
 	return string(out), err
