@@ -872,7 +872,16 @@ func nonce() string {
 // replaceFile renames tmp over path. Without posix-rename@openssh.com, a
 // plain rename fails if path exists, so path is removed first; any other
 // failure leaves path as it was.
-func replaceFile(sc *sftp.Client, tmp, path string) error {
+// renamer is the part of an SFTP client replaceFile uses.
+type renamer interface {
+	HasExtension(name string) (string, bool)
+	PosixRename(oldname, newname string) error
+	Rename(oldname, newname string) error
+	Lstat(p string) (os.FileInfo, error)
+	Remove(p string) error
+}
+
+func replaceFile(sc renamer, tmp, path string) error {
 	if _, ok := sc.HasExtension("posix-rename@openssh.com"); ok {
 		return sc.PosixRename(tmp, path)
 	}
@@ -883,8 +892,18 @@ func replaceFile(sc *sftp.Client, tmp, path string) error {
 	if st, serr := sc.Lstat(path); serr != nil || st.IsDir() {
 		return err // not there to replace, or a directory: keep it
 	}
-	if rerr := sc.Remove(path); rerr != nil {
+	// Plain SFTP rename will not overwrite. Move the original aside
+	// rather than delete it, so a failed second rename can put it back.
+	backup := tmp + ".old"
+	if rerr := sc.Rename(path, backup); rerr != nil {
 		return err
 	}
-	return sc.Rename(tmp, path)
+	if rerr := sc.Rename(tmp, path); rerr != nil {
+		if berr := sc.Rename(backup, path); berr != nil {
+			return fmt.Errorf("%w; the original is kept at %s", rerr, backup)
+		}
+		return rerr
+	}
+	_ = sc.Remove(backup)
+	return nil
 }
