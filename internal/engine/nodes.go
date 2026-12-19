@@ -174,6 +174,15 @@ func (r *runState) readData(ctx context.Context, nr *NodeResult, prov tfplugin.I
 		r.setValue(nr.Address, cty.UnknownVal(b.ImpliedType()))
 		return nil
 	}
+	if IsReadOnly(ctx) {
+		guard := r.e.DataGuard
+		if guard == nil {
+			guard = CheckData
+		}
+		if err := guard(ctx, key, n.Type, cfg); err != nil {
+			return err
+		}
+	}
 	res, err := prov.ReadData(ctx, n.Type, cfg)
 	nr.Diagnostics = res.Diagnostics.String()
 	if err != nil {
@@ -218,15 +227,21 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 	b := schema.Block
 	lc := n.lifecycle()
 	protected := stored.Protected || lc.PreventDestroy
+	typeChange := ""
 	if stored.Address != "" && (stored.Type != n.Type || stored.Plugin != key) {
 		// The node changed type or provider: delete the old object first.
 		if protected {
 			nr.Action = store.ActionReplace
 			return errProtected(nr.Address, "replace")
 		}
-		if err := r.destroyWith(ctx, stored, nil); err != nil {
-			nr.Action = store.ActionReplace
-			return err
+		if r.action == ActionApply {
+			if err := r.destroyWith(ctx, stored, nil); err != nil {
+				nr.Action = store.ActionReplace
+				return err
+			}
+		} else {
+			// A plan changes nothing: show the replace, plan the new object.
+			typeChange = fmt.Sprintf("replaced because it changed from %s (%s) to %s (%s)", stored.Type, stored.Plugin, n.Type, key)
 		}
 		stored = store.Resource{}
 	}
@@ -264,6 +279,9 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 		nr.Diagnostics = joinLines(nr.Diagnostics, "replaced because "+t+" changed (replace_triggered_by)")
 	}
 	switch {
+	case typeChange != "":
+		nr.Action = store.ActionReplace
+		nr.Diagnostics = joinLines(nr.Diagnostics, typeChange)
 	case prior.IsNull():
 		nr.Action = store.ActionCreate
 	case replace:

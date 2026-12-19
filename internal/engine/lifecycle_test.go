@@ -210,3 +210,36 @@ func TestCreateBeforeDestroyAndTriggers(t *testing.T) {
 		t.Fatalf("bad trigger: %v", err)
 	}
 }
+
+// A plan must change nothing, even when a node moves to another provider.
+func TestPlanProviderChangeDeletesNothing(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	a := filepath.Join(t.TempDir(), "a")
+	put(t, st, "p", lcSpec(t, map[string]map[string]any{"a": file(a, "1", nil)}))
+	mustApply(t, e, "p")
+	n := file(a, "1", nil)
+	n["provider"] = "alt"
+	b, _ := json.Marshal(map[string]any{"providers": map[string]any{"alt": map[string]any{"plugin": "mcpdtest"}}, "resources": map[string]any{"a": n}})
+	put(t, st, "p", string(b))
+	rep, err := e.Execute(ctx, "p", Options{Action: ActionPlan})
+	if err != nil || rep.Status != StatusOK {
+		t.Fatalf("plan: %v %+v", err, rep)
+	}
+	if got := rep.Nodes[0]; got.Action != store.ActionReplace || !strings.Contains(got.Diagnostics, "changed from") {
+		t.Fatalf("planned %+v", got)
+	}
+	if _, err := os.Stat(a); err != nil {
+		t.Fatal("plan deleted the object")
+	}
+	if r, err := st.GetResource(ctx, "p", "resource.a"); err != nil || r.Plugin != "mcpdtest" {
+		t.Fatalf("plan changed state: %v %+v", err, r)
+	}
+	mustApply(t, e, "p")
+	if r, _ := st.GetResource(ctx, "p", "resource.a"); r.Plugin != "alt" {
+		t.Fatalf("apply: %+v", r)
+	}
+	if _, err := os.Stat(a); err != nil {
+		t.Fatal("apply should recreate the file")
+	}
+}
