@@ -824,7 +824,7 @@ func (g *globals) printChange(rep *engine.Report) {
 		for _, k := range names {
 			b, af := before[k], after[k]
 			bs, as := valueText(b), valueText(af)
-			if bs == as || (af == nil && n.Action != "delete") {
+			if bs == as || (af == nil && (b == nil || n.Action == "create")) {
 				continue
 			}
 			switch {
@@ -834,6 +834,8 @@ func (g *globals) printChange(rep *engine.Report) {
 				}
 			case b == nil:
 				fmt.Fprintf(g.stdout, "    %s: %s\n", k, as)
+			case af == nil:
+				fmt.Fprintf(g.stdout, "    %s: %s -> (none)\n", k, bs) // cleared
 			default:
 				fmt.Fprintf(g.stdout, "    %s: %s -> %s\n", k, bs, as)
 			}

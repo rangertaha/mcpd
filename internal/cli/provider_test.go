@@ -101,6 +101,10 @@ func TestProviderCommands(t *testing.T) {
 	if b, _ := os.ReadFile(f); string(b) != "> hi" {
 		t.Fatalf("declined update changed the file: %q", b)
 	}
+	// The confirmation shows a cleared attribute.
+	if out := e.ok("n\n", "p", "mcpdtest", "file", "update", "--ref", "a", "--unset", "tags"); !strings.Contains(out, "tags: ") || !strings.Contains(out, "-> (none)") {
+		t.Fatalf("unset not shown: %s", out)
+	}
 	e.ok("", "p", "mcpdtest", "file", "update", "--ref", "a", "--content", "bye", "--unset", "tags", "--yes")
 	if b, _ := os.ReadFile(f); string(b) != "> bye" {
 		t.Fatalf("update: %q", b)
