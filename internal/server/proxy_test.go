@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -415,5 +416,70 @@ func TestModuleSaveChecks(t *testing.T) {
 	res, isErr = c.call("plan_run", map[string]any{"name": "nevermade", "action": "apply", "if_version": 1, "spec": empty})
 	if !isErr || !strings.Contains(res, `plan "nevermade" does not exist (expected version 1)`) || !strings.Contains(res, "conflict") {
 		t.Fatalf("nevermade: %s", res)
+	}
+}
+
+// Saving and running count module depth the same way: a chain 16 deep
+// saves, re-saves, runs and lets its leaf change without force; 17 deep
+// is refused by save and run alike.
+func TestModuleDepthSameForSaveAndRun(t *testing.T) {
+	c, a := start(t)
+	ctx := context.Background()
+	link := func(i int) map[string]any {
+		return map[string]any{"modules": map[string]any{"m": map[string]any{"plan": fmt.Sprintf("l%d", i-1)}}}
+	}
+	c.ok("plan_create", map[string]any{"name": "l0", "spec": map[string]any{}})
+	for i := 1; i <= 16; i++ {
+		c.ok("plan_create", map[string]any{"name": fmt.Sprintf("l%d", i), "spec": link(i)})
+	}
+	c.ok("plan_run", map[string]any{"name": "l16", "action": "plan"})
+	c.ok("plan_update", map[string]any{"name": "l16", "spec": link(16)})
+	c.ok("plan_update", map[string]any{"name": "l0", "spec": map[string]any{"description": "leaf"}})
+
+	if v := c.ok("plan_validate", map[string]any{"spec": link(16)}); v["valid"] != true {
+		t.Fatalf("validate 16 deep: %v", v)
+	}
+	res, isErr := c.call("plan_create", map[string]any{"name": "l17", "spec": link(17)})
+	if !isErr || !strings.Contains(res, "nested more than 16 deep") {
+		t.Fatalf("17 deep saved: %s", res)
+	}
+	saveMsg := res[strings.Index(res, "modules nested"):]
+	// An unnamed spec cannot name itself in the trail, but fails at the
+	// same depth with the same limit.
+	if v, isErr := c.call("plan_validate", map[string]any{"spec": link(17)}); !isErr || !strings.Contains(v, "nested more than 16 deep") ||
+		strings.Count(v, "module m:") != strings.Count(res, "module m:") {
+		t.Fatalf("validate 17 deep: %s (save said %s)", v, res)
+	}
+	// Saved behind the check's back, it fails to run with the same message.
+	b, _ := json.Marshal(link(17))
+	if err := a.Store.CreatePlan(ctx, store.Plan{Name: "l17", Spec: string(b)}); err != nil {
+		t.Fatal(err)
+	}
+	res, isErr = c.call("plan_run", map[string]any{"name": "l17", "action": "plan"})
+	if !isErr || !strings.Contains(res, saveMsg) {
+		t.Fatalf("run of 17 deep: %s (save said %s)", res, saveMsg)
+	}
+}
+
+// A dependant that was already broken does not block an update; one the
+// update would break does.
+func TestCheckUsersOnlyNewBreakage(t *testing.T) {
+	c, _ := start(t)
+	in := map[string]any{"inputs": map[string]any{"name": map[string]any{"type": "string"}}}
+	c.ok("plan_create", map[string]any{"name": "c", "spec": in})
+	c.ok("plan_create", map[string]any{"name": "gone", "spec": map[string]any{}})
+	c.ok("plan_create", map[string]any{"name": "a", "spec": map[string]any{"modules": map[string]any{
+		"c": map[string]any{"plan": "c", "inputs": map[string]any{"name": "x"}}, "g": map[string]any{"plan": "gone"}}}})
+	c.ok("plan_delete", map[string]any{"name": "gone", "force": true})
+	// a is already broken (gone was deleted): a harmless change to c is fine,
+	// and so is one that would also break a.
+	c.ok("plan_update", map[string]any{"name": "c", "spec": map[string]any{"description": "same", "inputs": in["inputs"]}})
+	c.ok("plan_update", map[string]any{"name": "c", "spec": map[string]any{}})
+	// b works now; the same breaking change is refused for it.
+	c.ok("plan_update", map[string]any{"name": "c", "spec": in, "force": true})
+	c.ok("plan_create", map[string]any{"name": "b", "spec": map[string]any{"modules": map[string]any{
+		"c": map[string]any{"plan": "c", "inputs": map[string]any{"name": "x"}}}}})
+	if res, isErr := c.call("plan_update", map[string]any{"name": "c", "spec": map[string]any{}}); !isErr || !strings.Contains(res, "would break plan b") || strings.Contains(res, "plan a") {
+		t.Fatalf("breaking update: %s", res)
 	}
 }
