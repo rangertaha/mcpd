@@ -55,3 +55,14 @@ func FuzzPick(f *testing.F) {
 		pick(v, path)
 	})
 }
+
+// A negative index is an error, not the whole list.
+func TestPickNegativeIndex(t *testing.T) {
+	v := map[string]any{"tags": []any{"a", "b"}}
+	if got, ok := pick(v, "tags[-1]"); ok {
+		t.Fatalf("tags[-1] gave %v", got)
+	}
+	if got, ok := pick(v, "tags[1]"); !ok || got != "b" {
+		t.Fatalf("tags[1] gave %v %v", got, ok)
+	}
+}

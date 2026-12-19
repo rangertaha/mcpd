@@ -422,6 +422,9 @@ func (g *globals) typeCmd(a *app.App, cat *catalog.Provider, t *catalog.Type) *c
 				&cli.StringSliceFlag{Name: "filter", Usage: "only resources whose attribute has this value: key=value (repeat; tags.Env=prod reaches into maps)"},
 			},
 			Action: run(exact(0), func(ctx context.Context, cmd *cli.Command, _ []string) error {
+				if cmd.String("query") != "" {
+					return errors.New("--query picks attributes of one resource (get, create, update); to narrow a list use --filter key=value")
+				}
 				filter := map[string]string{}
 				for _, f := range cmd.StringSlice("filter") {
 					k, v, ok := strings.Cut(f, "=")
@@ -971,7 +974,7 @@ func pick(v any, path string) (any, bool) {
 		name, idx := part, -1
 		if i := strings.Index(part, "["); i >= 0 && strings.HasSuffix(part, "]") {
 			n, err := strconv.Atoi(part[i+1 : len(part)-1])
-			if err != nil {
+			if err != nil || n < 0 { // -1 would read as "no index"
 				return nil, false
 			}
 			name, idx = part[:i], n

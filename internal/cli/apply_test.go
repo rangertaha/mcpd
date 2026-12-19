@@ -100,3 +100,12 @@ func TestResourceFileChecked(t *testing.T) {
 	_ = os.WriteFile(j, []byte(`{"password": "${secret.pw}"}`), 0o600)
 	e.ok("", "p", "mcpdtest", "file", "create", "--name", "a", "--filename", f, "--content", "x", "-f", j, "--yes")
 }
+
+// list refuses --query instead of ignoring it.
+func TestListRejectsQuery(t *testing.T) {
+	e := newEnv(t)
+	e.ok("", "plugin", "install", buildTestProvider(t), "--name", "mcpdtest")
+	if _, errs, code := e.run("", "p", "mcpdtest", "file", "list", "--query", "content"); code == 0 || !strings.Contains(errs, "--filter") {
+		t.Fatalf("list --query: exit %d: %s", code, errs)
+	}
+}
