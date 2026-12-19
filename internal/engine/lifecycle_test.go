@@ -336,3 +336,17 @@ func TestPartialCreateTracked(t *testing.T) {
 		t.Fatalf("partly created object untracked: %v %+v", err, r)
 	}
 }
+
+// A node the preview showed changing that now needs nothing is fine.
+func TestApplyExpectAllowsNoop(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	f := filepath.Join(t.TempDir(), "f")
+	put(t, st, "x", `{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "`+f+`", "content": "a"}}}}`)
+	if rep, _ := e.Execute(ctx, "x", Options{Action: ActionApply}); rep.Status != StatusOK {
+		t.Fatalf("%+v", rep)
+	}
+	if rep, _ := e.Execute(ctx, "x", Options{Action: ActionApply, Expect: map[string]string{"resource.f": store.ActionUpdate}}); rep.Status != StatusOK {
+		t.Fatalf("no-op refused: %+v", rep)
+	}
+}

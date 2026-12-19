@@ -682,8 +682,8 @@ func (r *runState) outputs(ctx context.Context) map[string]any {
 // expected refuses, in an apply with a preview, an action the preview
 // did not show.
 func (r *runState) expected(addr, action string) error {
-	if r.expect == nil || r.action != ActionApply {
-		return nil
+	if r.expect == nil || r.action != ActionApply || action == store.ActionNoop {
+		return nil // doing nothing never exceeds the preview
 	}
 	want, ok := r.expect[addr]
 	if !ok {
