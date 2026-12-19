@@ -503,7 +503,7 @@ var ErrPlanChanged = errors.New("the plan changed or is running")
 // cannot both pass.
 func (s *Store) SwapSpec(ctx context.Context, name, old, spec string) error {
 	tx := s.with(ctx).Model(&Plan{}).Where("name = ? AND spec = ? AND locked_by = 0", name, old).
-		Updates(map[string]any{"spec": spec, "updated_at": time.Now()})
+		Updates(map[string]any{"spec": spec, "version": gorm.Expr("version + 1"), "updated_at": time.Now()})
 	if tx.Error != nil {
 		return tx.Error
 	}
@@ -518,7 +518,7 @@ func (s *Store) SwapSpec(ctx context.Context, name, old, spec string) error {
 // saved.
 func (s *Store) SwapSpecLocked(ctx context.Context, name string, run int64, old, spec string) error {
 	tx := s.with(ctx).Model(&Plan{}).Where("name = ? AND spec = ? AND locked_by = ?", name, old, run).
-		Updates(map[string]any{"spec": spec, "updated_at": time.Now()})
+		Updates(map[string]any{"spec": spec, "version": gorm.Expr("version + 1"), "updated_at": time.Now()})
 	if tx.Error != nil {
 		return tx.Error
 	}

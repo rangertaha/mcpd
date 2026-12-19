@@ -826,3 +826,29 @@ func TestDeletePlanRespectsLock(t *testing.T) {
 		t.Fatal("stray rows")
 	}
 }
+
+// Every spec write bumps the version, so if_version catches a resource
+// change that swapped the spec in between.
+func TestSpecSwapsBumpVersion(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	if err := s.CreatePlan(ctx, Plan{Name: "p", Spec: `{"a":1}`}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SwapSpec(ctx, "p", `{"a":1}`, `{"a":2}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LockPlan(ctx, "p", 7); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SwapSpecLocked(ctx, "p", 7, `{"a":2}`, `{"a":3}`); err != nil {
+		t.Fatal(err)
+	}
+	s.UnlockPlan(ctx, "p", 7)
+	if p, _ := s.GetPlan(ctx, "p"); p.Version != 3 {
+		t.Fatalf("version %d after two swaps", p.Version)
+	}
+	if err := s.UpdatePlanIf(ctx, Plan{Name: "p", Spec: `{"a":"stale"}`}, 1); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale save after swaps: %v", err)
+	}
+}
