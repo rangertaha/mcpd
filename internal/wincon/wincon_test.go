@@ -158,19 +158,21 @@ func TestWinRM(t *testing.T) {
 	}
 	// Concurrent uploads to one path each write their own temp file, and
 	// a failed upload leaves none behind.
-	var wg sync.WaitGroup
-	errs := make([]error, 4)
-	for i := range errs {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			_, errs[i] = m.Upload(ctx, tg, dir+"/same.txt", bytes.Repeat([]byte{byte('a' + i)}, 200000))
-		}(i)
-	}
-	wg.Wait()
-	for i, err := range errs {
-		if err != nil {
-			t.Fatalf("concurrent upload %d: %v", i, err)
+	for round := 0; round < 3; round++ {
+		var wg sync.WaitGroup
+		errs := make([]error, 8)
+		for i := range errs {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				_, errs[i] = m.Upload(ctx, tg, dir+"/same.txt", bytes.Repeat([]byte{byte('a' + i)}, 200000))
+			}(i)
+		}
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("concurrent upload %d (round %d): %v", i, round, err)
+			}
 		}
 	}
 	if err := os.Mkdir(dir+"/adir", 0o755); err != nil {

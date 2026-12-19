@@ -409,7 +409,11 @@ func (m *Manager) Upload(ctx context.Context, t Target, path string, content []b
 		`if (Test-Path -LiteralPath $p -PathType Container) { throw "$p is a directory" }; `+
 		`try { [IO.File]::WriteAllBytes($t,[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())); `+
 		`$h=(Get-FileHash -Algorithm SHA256 -LiteralPath $t).Hash; `+
-		`Move-Item -Force -LiteralPath $t -Destination $p } finally { if (Test-Path -LiteralPath $t) { Remove-Item -Force -LiteralPath $t } }; $h`, psQuote(path), psQuote(nonce()))
+		// One replacing move, not Move-Item -Force (delete, then move),
+		// which concurrent uploads to one path race. Windows PowerShell
+		// 5.1 (.NET Framework) has no overwrite overload: Replace then.
+		`if ([IO.File].GetMethod('Move',[type[]]@([string],[string],[bool]))) { [IO.File]::Move($t,$p,$true) } `+
+		`elseif (Test-Path -LiteralPath $p) { [IO.File]::Replace($t,$p,$null) } else { [IO.File]::Move($t,$p) } } finally { if (Test-Path -LiteralPath $t) { Remove-Item -Force -LiteralPath $t } }; $h`, psQuote(path), psQuote(nonce()))
 	res, err := m.Exec(ctx, t, ExecRequest{Command: script, Stdin: base64.StdEncoding.EncodeToString(content) + "\r\n"})
 	if err != nil {
 		return nil, err
