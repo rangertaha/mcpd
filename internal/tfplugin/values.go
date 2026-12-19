@@ -433,6 +433,38 @@ func (b *Block) SensitivePath(path []string) bool {
 	return false
 }
 
+// SensitiveWithin reports whether the value at path is sensitive or holds
+// a sensitive attribute below it: SensitivePath, or a nested block or
+// attribute at path with a sensitive attribute inside.
+func (b *Block) SensitiveWithin(path []string) bool {
+	if b.SensitivePath(path) {
+		return true
+	}
+	attrs, blocks := b.Attributes, b.BlockTypes
+	for i := 0; i < len(path); i++ {
+		step := path[i]
+		if a, ok := attrs[step]; ok {
+			if a.Nested == nil {
+				return false
+			}
+			if a.Nested.Nesting != NestingSingle && a.Nested.Nesting != NestingGroup {
+				i++
+			}
+			attrs, blocks = a.Nested.Attributes, nil
+			continue
+		}
+		if nb, ok := blocks[step]; ok {
+			if nb.Nesting != NestingSingle && nb.Nesting != NestingGroup {
+				i++
+			}
+			attrs, blocks = nb.Block.Attributes, nb.Block.BlockTypes
+			continue
+		}
+		return false
+	}
+	return (&Block{Attributes: attrs, BlockTypes: blocks}).HasSensitive()
+}
+
 // HasSensitive reports whether any attribute at any depth is sensitive.
 func (b *Block) HasSensitive() bool {
 	if b == nil {

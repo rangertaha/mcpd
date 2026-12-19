@@ -916,3 +916,26 @@ func TestCreateBeforeDestroyDeposed(t *testing.T) {
 		t.Fatalf("after cleanup: %+v", r)
 	}
 }
+
+// A reference to a nested block holding a sensitive attribute is marked
+// sensitive, and only that attribute is hidden from error text.
+func TestNestedBlockRefSensitive(t *testing.T) {
+	blk := &tfplugin.Block{BlockTypes: map[string]*tfplugin.NestedBlock{"conn": {Nesting: tfplugin.NestingSingle, Block: &tfplugin.Block{
+		Attributes: map[string]*tfplugin.Attribute{"host": {Type: cty.String}, "password": {Type: cty.String, Sensitive: true}}}}}}
+	r := &runState{
+		values: map[string]cty.Value{"resource.db": cty.ObjectVal(map[string]cty.Value{"conn": cty.ObjectVal(map[string]cty.Value{
+			"host": cty.StringVal("db.internal"), "password": cty.StringVal("hunter22")})})},
+		sens:   map[string]map[string]bool{"resource.db": {}},
+		blocks: map[string]*tfplugin.Block{"resource.db": blk},
+	}
+	v, err := r.resolver(context.Background(), "")(Ref{Kind: "resource", Name: "db", Path: []string{"conn"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.IsMarked() {
+		t.Fatal("block with a sensitive attribute not marked sensitive")
+	}
+	if got := r.scrub("db.internal refused hunter22"); got != "db.internal refused (sensitive)" {
+		t.Fatalf("scrubbed: %q", got)
+	}
+}

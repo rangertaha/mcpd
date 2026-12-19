@@ -561,15 +561,15 @@ func (r *runState) sensitiveIn(ref Ref) func(cty.Path) bool {
 	case "var", "secret", "context":
 		return nil
 	}
-	if len(ref.Path) > 0 {
-		return nil // the value is one attribute: marked only when sensitive
-	}
 	addr := ref.Address()
 	r.mu.Lock()
 	sens, blk := r.sens[addr], r.blocks[addr]
 	r.mu.Unlock()
+	if len(ref.Path) > 0 && (sens[ref.Path[0]] || blk != nil && blk.SensitivePath(ref.Path)) {
+		return nil // the value itself is sensitive: all of it
+	}
 	return func(p cty.Path) bool {
-		names := make([]string, 0, len(p))
+		names := append(make([]string, 0, len(ref.Path)+len(p)), ref.Path...)
 		for _, step := range p {
 			switch s := step.(type) {
 			case cty.GetAttrStep:
@@ -725,7 +725,7 @@ func (r *runState) resolve(ctx context.Context, plugin string) Resolver {
 				return cty.NilVal, fmt.Errorf("${%s}: %w", ref, err)
 			}
 			if len(ref.Path) == 0 && (len(sens) > 0 || blk.HasSensitive()) ||
-				len(ref.Path) > 0 && (sens[ref.Path[0]] || blk != nil && blk.SensitivePath(ref.Path)) {
+				len(ref.Path) > 0 && (sens[ref.Path[0]] || blk != nil && blk.SensitiveWithin(ref.Path)) {
 				out = out.Mark(sensitiveMark)
 			}
 			return out, nil
