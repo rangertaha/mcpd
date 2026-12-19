@@ -14,6 +14,9 @@ else
 fi
 if [ -d /run/systemd/system ]; then
 	systemctl daemon-reload >/dev/null 2>&1 || true
+	# On upgrade, a running daemon moves to the new binary; one that is not
+	# running (a fresh install) stays stopped.
+	systemctl try-restart mcpd >/dev/null 2>&1 || true
 fi
 cat <<'MSG'
 mcpd is installed. To start it now and at boot:

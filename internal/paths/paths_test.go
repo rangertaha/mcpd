@@ -3,6 +3,7 @@ package paths
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -130,5 +131,29 @@ func TestEnsureRuntime(t *testing.T) {
 	}
 	if fi, _ := os.Stat(d.Runtime); fi.Mode().Perm() != 0o750 {
 		t.Fatalf("group access removed: %o", fi.Mode().Perm())
+	}
+}
+
+// Root is refused a state directory that belongs to another user (the
+// service's), so it never leaves files there that user cannot open; a
+// root-owned or missing one is fine, and other users are not checked.
+func TestRootRefusedOthersState(t *testing.T) {
+	base := t.TempDir()
+	d := Dirs{Config: base + "/c", State: base + "/s", Cache: base + "/k", Runtime: base + "/r"}
+	if err := d.Ensure(); err != nil { // not root: never checked
+		t.Fatal(err)
+	}
+	geteuid = func() int { return 0 }
+	defer func() { geteuid = os.Geteuid }()
+	if os.Getuid() == 0 {
+		t.Skip("running as root: the state directory is root's")
+	}
+	err := d.Ensure()
+	if err == nil || !strings.Contains(err.Error(), "sudo -u") {
+		t.Fatalf("root on another user's state: %v", err)
+	}
+	fresh := Dirs{Config: base + "/c2", State: base + "/s2", Cache: base + "/k2", Runtime: base + "/r2"}
+	if err := fresh.checkOwner(); err != nil {
+		t.Fatalf("missing state dir: %v", err)
 	}
 }

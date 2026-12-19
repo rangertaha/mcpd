@@ -8,6 +8,7 @@ package paths
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -45,6 +46,9 @@ func (d Dirs) Socket() string { return filepath.Join(d.Runtime, "mcpd.sock") }
 // StateDirectory= makes 0755 by default). The runtime directory is the
 // daemon's: see EnsureRuntime.
 func (d Dirs) Ensure() error {
+	if err := d.checkOwner(); err != nil {
+		return err
+	}
 	for _, p := range []string{d.Config, d.State, d.Cache, d.Plugins()} {
 		if err := os.MkdirAll(p, 0o700); err != nil {
 			return err
@@ -55,6 +59,28 @@ func (d Dirs) Ensure() error {
 	}
 	return nil
 }
+
+// checkOwner refuses root use of a state directory that belongs to
+// another user (the packaged service's, for one): the files root would
+// create there (database journal, secret key) are root's, and that user
+// could no longer open them.
+func (d Dirs) checkOwner() error {
+	if geteuid() != 0 {
+		return nil
+	}
+	uid, ok := ownerUID(d.State)
+	if !ok || uid == 0 {
+		return nil
+	}
+	who := fmt.Sprint(uid)
+	if u, err := user.LookupId(who); err == nil {
+		who = u.Username
+	}
+	return fmt.Errorf("%s belongs to %s: run mcpd as that user (sudo -u %s mcpd ...) so its files stay readable to it", d.State, who, who)
+}
+
+// geteuid is os.Geteuid; tests replace it.
+var geteuid = os.Geteuid
 
 // EnsureRuntime creates the runtime directory, for the daemon's socket.
 // Its group may enter it (the socket's own mode decides who connects), so
