@@ -400,7 +400,11 @@ func (s *Store) Prune(ctx context.Context, keep int) error {
 		return nil
 	}
 	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
-		old := tx.Raw(`SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY plan ORDER BY id DESC) AS n FROM runs) r WHERE r.n > ?`, keep)
+		// Only finished runs are counted and pruned: a run in progress, or
+		// one holding its plan's lock, keeps its record however many
+		// newer runs (attempts the lock turned away) there are.
+		old := tx.Raw(`SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY plan ORDER BY id DESC) AS n FROM runs
+			WHERE status <> 'running' AND id NOT IN (SELECT locked_by FROM plans WHERE locked_by <> 0)) r WHERE r.n > ?`, keep)
 		if err := tx.Where("run IN (?)", old).Delete(&Change{}).Error; err != nil {
 			return err
 		}

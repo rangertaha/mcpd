@@ -32,6 +32,9 @@ as secret:NAME in env or headers and ${secret.NAME} in plans and provider config
 			if err != nil {
 				return err
 			}
+			if err := runtime.CheckValue(v); err != nil {
+				return err
+			}
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
 				if err := a.Vault.Set(ctx, scope, name, v, desc); err != nil {
 					return err

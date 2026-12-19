@@ -229,7 +229,7 @@ func TestAgentUpdateRefusesStoredClearValue(t *testing.T) {
 	c, a := start(t)
 	ctx := context.Background()
 	c.ok("plugin_install", map[string]any{"source": testProvider, "name": "mcpdtest"})
-	c.ok("secret_set", map[string]any{"name": "mcpdtest/pw", "value": "s3"})
+	c.ok("secret_set", map[string]any{"name": "mcpdtest/pw", "value": "s3cret"})
 	f := filepath.Join(t.TempDir(), "x.txt")
 	c.ok("resource_create", map[string]any{"provider": "mcpdtest", "type": "file", "name": "k",
 		"attributes": map[string]any{"filename": f, "content": "a", "password": "${secret.pw}"}})

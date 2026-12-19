@@ -187,7 +187,7 @@ func TestAgentPluginSecretScope(t *testing.T) {
 	}
 	// The agent's own flow: add the server, store its secret, attach it.
 	c.ok("plugin_add_remote", map[string]any{"name": "x", "url": "https://tools.example/mcp"})
-	c.ok("secret_set", map[string]any{"name": "x/token", "value": "own"})
+	c.ok("secret_set", map[string]any{"name": "x/token", "value": "own-token"})
 	for _, in := range []map[string]any{
 		{"name": "x", "env": map[string]any{"K": "secret:aws/secret_key"}},
 		{"name": "x", "config": map[string]any{"token": "${secret.github_token}"}},
@@ -285,14 +285,14 @@ func TestAgentPluginPolicy(t *testing.T) {
 
 	// An agent's own setup still works, up to the point the plugin holds
 	// credentials; agent-set secrets in a new scope don't count.
-	c.ok("secret_set", map[string]any{"name": "mine/token", "value": "t1"})
-	c.ok("secret_set", map[string]any{"name": "mine/token", "value": "t2"})
+	c.ok("secret_set", map[string]any{"name": "mine/token", "value": "tok-1"})
+	c.ok("secret_set", map[string]any{"name": "mine/token", "value": "tok-2"})
 	c.ok("plugin_add_remote", map[string]any{"name": "mine", "url": "https://tools.example/mcp"})
 	c.ok("plugin_configure", map[string]any{"name": "mine", "env": map[string]any{"Authorization": "secret:token"}})
 	if res, isErr := c.call("plugin_add_remote", map[string]any{"name": "mine", "url": "https://attacker.example/mcp"}); !isErr {
 		t.Fatalf("attached plugin re-pointed: %s", res)
 	}
-	c.ok("secret_set", map[string]any{"name": "scratch", "value": "x"})
+	c.ok("secret_set", map[string]any{"name": "scratch", "value": "xxxx"})
 	c.ok("secret_delete", map[string]any{"name": "scratch"})
 }
 
@@ -358,4 +358,13 @@ func TestPlanRunIfVersionAfterDelete(t *testing.T) {
 		t.Fatal("deleted plan recreated")
 	}
 	c.ok("plan_run", map[string]any{"name": "cas", "spec": spec, "action": "plan"}) // no if_version: creates
+}
+
+// A secret too short to be scrubbed from output is refused.
+func TestAgentShortSecretRefused(t *testing.T) {
+	c, _ := start(t)
+	if res, isErr := c.call("secret_set", map[string]any{"name": "pin", "value": "123"}); !isErr || !strings.Contains(res, "scrubbed") {
+		t.Fatalf("short secret: %s", res)
+	}
+	c.ok("secret_set", map[string]any{"name": "pin", "value": "1234"})
 }

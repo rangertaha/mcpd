@@ -30,6 +30,7 @@ func TestMissingThingsReported(t *testing.T) {
 		{[]string{"plugin", "remove", "mcp"}, "built-in provider"},
 		{[]string{"context", "set", "_", "", "x"}, "context key is empty"},
 		{[]string{"context", "set", "_", "two words", "x"}, "no spaces"},
+		{[]string{"secret", "set", "pin", "--value", "123"}, "can't be scrubbed"},
 	} {
 		code, out := mcpd(c.args...)
 		if code == 0 || !strings.Contains(out, c.want) {

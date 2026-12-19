@@ -759,6 +759,9 @@ func (h *handlers) register(s *mcp.Server) {
 			if err := h.secretMutable(ctx, scope, name); err != nil {
 				return nil, err
 			}
+			if err := runtime.CheckValue(in.Value); err != nil {
+				return nil, err
+			}
 			if err := a.Vault.SetBy(ctx, scope, name, in.Value, in.Description, true); err != nil {
 				return nil, err
 			}

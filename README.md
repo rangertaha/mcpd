@@ -164,7 +164,8 @@ skip the question. Run `mcpd help` or `mcpd COMMAND --help` for the rest.
   installs, shell commands or file writes. People at the CLI are not limited.
 - Secrets an agent stores are scoped to it and cannot replace a person's.
   Agents can list secret names but never read values, and values are scrubbed
-  from errors, history and run reports.
+  from errors, history and run reports. Values shorter than 4 characters are
+  refused, since they could not be told apart from ordinary text.
 - Resources can be protected from deletion (`--prevent-destroy`), and an apply
   only makes the changes its preview showed.
 - Host keys and WinRM certificates are pinned on first contact.
