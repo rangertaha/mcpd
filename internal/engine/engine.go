@@ -168,7 +168,7 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 	rep := &Report{Run: run, Plan: name, Action: o.Action}
 	if err := e.Store.LockPlan(ctx, name, run); err != nil {
 		rep.Status, rep.Errors = StatusFailed, []string{err.Error()}
-		_ = e.Store.FinishRun(ctx, run, StatusFailed, err.Error(), "", "")
+		_ = e.Store.FinishRun(context.WithoutCancel(ctx), run, StatusFailed, err.Error(), "", "")
 		return rep, err
 	}
 	defer e.Store.UnlockPlan(context.WithoutCancel(ctx), name, run)
@@ -196,7 +196,7 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 	}
 	if startErr != nil {
 		rep.Status, rep.Errors = StatusFailed, []string{startErr.Error()}
-		_ = e.Store.FinishRun(ctx, run, StatusFailed, startErr.Error(), "", "")
+		_ = e.Store.FinishRun(context.WithoutCancel(ctx), run, StatusFailed, startErr.Error(), "", "")
 		return rep, startErr
 	}
 	ctx, stopKeepAlive := e.keepAlive(ctx, run)

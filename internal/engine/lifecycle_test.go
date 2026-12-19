@@ -449,3 +449,20 @@ func TestDestroyExpect(t *testing.T) {
 		t.Fatal("listed resource not deleted")
 	}
 }
+
+// A run cancelled before it takes the plan's lock is recorded as
+// failed, not left running.
+func TestCancelBeforeLockFinishesRun(t *testing.T) {
+	e, st, _ := setup(t)
+	put(t, st, "c", `{}`)
+	ctx, cancel := context.WithCancel(context.Background())
+	var id int64
+	_, err := e.Execute(ctx, "c", Options{Action: ActionApply, OnStart: func(run int64) { id = run; cancel() }})
+	if err == nil {
+		t.Fatal("cancelled run reported ok")
+	}
+	r, err := st.GetRun(context.Background(), id)
+	if err != nil || r.Status == "running" {
+		t.Fatalf("run left %q: %v", r.Status, err)
+	}
+}

@@ -54,7 +54,7 @@ func (e *Engine) Import(ctx context.Context, plan, name, id string, given map[st
 		return nil, err
 	}
 	if err := e.Store.LockPlan(ctx, plan, run); err != nil {
-		_ = e.Store.FinishRun(ctx, run, StatusFailed, err.Error(), "", "")
+		_ = e.Store.FinishRun(context.WithoutCancel(ctx), run, StatusFailed, err.Error(), "", "")
 		return nil, err
 	}
 	defer e.Store.UnlockPlan(context.WithoutCancel(ctx), plan, run)
