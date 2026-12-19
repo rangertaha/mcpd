@@ -132,6 +132,7 @@ func Open(ctx context.Context, dirs paths.Dirs, o Options) (*App, error) {
 	a.K8s.Observe = a.Connect.Observe
 	res := &resolver{a: a, locks: map[string]*sync.Mutex{}, hashes: map[string]hashed{}}
 	a.Engine.Resolve = res.Resolve
+	a.Engine.DataGuard = a.dataGuard
 	if tok, err := a.Vault.Get(ctx, "", cfg.GitHubTokenSecret); err == nil {
 		a.Installer.GitHubToken = tok
 	} else if v := os.Getenv("GITHUB_TOKEN"); v != "" {

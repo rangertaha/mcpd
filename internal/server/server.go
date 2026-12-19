@@ -86,7 +86,11 @@ func tool[In any](s *mcp.Server, name, desc string, k kind, fn func(context.Cont
 		start := time.Now()
 		var out any
 		var err error
-		if _, ro := readOnlyServers.Load(s); ro && k != readOnly && name != "plan_run" {
+		_, ro := readOnlyServers.Load(s)
+		if ro {
+			ctx = engine.ReadOnly(ctx)
+		}
+		if ro && k != readOnly && name != "plan_run" {
 			err = errReadOnly
 		} else {
 			out, err = safeCall(func() (any, error) { return fn(ctx, req, in) })
@@ -417,7 +421,7 @@ func (h *handlers) register(s *mcp.Server) {
 			if vars == nil {
 				vars = in.Variables
 			}
-			o := engine.Options{Action: in.Action, Variables: vars, NoRefresh: in.NoRefresh, Parallelism: in.Parallelism}
+			o := engine.Options{Action: in.Action, Variables: vars, NoRefresh: in.NoRefresh, Parallelism: in.Parallelism, ReadOnly: engine.IsReadOnly(ctx)}
 			queue := in.Queue == nil || *in.Queue
 			if in.Wait != nil && !*in.Wait {
 				j, err := a.Runs.Submit(in.Name, o, queue)

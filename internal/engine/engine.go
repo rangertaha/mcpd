@@ -43,12 +43,14 @@ type SecretFunc func(ctx context.Context, plugin, ref string) (string, error)
 
 // Engine executes plans.
 type Engine struct {
-	Store       *store.Store
-	Providers   ProviderSource
-	Secret      SecretFunc
-	Resolve     ResolveFunc // optional
-	Parallelism int         // default 10
-	HistoryRuns int         // runs kept per plan; 0 keeps all
+	Store     *store.Store
+	Providers ProviderSource
+	Secret    SecretFunc
+	Resolve   ResolveFunc // optional
+	// DataGuard vets data sources for read-only callers (default CheckData).
+	DataGuard   DataGuardFunc
+	Parallelism int // default 10
+	HistoryRuns int // runs kept per plan; 0 keeps all
 }
 
 // Options controls one execution.
@@ -64,6 +66,9 @@ type Options struct {
 	// Slots, if set, is a budget shared by concurrent runs: each provider
 	// operation holds one slot.
 	Slots chan struct{}
+	// ReadOnly runs for a read-only caller, as if ctx were marked with
+	// ReadOnly (for runs started on another context, like queued jobs).
+	ReadOnly bool
 }
 
 // NodeResult is what happened to one node.
@@ -98,6 +103,12 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 	case ActionPlan, ActionApply, ActionDestroy, ActionRefresh:
 	default:
 		return nil, fmt.Errorf("unknown action %q (want plan, apply, destroy or refresh)", o.Action)
+	}
+	if o.ReadOnly {
+		ctx = ReadOnly(ctx)
+	}
+	if IsReadOnly(ctx) && o.Action != ActionPlan {
+		return nil, fmt.Errorf("%w: %s changes state; only plan is allowed", ErrReadOnly, o.Action)
 	}
 	p, err := e.Store.GetPlan(ctx, name)
 	if err != nil {
