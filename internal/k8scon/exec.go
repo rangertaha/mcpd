@@ -261,6 +261,10 @@ func ParsePort(s string) (PortSpec, error) {
 	case 3:
 		p.Bind = parts[0]
 		parts = parts[1:]
+		if p.Bind == "" {
+			// An empty address would listen on every interface.
+			return p, fmt.Errorf("port %q: empty bind address (give 127.0.0.1, or 0.0.0.0 to listen on all)", s)
+		}
 	default:
 		return p, fmt.Errorf("port %q: want [BIND:]LPORT:PORT (PORT may be a name)", s)
 	}
