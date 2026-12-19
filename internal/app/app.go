@@ -497,18 +497,23 @@ func (a *App) copyScopedRefs(ctx context.Context, from, to string, env map[strin
 		if err != nil || (scope != "" && scope != from) {
 			continue // malformed, or another scope's: unchanged
 		}
+		explicit := runtime.SecretPrefix + from + "/" + sec
 		var meta *store.Secret
-		if list, err := a.Store.ListSecrets(ctx, from, false); err == nil {
-			for i := range list {
-				if list[i].Name == sec {
-					meta = &list[i]
-				}
+		list, err := a.Store.ListSecrets(ctx, from, false)
+		if err != nil {
+			// Unknown whether it is the old scope's: keep it there.
+			a.Log.Warn("could not list secrets for a renamed MCP server; its reference now names the old scope", "secret", from+"/"+sec, "err", err)
+			out[k] = explicit
+			continue
+		}
+		for i := range list {
+			if list[i].Name == sec {
+				meta = &list[i]
 			}
 		}
 		if meta == nil {
 			continue // a global secret, or nothing: resolves as before
 		}
-		explicit := runtime.SecretPrefix + from + "/" + sec
 		if copied[sec] {
 			out[k] = runtime.SecretPrefix + sec
 			continue

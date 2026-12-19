@@ -6,7 +6,10 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -85,5 +88,42 @@ func TestServeKeepsLiveSocket(t *testing.T) {
 	}
 	if !answers(sock) {
 		t.Fatal("serve removed an answering socket")
+	}
+}
+
+// syncBuf is a goroutine-safe log buffer.
+type syncBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
+func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+// Serving over HTTP logs where the bearer token is, a file that exists
+// and holds it, not a command that does not.
+func TestServeLogsTokenFile(t *testing.T) {
+	a := openDirs(t, t.TempDir())
+	var buf syncBuf
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, a, log, "127.0.0.1:0") }()
+	for i := 0; !strings.Contains(buf.String(), "serving MCP over HTTP"); i++ {
+		if i > 300 {
+			t.Fatalf("not serving over HTTP: %s", buf.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	stop()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(a.Dirs.State, "http.token")
+	if out := buf.String(); !strings.Contains(out, "token_file="+p) || strings.Contains(out, "mcpd token") {
+		t.Fatalf("log: %s", out)
+	}
+	if b, err := os.ReadFile(p); err != nil || len(strings.TrimSpace(string(b))) != 64 {
+		t.Fatalf("token file: %q %v", b, err)
 	}
 }
