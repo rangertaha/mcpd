@@ -432,3 +432,21 @@ func TestRotatedTokenPickedUp(t *testing.T) {
 		t.Fatal("expired client still used the old token")
 	}
 }
+
+// A forward refused for its credentials drops the cached client, so the
+// next attempt reads the secrets again.
+func TestForwardUnauthorizedEvicts(t *testing.T) {
+	s := k8stest.Start(t, "tok")
+	m := New(secrets(map[string]string{"t": "old"}))
+	tgt := Target{Server: s.URL, TokenSecret: "t", Namespace: "web", CertPin: Fingerprint(s.Cert().Raw)}
+	pod, _ := ParsePodRef("api-2", "", "")
+	if _, err := m.Forward(context.Background(), tgt, pod, []PortSpec{{Bind: "127.0.0.1", Remote: "80"}}); err == nil || !unauthorized(err) {
+		t.Fatalf("forward with a bad token: %v", err)
+	}
+	m.mu.Lock()
+	_, cached := m.conns[tgt.Key()]
+	m.mu.Unlock()
+	if cached {
+		t.Fatal("client with refused credentials still cached")
+	}
+}

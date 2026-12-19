@@ -363,6 +363,24 @@ func (f *Forwarder) loop(ctx context.Context, c *cluster, specs []PortSpec, read
 	first := true
 	backoff := 500 * time.Millisecond
 	for ctx.Err() == nil {
+		if !first {
+			// Each reconnect takes the current client: rotated credentials
+			// are read again, and an expired client is rebuilt.
+			nc, err := f.m.connect(ctx, f.t, false)
+			if err != nil {
+				f.logf("forward to %s: %v; retrying", f.ref, err)
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(backoff):
+				}
+				if backoff < 10*time.Second {
+					backoff *= 2
+				}
+				continue
+			}
+			c = nc
+		}
 		err := f.once(ctx, c, specs, func(active []PortSpec, pod string) {
 			f.mu.Lock()
 			f.Active, f.pod = active, pod
@@ -378,6 +396,9 @@ func (f *Forwarder) loop(ctx context.Context, c *cluster, specs []PortSpec, read
 				backoff = 500 * time.Millisecond
 			}
 		})
+		if unauthorized(err) {
+			f.m.Disconnect(f.t) // build the client anew from current secrets
+		}
 		if first {
 			ready <- err
 			return
