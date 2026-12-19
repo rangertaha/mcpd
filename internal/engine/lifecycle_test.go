@@ -684,3 +684,23 @@ func TestDestroyClearsOutputs(t *testing.T) {
 		t.Fatalf("outputs kept after destroy: %s", p.Outputs)
 	}
 }
+
+// An object already tracked at another address is not imported again:
+// the next apply would delete it along with the old entry.
+func TestImportRefusesTrackedID(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	f := filepath.Join(t.TempDir(), "f")
+	cfg := `{"type": "mcpdtest_file", "config": {"filename": "` + f + `", "content": "x"}}`
+	put(t, st, "r", `{"resources": {"web": `+cfg+`}}`)
+	if rep, err := e.Execute(ctx, "r", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	put(t, st, "r", `{"resources": {"site": `+cfg+`}}`)
+	if _, err := e.Import(ctx, "r", "site", f, nil); err == nil || !strings.Contains(err.Error(), "resource.web") {
+		t.Fatalf("import of a tracked object: %v", err)
+	}
+	if _, err := os.Stat(f); err != nil {
+		t.Fatal("object gone")
+	}
+}

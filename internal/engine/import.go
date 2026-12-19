@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -59,6 +60,16 @@ func (e *Engine) Import(ctx context.Context, plan, name, id string, given map[st
 	// it, and the import would overwrite that object's state.
 	if _, err := e.Store.GetResource(ctx, plan, addr); err == nil {
 		err = fmt.Errorf("%s is already managed by plan %s", addr, plan)
+		_ = e.Store.FinishRun(context.WithoutCancel(ctx), run, StatusFailed, err.Error(), "", "")
+		return nil, err
+	}
+	// The same object at another address (a module or resource renamed):
+	// adopting it again would leave the old entry, and the next apply
+	// would delete the object along with it.
+	if other, err := e.trackedAt(ctx, plan, n.Type, id); err != nil || other != "" {
+		if err == nil {
+			err = fmt.Errorf("%s already tracks %s %q: importing it at %s too would have the next apply delete it with the old entry; keep the old address (moving state between addresses is not supported yet)", other, n.Type, id, addr)
+		}
 		_ = e.Store.FinishRun(context.WithoutCancel(ctx), run, StatusFailed, err.Error(), "", "")
 		return nil, err
 	}
@@ -147,4 +158,25 @@ func (r *runState) importNode(ctx context.Context, n *Node, nr *NodeResult, id s
 		State: string(state), View: string(jsonOf(after)), Private: rr.Private, DependsOn: r.graph.Deps[nr.Address],
 		Protected: true, // imported objects existed before mcpd: protect them
 	}, store.Change{Run: r.run, Plan: r.plan, Address: nr.Address, Action: ActionImport, Status: StatusOK, After: jsonOf(after), Output: nr.Diagnostics})
+}
+
+// trackedAt returns the address of a resource of type typ in plan whose
+// recorded id is id, or "".
+func (e *Engine) trackedAt(ctx context.Context, plan, typ, id string) (string, error) {
+	res, err := e.Store.Resources(ctx, plan)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range res {
+		if r.Kind != store.NodeResource || r.Type != typ {
+			continue
+		}
+		var st struct {
+			ID any `json:"id"`
+		}
+		if json.Unmarshal([]byte(r.State), &st) == nil && st.ID != nil && fmt.Sprint(st.ID) == id {
+			return r.Address, nil
+		}
+	}
+	return "", nil
 }
