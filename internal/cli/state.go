@@ -104,6 +104,11 @@ func stateCmd(g *globals) *cli.Command {
 				if err != nil {
 					return err
 				}
+				if len(vs) == 0 {
+					if _, err := a.Store.GetPlan(ctx, args[0]); err != nil {
+						return err
+					}
+				}
 				var rows [][]string
 				for _, v := range vs {
 					rows = append(rows, []string{v.Address, v.Type, v.Plugin, ago(v.UpdatedAt)})
@@ -123,6 +128,11 @@ func stateCmd(g *globals) *cli.Command {
 				cs, more, err := a.Store.History(ctx, store.ChangeFilter{Plan: args[0], Address: address, Limit: limit})
 				if err != nil {
 					return err
+				}
+				if len(cs) == 0 { // a deleted plan's history is still shown
+					if _, err := a.Store.GetPlan(ctx, args[0]); err != nil {
+						return err
+					}
 				}
 				if more {
 					g.say("Showing the latest %d changes; older ones are left out (--limit N for more).", len(cs))

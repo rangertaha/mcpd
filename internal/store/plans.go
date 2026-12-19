@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	"gorm.io/gorm"
@@ -543,7 +544,7 @@ func (s *Store) FindRuns(ctx context.Context, plan, status string, limit int) ([
 func (s *Store) GetRun(ctx context.Context, id int64) (Run, error) {
 	var r Run
 	err := s.with(ctx).Where("id = ?", id).Take(&r).Error
-	return r, notFound(err, "run", "")
+	return r, notFound(err, "run", strconv.FormatInt(id, 10))
 }
 
 // Runs returns a plan's most recent runs, newest first.

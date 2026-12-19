@@ -376,6 +376,9 @@ func SameOrigin(a, b string) bool {
 
 // Remove uninstalls a plugin: its record, binaries and scoped secrets.
 func (a *App) Remove(ctx context.Context, name string) error {
+	if builtin(name) {
+		return fmt.Errorf("%s is a built-in provider: it cannot be removed", name)
+	}
 	// Under the plugin's lock, so a run auto-installing it or an install
 	// in another process does not interleave with the removal.
 	unlock, err := a.Installer.Lock(name)

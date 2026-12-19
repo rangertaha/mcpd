@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"time"
+	"unicode"
 
 	"gorm.io/gorm"
 )
@@ -67,9 +68,35 @@ func scopeOrGlobal(s string) string {
 	return s
 }
 
+// maxEntryName is the longest context scope or key.
+const maxEntryName = 256
+
+// checkEntryName refuses an empty, overlong or unprintable context scope
+// or key: plans could not refer to it, and people could not read it.
+func checkEntryName(what, v string) error {
+	if v == "" {
+		return fmt.Errorf("context %s is empty", what)
+	}
+	if len(v) > maxEntryName {
+		return fmt.Errorf("context %s is %d characters, limit %d", what, len(v), maxEntryName)
+	}
+	for _, r := range v {
+		if unicode.IsSpace(r) || !unicode.IsPrint(r) {
+			return fmt.Errorf("context %s %q: no spaces or control characters", what, v)
+		}
+	}
+	return nil
+}
+
 // PutEntry writes a context entry and records the revision.
 func (s *Store) PutEntry(ctx context.Context, e Entry, o PutOptions) (Entry, error) {
 	e.Scope = scopeOrGlobal(e.Scope)
+	if err := checkEntryName("key", e.Key); err != nil {
+		return e, err
+	}
+	if err := checkEntryName("scope", e.Scope); err != nil {
+		return e, err
+	}
 	if len(e.Value) > MaxEntrySize {
 		return e, fmt.Errorf("context %s.%s: value is %d bytes, limit %d", e.Scope, e.Key, len(e.Value), MaxEntrySize)
 	}
