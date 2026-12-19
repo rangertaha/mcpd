@@ -779,7 +779,15 @@ func pluginSummary(p store.Plugin) map[string]any {
 	for k := range p.Env {
 		env = append(env, k)
 	}
-	return map[string]any{"name": p.Name, "kind": p.Kind, "source": p.Source, "version": p.Version, "url": p.URL,
+	src, url := p.Source, p.URL
+	if url != "" {
+		// Query strings may hold API keys; agents never see them.
+		url = app.RedactURL(url)
+		if src == p.URL {
+			src = url
+		}
+	}
+	return map[string]any{"name": p.Name, "kind": p.Kind, "source": src, "version": p.Version, "url": url,
 		"transport": p.Transport, "enabled": p.Enabled, "env_keys": env, "has_config": len(p.Config) > 0, "updated_at": p.UpdatedAt}
 }
 

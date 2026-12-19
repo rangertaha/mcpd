@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	neturl "net/url"
 	"os"
 	"strings"
 	"sync"
@@ -253,6 +254,11 @@ func (a *App) AddRemote(ctx context.Context, name, url, transport string, header
 	if transport != "" && transport != "http" && transport != "sse" {
 		return store.Plugin{}, fmt.Errorf("transport %q: want http or sse", transport)
 	}
+	if u, err := neturl.Parse(url); err != nil {
+		return store.Plugin{}, fmt.Errorf("url %q: %w", RedactURL(url), err)
+	} else if u.User != nil {
+		return store.Plugin{}, fmt.Errorf("url %s carries credentials; keep them in the secrets store and send them as a header (secret:NAME)", RedactURL(url))
+	}
 	p, err := a.Store.GetPlugin(ctx, name)
 	if err != nil {
 		p = store.Plugin{Name: name, Enabled: true}
@@ -307,4 +313,24 @@ func (a *App) Close() error {
 	a.Win.Close()
 	a.K8s.Close()
 	return a.Store.Close()
+}
+
+// RedactURL hides what a URL may carry that is secret: user info and
+// query values. Agents see this form.
+func RedactURL(raw string) string {
+	u, err := neturl.Parse(raw)
+	if err != nil {
+		return "(unparsable URL)"
+	}
+	if u.User != nil {
+		u.User = neturl.User("redacted")
+	}
+	if u.RawQuery != "" {
+		q := u.Query()
+		for k := range q {
+			q[k] = []string{"redacted"}
+		}
+		u.RawQuery = q.Encode()
+	}
+	return u.String()
 }
