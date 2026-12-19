@@ -89,3 +89,24 @@ func TestModuleTypedSensitiveLiterals(t *testing.T) {
 		t.Fatalf("typed literal output not converted: %s", b)
 	}
 }
+
+// A typed output keeps the marks of the parts inside it.
+func TestTypedOutputKeepsInnerSensitive(t *testing.T) {
+	e, st, _ := setup(t)
+	put(t, st, "child", `{
+	  "inputs": {"pw": {"sensitive": true}},
+	  "outputs": {"conn": {"value": {"user": "a", "pw": "${var.pw}"}, "type": "object({user=string,pw=string})"}}
+	}`)
+	put(t, st, "top", `{"modules": {"m": {"plan": "child", "inputs": {"pw": "hunter2"}}},
+	  "outputs": {"conn": {"value": "${module.m.conn}"}}}`)
+	rep, err := e.Execute(context.Background(), "top", Options{Action: ActionApply})
+	if err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	if b, _ := json.Marshal(rep); strings.Contains(string(b), "hunter2") {
+		t.Fatalf("password in report: %s", b)
+	}
+	if p, _ := st.GetPlan(context.Background(), "top"); strings.Contains(fmt.Sprint(p.Outputs), "hunter2") {
+		t.Fatalf("password in stored outputs: %s", p.Outputs)
+	}
+}

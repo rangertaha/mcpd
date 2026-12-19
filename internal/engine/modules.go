@@ -186,12 +186,17 @@ func expand(ctx context.Context, s *Spec, load Loader, stack []string) (*Spec, e
 					if err != nil {
 						return nil, fmt.Errorf("module %s output %s: %w", name, o, err)
 					}
-					// The parent gets the converted value ("5" as 5).
-					lit := literalOf(cv)
-					if mx, ok := v.(moduleExpr); ok {
-						outputs[name][o] = mx.rewrap(lit)
-					} else {
-						outputs[name][o] = lit
+					// The parent gets the converted value ("5" as 5), unless
+					// parts of it carry their own marks (a sensitive input
+					// inside an object): converting would drop them, so it
+					// keeps the value as checked.
+					if !hasInnerExpr(v) {
+						lit := literalOf(cv)
+						if mx, ok := v.(moduleExpr); ok {
+							outputs[name][o] = mx.rewrap(lit)
+						} else {
+							outputs[name][o] = lit
+						}
 					}
 				} else {
 					outputs[name][o] = moduleExpr{V: v, Checks: []inputCheck{{In: in, Name: "module " + name + " output " + o, V: v}}, Whole: true}
@@ -606,4 +611,35 @@ func literalOf(v cty.Value) any {
 	var out any
 	_ = d.Decode(&out)
 	return out
+}
+
+// hasInnerExpr says whether v holds a module wrapper below its top.
+func hasInnerExpr(v any) bool {
+	if mx, ok := v.(moduleExpr); ok {
+		v = mx.V
+	}
+	var walk func(any, int) bool
+	walk = func(v any, depth int) bool {
+		if depth > 64 {
+			return true
+		}
+		switch x := v.(type) {
+		case moduleExpr:
+			return true
+		case map[string]any:
+			for _, e := range x {
+				if walk(e, depth+1) {
+					return true
+				}
+			}
+		case []any:
+			for _, e := range x {
+				if walk(e, depth+1) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return walk(v, 0)
 }
