@@ -479,6 +479,9 @@ func (g *globals) typeCmd(a *app.App, cat *catalog.Provider, t *catalog.Type) *c
 				flags = append(flags, &cli.StringFlag{Name: "file", Aliases: []string{"f"}, Hidden: true})
 				usageText += requiredHint(t.Resource)
 			}
+			if verb == catalog.VerbDelete {
+				flags = nameFlags(named, flags) // no attribute flags here, so --name needs its own
+			}
 			if verb == catalog.VerbUpdate {
 				flags = append(flags, &cli.StringSliceFlag{Name: "unset", Usage: "clear an attribute (repeat for several)"})
 			}
