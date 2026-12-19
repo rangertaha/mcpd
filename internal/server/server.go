@@ -812,7 +812,7 @@ func (h *handlers) checkWriteOnly(ctx context.Context, spec *engine.Spec) error 
 			if kind == "data" {
 				attrs = t.Data
 			}
-			if p := catalog.WriteOnlyLiteral(attrs, n.Config); p != "" {
+			if p := catalog.WriteOnlyLiteral(attrs, engine.WriteOnlyView(spec, n.Config)); p != "" {
 				return fmt.Errorf("%s.%s: %s is write-only: give it as ${secret.NAME} or a variable, not a literal value (plans are stored; write-only values never are)", kind, name, p)
 			}
 		}

@@ -1,0 +1,61 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/rangertaha/mcpd/internal/catalog"
+	"github.com/rangertaha/mcpd/internal/tfplugin"
+	"github.com/zclconf/go-cty/cty"
+)
+
+// Write-only values passed through modules and input defaults are
+// checked as the parent wrote them.
+func TestWriteOnlyThroughModules(t *testing.T) {
+	e, st, _ := setup(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	put(t, st, "child", fmt.Sprintf(`{
+	  "inputs": {"pw": {"type": "string", "sensitive": true}},
+	  "resources": {"f": {"type": "mcpdtest_file", "config": {"filename": %q, "content": "x", "secret_wo": "${var.pw}"}}}
+	}`, filepath.Join(dir, "f")))
+
+	// A secret reference through a module input is accepted.
+	put(t, st, "ok", `{"modules": {"m": {"plan": "child", "inputs": {"pw": "${secret.token}"}}}}`)
+	if rep, err := e.Execute(ctx, "ok", Options{Action: ActionPlan}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("secret through module refused: %v %+v", err, rep)
+	}
+	// A literal through a module input is refused.
+	put(t, st, "lit", `{"modules": {"m": {"plan": "child", "inputs": {"pw": "hunter2"}}}}`)
+	if rep, _ := e.Execute(ctx, "lit", Options{Action: ActionPlan}); rep == nil || !strings.Contains(fmt.Sprint(rep), "write-only") {
+		t.Fatalf("literal through module accepted: %+v", rep)
+	}
+	// A literal default of the parent's input is stored too: refused.
+	put(t, st, "def", `{"variables": {"p": "hunter2"}, "modules": {"m": {"plan": "child", "inputs": {"pw": "${var.p}"}}}}`)
+	if rep, _ := e.Execute(ctx, "def", Options{Action: ActionPlan}); rep == nil || !strings.Contains(fmt.Sprint(rep), "write-only") {
+		t.Fatalf("literal default accepted: %+v", rep)
+	}
+
+	// The catalog check (used before saving) sees through modules too.
+	spec, err := e.Prepare(ctx, []byte(`{"modules": {"m": {"plan": "child", "inputs": {"pw": "${secret.token}"}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &tfplugin.Block{Attributes: map[string]*tfplugin.Attribute{
+		"filename":  {Type: cty.String, Required: true},
+		"content":   {Type: cty.String, Required: true},
+		"secret_wo": {Type: cty.String, Optional: true, WriteOnly: true},
+	}}
+	cat := catalog.Build("mcpdtest", "", &tfplugin.ProviderSchema{Resources: map[string]*tfplugin.Schema{"mcpdtest_file": {Block: b}}})
+	typ, _ := cat.Type("mcpdtest_file")
+	if p := catalog.WriteOnlyLiteral(typ.Resource, WriteOnlyView(spec, spec.Resources["m/f"].Config)); p != "" {
+		t.Fatalf("catalog refused a secret through a module: %s", p)
+	}
+	nested := map[string]any{"settings": moduleExpr{V: map[string]any{"pw": "hunter2"}}}
+	if got, _ := WriteOnlyView(spec, nested)["settings"].(map[string]any); got["pw"] != "hunter2" {
+		t.Fatalf("nested module value hidden from checks: %#v", got)
+	}
+}

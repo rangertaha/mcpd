@@ -84,3 +84,48 @@ func eachMap(v any, fn func(map[string]any) error) error {
 	}
 	return nil
 }
+
+// WriteOnlyView is cfg as the write-only checks must see it: module
+// wrappers removed (the parent's expression is what was written), and a
+// whole ${var.NAME} replaced by that input's default when the default is
+// a literal, since the default is stored in the spec too.
+func WriteOnlyView(s *Spec, cfg map[string]any) map[string]any {
+	out, _ := woView(s, cfg, 0).(map[string]any)
+	return out
+}
+
+func woView(s *Spec, v any, depth int) any {
+	if depth > 32 {
+		return v
+	}
+	switch x := v.(type) {
+	case moduleExpr:
+		return woView(s, x.V, depth+1)
+	case string:
+		ms := findRefs(x)
+		if s == nil || len(ms) != 1 || ms[0][0] != 0 || ms[0][1] != len(x) {
+			return x
+		}
+		r, err := parseRef(x[ms[0][2]:ms[0][3]])
+		if err != nil || r.Kind != "var" || len(r.Path) > 0 {
+			return x
+		}
+		if in := s.Inputs[r.Name]; in != nil && in.Default != nil {
+			return woView(s, in.Default, depth+1)
+		}
+		return x
+	case map[string]any:
+		m := make(map[string]any, len(x))
+		for k, e := range x {
+			m[k] = woView(s, e, depth+1)
+		}
+		return m
+	case []any:
+		l := make([]any, len(x))
+		for i, e := range x {
+			l[i] = woView(s, e, depth+1)
+		}
+		return l
+	}
+	return v
+}

@@ -116,7 +116,7 @@ func (r *runState) node(ctx context.Context, addr string, byAddr map[string]stor
 	if p, ok := r.spec.Providers[key]; ok && p.Plugin != "" {
 		plugin = p.Plugin
 	}
-	if err := checkWriteOnly(n.Config, b, ""); err != nil {
+	if err := checkWriteOnly(WriteOnlyView(r.spec, n.Config), b, ""); err != nil {
 		nr.Action = "validate"
 		return fmt.Errorf("%s: %w", addr, err)
 	}
