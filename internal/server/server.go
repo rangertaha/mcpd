@@ -183,7 +183,7 @@ type planGetIn struct {
 
 type planPutIn struct {
 	Name        string `json:"name" jsonschema:"plan name"`
-	Description string `json:"description,omitempty" jsonschema:"kept when not given"`
+	Description string `json:"description,omitempty" jsonschema:"default: the spec's description, else the plan's current one"`
 	Spec        any    `json:"spec" jsonschema:"plan document: {variables, providers, data, resources, outputs}"`
 	IfVersion   int64  `json:"if_version,omitempty" jsonschema:"only save if the plan is at this version (from plan_get), so another agent's edit is not overwritten; 0 or omitted: no check"`
 	Force       bool   `json:"force,omitempty" jsonschema:"save even if plans using this one as a module would no longer work with it"`
@@ -200,7 +200,7 @@ type validateIn struct {
 
 type runIn struct {
 	Name        string         `json:"name" jsonschema:"plan name"`
-	Description string         `json:"description,omitempty" jsonschema:"kept when not given"`
+	Description string         `json:"description,omitempty" jsonschema:"default: the spec's description, else the plan's current one"`
 	Spec        any            `json:"spec,omitempty" jsonschema:"plan document; when given, the plan is created or updated first"`
 	IfVersion   int64          `json:"if_version,omitempty" jsonschema:"with spec: only save if the plan is at this version (from plan_get); 0 or omitted: no check"`
 	Force       bool           `json:"force,omitempty" jsonschema:"with spec: save even if plans using this one as a module would no longer work with it"`
@@ -382,47 +382,19 @@ func (h *handlers) register(s *mcp.Server) {
 		})
 	tool(s, "plan_validate", "Check a plan document without saving it. Returns errors, or the execution order as parallel levels.", readOnly,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in validateIn) (any, error) {
-			return h.validate(ctx, in.Spec)
+			raw, err := specJSON(in.Spec)
+			if err != nil {
+				return nil, err
+			}
+			return a.ValidatePlan(ctx, app.DefaultAgent, raw)
 		})
 	tool(s, "plan_create", "Create a plan from a spec. Fails if the name exists (use plan_update or plan_run).", write,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in planPutIn) (any, error) {
-			v, err := h.validateAs(ctx, in.Name, in.Spec)
-			if err != nil {
-				return nil, err
-			}
-			raw, _ := specJSON(in.Spec)
-			if err := a.Store.CreatePlan(ctx, store.Plan{Name: in.Name, Description: in.Description, Spec: string(raw)}); err != nil {
-				return nil, err
-			}
-			h.syncPrompts(ctx)
-			return v, nil
+			return h.savePlan(ctx, in, app.SaveCreate)
 		})
 	tool(s, "plan_update", "Replace a plan's spec (and description). Nothing runs until plan_run.", write,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in planPutIn) (any, error) {
-			v, err := h.validateAs(ctx, in.Name, in.Spec)
-			if err != nil {
-				return nil, err
-			}
-			raw, _ := specJSON(in.Spec)
-			cur, err := a.Store.GetPlan(ctx, in.Name)
-			if err != nil {
-				return nil, err
-			}
-			if !in.Force {
-				if err := a.Engine.CheckUsers(ctx, in.Name, raw); err != nil {
-					return nil, fmt.Errorf("%w; set force to save anyway", err)
-				}
-			}
-			if err := a.Store.UpdatePlanIf(ctx, store.Plan{Name: in.Name, Description: keepDesc(in.Description, cur), Spec: string(raw)}, in.IfVersion); err != nil {
-				return nil, err
-			}
-			h.syncPrompts(ctx)
-			if m, ok := v.(map[string]any); ok {
-				if p, err := a.Store.GetPlan(ctx, in.Name); err == nil {
-					m["version"] = p.Version
-				}
-			}
-			return v, nil
+			return h.savePlan(ctx, in, app.SaveUpdate)
 		})
 	tool(s, "plan_delete", "Delete a plan and its history. Refuses while it manages resources unless force is set; run action destroy first to remove them.", destructive,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in planDeleteIn) (any, error) {
@@ -455,33 +427,10 @@ func (h *handlers) register(s *mcp.Server) {
 				return nil, fmt.Errorf("%w (read-only mode allows action plan on stored plans only)", errReadOnly)
 			}
 			if in.Spec != nil {
-				if _, err := h.validateAs(ctx, in.Name, in.Spec); err != nil {
+				put := planPutIn{Name: in.Name, Description: in.Description, Spec: in.Spec, IfVersion: in.IfVersion, Force: in.Force}
+				if _, err := h.savePlan(ctx, put, app.SaveUpsert); err != nil {
 					return nil, err
 				}
-				raw, _ := specJSON(in.Spec)
-				p := store.Plan{Name: in.Name, Description: in.Description, Spec: string(raw)}
-				if cur, err := a.Store.GetPlan(ctx, in.Name); errors.Is(err, store.ErrNotFound) {
-					if in.IfVersion > 0 { // expected to exist (deleted since, or never made): not ours to create
-						return nil, fmt.Errorf("plan %q does not exist (expected version %d); re-read it (%w)", in.Name, in.IfVersion, store.ErrConflict)
-					}
-					err = a.Store.CreatePlan(ctx, p)
-					if err != nil {
-						return nil, err
-					}
-				} else if err != nil {
-					return nil, err
-				} else {
-					if !in.Force {
-						if err := a.Engine.CheckUsers(ctx, in.Name, raw); err != nil {
-							return nil, fmt.Errorf("%w; set force to save anyway", err)
-						}
-					}
-					p.Description = keepDesc(in.Description, cur)
-					if err := a.Store.UpdatePlanIf(ctx, p, in.IfVersion); err != nil {
-						return nil, err
-					}
-				}
-				h.syncPrompts(ctx)
 			}
 			vars := in.Inputs
 			if vars == nil {
@@ -1037,46 +986,19 @@ func (h *handlers) secretMutable(ctx context.Context, scope, name string) error 
 	return nil
 }
 
-// keepDesc is the description to save: the one given, or the plan's own.
-func keepDesc(given string, cur store.Plan) string {
-	if given == "" {
-		return cur.Description
-	}
-	return given
-}
-
-func (h *handlers) validate(ctx context.Context, v any) (any, error) {
-	return h.validateAs(ctx, "", v)
-}
-
-// validateAs checks a spec about to be saved as plan name (none: only
-// checked): modules leading back to that plan are refused as cycles.
-func (h *handlers) validateAs(ctx context.Context, name string, v any) (any, error) {
-	raw, err := specJSON(v)
+// savePlan is plan_create, plan_update and plan_run's save: one app call.
+func (h *handlers) savePlan(ctx context.Context, in planPutIn, mode app.SaveMode) (app.SavePlanResult, error) {
+	raw, err := specJSON(in.Spec)
 	if err != nil {
-		return nil, err
+		return app.SavePlanResult{}, err
 	}
-	var spec *engine.Spec
-	if name == "" {
-		spec, err = h.a.Engine.Prepare(ctx, raw)
-	} else {
-		spec, err = h.a.Engine.PrepareAs(ctx, name, raw)
-	}
+	res, err := h.a.SavePlan(ctx, app.DefaultAgent, app.SavePlanRequest{Name: in.Name, Spec: raw, Description: in.Description,
+		Mode: mode, IfVersion: in.IfVersion, Force: in.Force})
 	if err != nil {
-		return nil, err
+		return res, err
 	}
-	if err := h.a.CheckSpecSecrets(ctx, spec); err != nil {
-		return nil, err
-	}
-	g, err := spec.Graph()
-	if err != nil {
-		return nil, err
-	}
-	levels, err := g.Order()
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"valid": true, "levels": levels, "nodes": len(g.Deps)}, nil
+	h.syncPrompts(ctx)
+	return res, nil
 }
 
 func compactRuns(runs []store.Run) []map[string]any {

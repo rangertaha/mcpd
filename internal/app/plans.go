@@ -1,0 +1,147 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/rangertaha/mcpd/internal/engine"
+	"github.com/rangertaha/mcpd/internal/store"
+)
+
+// SaveMode says whether SavePlan may create the plan, update it, or both.
+type SaveMode string
+
+const (
+	// SaveCreate fails if the plan exists.
+	SaveCreate SaveMode = "create"
+	// SaveUpdate fails if it does not.
+	SaveUpdate SaveMode = "update"
+	// SaveUpsert creates or updates.
+	SaveUpsert SaveMode = "upsert"
+)
+
+// SavePlanRequest saves a plan document.
+type SavePlanRequest struct {
+	Name string          `json:"name"`
+	Spec json.RawMessage `json:"spec"`
+	// Description replaces the plan's. Empty: the spec's description if
+	// it has one, else the plan's current one.
+	Description string   `json:"description,omitempty"`
+	Mode        SaveMode `json:"mode"`
+	// IfVersion saves only if the plan is at this version; 0: no check.
+	// With SaveUpsert, a plan that does not exist is then refused too.
+	IfVersion int64 `json:"if_version,omitempty"`
+	// Force saves even if plans using this one as a module would no
+	// longer expand. Cycles and self-use are refused regardless.
+	Force bool `json:"force,omitempty"`
+}
+
+// PlanCheck is a plan document's execution order once checked.
+type PlanCheck struct {
+	Valid  bool       `json:"valid"`
+	Levels [][]string `json:"levels"`
+	Nodes  int        `json:"nodes"`
+}
+
+// SavePlanResult is a saved plan.
+type SavePlanResult struct {
+	PlanCheck
+	Name    string `json:"name"`
+	Version int64  `json:"version"`
+	Created bool   `json:"created"`
+}
+
+// ValidatePlan checks a plan document as a save would, without saving:
+// modules expanded, sensitive values held only as secrets, a DAG.
+func (a *App) ValidatePlan(ctx context.Context, actor Actor, spec json.RawMessage) (PlanCheck, error) {
+	check, _, err := a.checkPlan(ctx, "", spec)
+	return check, err
+}
+
+// SavePlan validates a plan document and saves it, in one place for
+// every front end: cycles back to the plan are refused, and so (unless
+// Force) is an update that would break a plan using it as a module.
+func (a *App) SavePlan(ctx context.Context, actor Actor, req SavePlanRequest) (SavePlanResult, error) {
+	if err := a.mayChange(actor); err != nil {
+		return SavePlanResult{}, err
+	}
+	check, spec, err := a.checkPlan(ctx, req.Name, req.Spec)
+	if err != nil {
+		return SavePlanResult{}, err
+	}
+	if req.Description == "" {
+		req.Description = spec.Description
+	}
+	res := SavePlanResult{PlanCheck: check, Name: req.Name}
+	cur, err := a.Store.GetPlan(ctx, req.Name)
+	exists := err == nil
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return res, err
+	}
+	switch {
+	case req.Mode == SaveCreate || (req.Mode == SaveUpsert && !exists):
+		if req.Mode == SaveUpsert && req.IfVersion > 0 { // expected to exist: not ours to create
+			return res, fmt.Errorf("plan %q does not exist (expected version %d); re-read it (%w)", req.Name, req.IfVersion, store.ErrConflict)
+		}
+		if err := a.Store.CreatePlan(ctx, store.Plan{Name: req.Name, Description: req.Description, Spec: string(req.Spec)}); err != nil {
+			return res, err
+		}
+		res.Created = true
+	case req.Mode == SaveUpdate || req.Mode == SaveUpsert:
+		if !exists {
+			return res, fmt.Errorf("plan %q: %w", req.Name, store.ErrNotFound)
+		}
+		if !req.Force {
+			if err := a.Engine.CheckUsers(ctx, req.Name, req.Spec); err != nil {
+				if actor.IsAgent() {
+					return res, fmt.Errorf("%w; set force to save anyway", err)
+				}
+				return res, fmt.Errorf("%w (--force to save anyway)", err)
+			}
+		}
+		desc := req.Description
+		if desc == "" {
+			desc = cur.Description
+		}
+		if err := a.Store.UpdatePlanIf(ctx, store.Plan{Name: req.Name, Description: desc, Spec: string(req.Spec)}, req.IfVersion); err != nil {
+			return res, err
+		}
+	default:
+		return res, fmt.Errorf("save mode %q: want create, update or upsert", req.Mode)
+	}
+	if p, err := a.Store.GetPlan(ctx, req.Name); err == nil {
+		res.Version = p.Version
+	}
+	return res, nil
+}
+
+// checkPlan checks spec as plan name (none: only checked).
+func (a *App) checkPlan(ctx context.Context, name string, raw json.RawMessage) (PlanCheck, *engine.Spec, error) {
+	var spec *engine.Spec
+	var err error
+	if name == "" {
+		spec, err = a.Engine.Prepare(ctx, raw)
+	} else {
+		spec, err = a.Engine.PrepareAs(ctx, name, raw)
+	}
+	if err != nil {
+		return PlanCheck{}, nil, err
+	}
+	if err := a.CheckSpecSecrets(ctx, spec); err != nil {
+		return PlanCheck{}, nil, err
+	}
+	g, err := spec.Graph()
+	if err != nil {
+		return PlanCheck{}, nil, err
+	}
+	levels, err := g.Order()
+	if err != nil {
+		return PlanCheck{}, nil, err
+	}
+	if levels == nil {
+		levels = [][]string{}
+	}
+	return PlanCheck{Valid: true, Levels: levels, Nodes: len(g.Deps)}, spec, nil
+}

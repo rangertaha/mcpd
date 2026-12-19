@@ -266,3 +266,28 @@ func TestWriteResultsJSON(t *testing.T) {
 		}
 	}
 }
+
+// plan validate checks a document as saving it would: a module naming a
+// plan that does not exist, or a module cycle, is an error here too.
+func TestPlanValidateLikeSave(t *testing.T) {
+	base := t.TempDir()
+	for k, v := range map[string]string{"MCPD_CONFIG_DIR": base + "/c", "MCPD_STATE_DIR": base + "/s", "MCPD_CACHE_DIR": base + "/k",
+		"MCPD_RUNTIME_DIR": base + "/r", "MCPD_SECRET_KEY": "", "CREDENTIALS_DIRECTORY": ""} {
+		t.Setenv(k, v)
+	}
+	run := func(stdin string, args ...string) (int, string) {
+		var out, errb bytes.Buffer
+		code := runCLIContext(context.Background(), append([]string{"mcpd"}, args...), strings.NewReader(stdin), &out, &errb)
+		return code, out.String() + errb.String()
+	}
+	missing := `{"modules":{"m":{"plan":"nope"}}}`
+	if code, out := run(missing, "plan", "validate", "-f", "-"); code == 0 {
+		t.Fatalf("validate passed a module of a missing plan: %s", out)
+	}
+	if code, _ := run(missing, "plan", "create", "p", "-f", "-"); code == 0 {
+		t.Fatal("create saved a module of a missing plan")
+	}
+	if code, out := run(`{"resources":{}}`, "plan", "validate", "-f", "-"); code != 0 {
+		t.Fatalf("valid document: %d %s", code, out)
+	}
+}

@@ -483,3 +483,22 @@ func TestCheckUsersOnlyNewBreakage(t *testing.T) {
 		t.Fatalf("breaking update: %s", res)
 	}
 }
+
+// Every front end saves through one operation, so plan_update takes the
+// spec's description, as the CLI always has.
+func TestPlanUpdateTakesSpecDescription(t *testing.T) {
+	c, _ := start(t)
+	c.ok("plan_create", map[string]any{"name": "p", "spec": map[string]any{"description": "first"}})
+	c.ok("plan_update", map[string]any{"name": "p", "spec": map[string]any{"description": "second"}})
+	if got := c.ok("plan_get", map[string]any{"name": "p"})["description"]; got != "second" {
+		t.Fatalf("description %v, want the spec's", got)
+	}
+	c.ok("plan_update", map[string]any{"name": "p", "spec": map[string]any{}})
+	if got := c.ok("plan_get", map[string]any{"name": "p"})["description"]; got != "second" {
+		t.Fatalf("description %v after a spec without one", got)
+	}
+	r := c.ok("plan_update", map[string]any{"name": "p", "spec": map[string]any{}, "description": "given"})
+	if r["name"] != "p" || r["valid"] != true || r["version"] == nil {
+		t.Fatalf("result %v", r)
+	}
+}

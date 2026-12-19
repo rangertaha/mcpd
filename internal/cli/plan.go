@@ -46,31 +46,12 @@ func planCmd(g *globals) *cli.Command {
 				if err != nil {
 					return err
 				}
-				spec, err := engine.Parse(raw)
-				if err != nil {
-					return err
-				}
-				if desc == "" {
-					desc = spec.Description
+				mode := app.SaveUpdate
+				if create {
+					mode = app.SaveCreate
 				}
 				return g.with(ctx, func(ctx context.Context, a *app.App) error {
-					if spec, err := a.Engine.PrepareAs(ctx, args[0], raw); err != nil {
-						return err
-					} else if err := a.CheckSpecSecrets(ctx, spec); err != nil {
-						return err
-					}
-					if !create && !force {
-						if err := a.Engine.CheckUsers(ctx, args[0], raw); err != nil {
-							return fmt.Errorf("%w (--force to save anyway)", err)
-						}
-					}
-					p := store.Plan{Name: args[0], Description: desc, Spec: string(raw)}
-					if create {
-						err = a.Store.CreatePlan(ctx, p)
-					} else {
-						err = a.Store.UpdatePlan(ctx, p)
-					}
-					if err != nil {
+					if _, err := a.SavePlan(ctx, app.LocalPerson(), app.SavePlanRequest{Name: args[0], Spec: raw, Description: desc, Mode: mode, Force: force}); err != nil {
 						return err
 					}
 					return g.done(map[string]any{"plan": args[0], use + "d": true}, "%sd plan %s", use, args[0])
@@ -95,19 +76,17 @@ func planCmd(g *globals) *cli.Command {
 			if err != nil {
 				return err
 			}
-			spec, err := engine.Parse(raw)
-			if err != nil {
+			var check app.PlanCheck
+			if err := g.with(ctx, func(ctx context.Context, a *app.App) error {
+				check, err = a.ValidatePlan(ctx, app.LocalPerson(), raw)
 				return err
-			}
-			gr, _ := spec.Graph()
-			levels, err := gr.Order()
-			if err != nil {
+			}); err != nil {
 				return err
 			}
 			if g.json {
-				return g.printJSON(map[string]any{"valid": true, "levels": levels})
+				return g.printJSON(check)
 			}
-			for i, l := range levels {
+			for i, l := range check.Levels {
 				g.human("%d: %s\n", i+1, strings.Join(l, ", "))
 			}
 			return nil
