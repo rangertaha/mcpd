@@ -753,3 +753,37 @@ func TestChangesLatest(t *testing.T) {
 		t.Fatalf("%v %+v", err, cs)
 	}
 }
+
+// Every secret and plugin change bumps the settings counter, which other
+// processes read to notice it.
+func TestSettingsEpoch(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	last, err := s.SettingsEpoch(ctx)
+	if err != nil || last != 0 {
+		t.Fatal(last, err)
+	}
+	step := func(what string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		e, err := s.SettingsEpoch(ctx)
+		if err != nil || e <= last {
+			t.Fatalf("%s did not bump the counter: %d -> %d %v", what, last, e, err)
+		}
+		last = e
+	}
+	step("put secret", s.PutSecret(ctx, "", "a", []byte("x"), ""))
+	step("rotate secret", s.PutSecret(ctx, "", "a", []byte("y"), ""))
+	step("delete secret", s.DeleteSecret(ctx, "", "a"))
+	step("put plugin", s.PutPlugin(ctx, Plugin{Name: "p", Kind: KindMCP}))
+	step("delete plugin", s.DeletePlugin(ctx, "p"))
+	// A failed delete changes nothing.
+	if err := s.DeleteSecret(ctx, "", "a"); err == nil {
+		t.Fatal("deleted twice")
+	}
+	if e, _ := s.SettingsEpoch(ctx); e != last {
+		t.Fatal("failed delete bumped the counter")
+	}
+}

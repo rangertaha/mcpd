@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,8 +39,17 @@ type Sessions struct {
 	used       map[string]time.Time
 	inflight   map[string]int
 	gen        map[string]uint64 // bumped by Reset: older connects are stale
+	epoch      map[string]int64  // Epoch when each session's settings were read
+	fp         map[string]string // fingerprint of those settings
 	stop       chan struct{}
 	closed     bool
+
+	// Epoch, if set, returns a number that changes whenever a secret or
+	// plugin changes, in any process sharing the database. Before each
+	// call a session whose epoch is old re-reads its settings and
+	// reconnects if they changed, so a rotated or revoked secret is never
+	// used again, wherever it was changed.
+	Epoch func(context.Context) (int64, error)
 
 	// Observe, if set, is told about every tool call.
 	Observe func(server string, d time.Duration, failed bool)
@@ -47,6 +58,7 @@ type Sessions struct {
 // NewSessions returns a session pool. get looks up an installed plugin.
 func NewSessions(v *Vault, get func(context.Context, string) (store.Plugin, error)) *Sessions {
 	return &Sessions{vault: v, get: get, sessions: map[string]*mcp.ClientSession{}, connecting: map[string]chan struct{}{}, gen: map[string]uint64{},
+		epoch: map[string]int64{}, fp: map[string]string{},
 		used: map[string]time.Time{}, inflight: map[string]int{}}
 }
 
@@ -139,8 +151,12 @@ func (s *Sessions) session(ctx context.Context, server string) (*mcp.ClientSessi
 			return nil, errors.New("MCP sessions are closed")
 		}
 		if cs, ok := s.sessions[server]; ok {
+			had := s.epoch[server]
 			s.mu.Unlock()
-			return cs, nil
+			if s.current(ctx, server, cs, had) {
+				return cs, nil
+			}
+			continue
 		}
 		if ch, ok := s.connecting[server]; ok {
 			s.mu.Unlock()
@@ -155,6 +171,15 @@ func (s *Sessions) session(ctx context.Context, server string) (*mcp.ClientSessi
 		s.connecting[server] = ch
 		gen := s.gen[server]
 		s.mu.Unlock()
+		// The epoch is read before the settings, so a change made during
+		// the handshake leaves the session with an old epoch: the next
+		// call checks it again.
+		var epoch int64
+		var fp string
+		if s.Epoch != nil {
+			epoch, _ = s.Epoch(ctx)
+			fp, _ = s.fingerprint(ctx, server)
+		}
 		cs, err := s.connect(ctx, server)
 		s.mu.Lock()
 		delete(s.connecting, server)
@@ -172,12 +197,66 @@ func (s *Sessions) session(ctx context.Context, server string) (*mcp.ClientSessi
 			} else {
 				s.sessions[server] = cs
 				s.used[server] = time.Now()
+				s.epoch[server], s.fp[server] = epoch, fp
 			}
 		}
 		s.mu.Unlock()
 		close(ch)
 		return cs, err
 	}
+}
+
+// current reports whether session cs, opened at epoch had, may still be
+// used. If the settings epoch moved, it re-reads the server's settings
+// (secrets resolved) and drops the session when they differ.
+func (s *Sessions) current(ctx context.Context, server string, cs *mcp.ClientSession, had int64) bool {
+	if s.Epoch == nil {
+		return true
+	}
+	now, err := s.Epoch(ctx)
+	if err != nil || now == had {
+		return true // a failed read keeps the session rather than failing calls
+	}
+	fp, err := s.fingerprint(ctx, server)
+	s.mu.Lock()
+	if s.sessions[server] != cs {
+		s.mu.Unlock()
+		return false // replaced meanwhile: look again
+	}
+	if err == nil && fp == s.fp[server] {
+		if s.epoch[server] < now {
+			s.epoch[server] = now
+		}
+		s.mu.Unlock()
+		return true
+	}
+	s.gen[server]++
+	s.mu.Unlock()
+	s.drop(server, cs)
+	return false
+}
+
+// fingerprint hashes what a server's session is started with: its
+// plugin settings and resolved env (secret values included).
+func (s *Sessions) fingerprint(ctx context.Context, server string) (string, error) {
+	p, err := s.get(ctx, server)
+	if err != nil {
+		return "", err
+	}
+	env, err := s.vault.Env(ctx, p)
+	if err != nil {
+		return "", err
+	}
+	b, err := json.Marshal(struct {
+		Kind, Path, URL, Transport string
+		Args, Env                  []string
+		Enabled                    bool
+	}{p.Kind, p.Path, p.URL, p.Transport, p.Args, env, p.Enabled})
+	if err != nil {
+		return "", err
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:]), nil
 }
 
 func (s *Sessions) connect(ctx context.Context, server string) (*mcp.ClientSession, error) {

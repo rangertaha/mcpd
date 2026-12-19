@@ -19,15 +19,6 @@ import (
 type Vault struct {
 	st *store.Store
 	s  *secrets.Sealer
-	// OnChange, if set, is called after a secret is set or deleted, so
-	// whatever was started with its old value can be restarted.
-	OnChange func(scope, name string)
-}
-
-func (v *Vault) changed(scope, name string) {
-	if v.OnChange != nil {
-		v.OnChange(scope, name)
-	}
 }
 
 // NewVault returns a vault over st, sealing with s.
@@ -56,11 +47,7 @@ func (v *Vault) Set(ctx context.Context, scope, name, value, description string)
 	if err != nil {
 		return err
 	}
-	if err := v.st.PutSecret(ctx, scope, name, box, description); err != nil {
-		return err
-	}
-	v.changed(scope, name)
-	return nil
+	return v.st.PutSecret(ctx, scope, name, box, description)
 }
 
 // Get returns a secret's value.
@@ -94,36 +81,7 @@ func (v *Vault) Lookup(ctx context.Context, plugin, ref string) (string, error) 
 
 // Delete removes a secret.
 func (v *Vault) Delete(ctx context.Context, scope, name string) error {
-	if err := v.st.DeleteSecret(ctx, scope, name); err != nil {
-		return err
-	}
-	v.changed(scope, name)
-	return nil
-}
-
-// Uses says whether plugin p's env or headers name the secret scope/name,
-// as Lookup would resolve them (the plugin's own scope, then global).
-func Uses(p store.Plugin, scope, name string) bool {
-	for _, val := range p.Env {
-		ref, ok := strings.CutPrefix(val, SecretPrefix)
-		if !ok {
-			continue
-		}
-		s, n, err := SplitName(ref)
-		if err != nil || n != name {
-			continue
-		}
-		if s != "" {
-			if s == scope {
-				return true
-			}
-			continue
-		}
-		if scope == p.Name || scope == "" {
-			return true
-		}
-	}
-	return false
+	return v.st.DeleteSecret(ctx, scope, name)
 }
 
 // List returns secret metadata, never values.

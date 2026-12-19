@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -24,10 +25,15 @@ func (s *Store) PutSecret(ctx context.Context, scope, name string, sealed []byte
 	if description != "" {
 		cols = append(cols, "description")
 	}
-	return s.with(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "scope"}, {Name: "name"}},
-		DoUpdates: clause.AssignmentColumns(cols),
-	}).Create(&Secret{Scope: scope, Name: name, Value: sealed, Description: description}).Error
+	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "scope"}, {Name: "name"}},
+			DoUpdates: clause.AssignmentColumns(cols),
+		}).Create(&Secret{Scope: scope, Name: name, Value: sealed, Description: description}).Error; err != nil {
+			return err
+		}
+		return bump(tx, SettingsCounter)
+	})
 }
 
 // SealedSecret returns a secret's sealed value.
@@ -50,5 +56,10 @@ func (s *Store) ListSecrets(ctx context.Context, scope string, all bool) ([]Secr
 
 // DeleteSecret removes a secret.
 func (s *Store) DeleteSecret(ctx context.Context, scope, name string) error {
-	return affected(s.with(ctx).Where("scope = ? AND name = ?", scope, name).Delete(&Secret{}), "secret", qualified(scope, name))
+	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := affected(tx.Where("scope = ? AND name = ?", scope, name).Delete(&Secret{}), "secret", qualified(scope, name)); err != nil {
+			return err
+		}
+		return bump(tx, SettingsCounter)
+	})
 }

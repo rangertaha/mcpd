@@ -36,10 +36,15 @@ type Plugin struct {
 
 // PutPlugin inserts or replaces a plugin, keeping its install time.
 func (s *Store) PutPlugin(ctx context.Context, p Plugin) error {
-	return s.with(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "name"}},
-		DoUpdates: clause.AssignmentColumns([]string{"kind", "source", "version", "path", "url", "transport", "args", "env", "config", "enabled", "updated_at"}),
-	}).Create(&p).Error
+	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "name"}},
+			DoUpdates: clause.AssignmentColumns([]string{"kind", "source", "version", "path", "url", "transport", "args", "env", "config", "enabled", "updated_at"}),
+		}).Create(&p).Error; err != nil {
+			return err
+		}
+		return bump(tx, SettingsCounter)
+	})
 }
 
 // GetPlugin returns one plugin.
@@ -66,6 +71,9 @@ func (s *Store) DeletePlugin(ctx context.Context, name string) error {
 		if err := affected(tx.Where("name = ?", name).Delete(&Plugin{}), "plugin", name); err != nil {
 			return err
 		}
-		return tx.Where("scope = ?", name).Delete(&Secret{}).Error
+		if err := tx.Where("scope = ?", name).Delete(&Secret{}).Error; err != nil {
+			return err
+		}
+		return bump(tx, SettingsCounter)
 	})
 }

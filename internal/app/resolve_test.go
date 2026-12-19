@@ -83,9 +83,12 @@ func fakeRegistry(t *testing.T) *atomic.Int32 {
 	return &downloads
 }
 
-func open(t *testing.T) *App {
+func open(t *testing.T) *App { t.Helper(); return openAt(t, t.TempDir()) }
+
+// openAt opens an App on the directories under base: two Apps on one base
+// are like the daemon and a CLI command sharing a state directory.
+func openAt(t *testing.T, base string) *App {
 	t.Helper()
-	base := t.TempDir()
 	t.Setenv("MCPD_SECRET_KEY", "")
 	t.Setenv("CREDENTIALS_DIRECTORY", "")
 	a, err := Open(context.Background(), paths.Dirs{Config: filepath.Join(base, "c"), State: filepath.Join(base, "s"),
