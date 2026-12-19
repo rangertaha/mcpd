@@ -31,10 +31,12 @@ type ToolResult struct {
 // ToolError reports whether the tool itself reported an error.
 func (r *ToolResult) ToolError() bool { return r != nil && r.IsError }
 
-// Limit keeps at most n bytes of output. Text that only repeats the
-// structured result (as servers are asked to send it) is dropped; a
-// structured result over n is dropped in favour of the cut text.
+// Limit keeps at most n bytes of output in all. Text that only repeats
+// the structured result (as servers are asked to send it) is dropped; a
+// structured result over n is dropped in favour of the cut text; text
+// beside a kept structured result gets what is left of n.
 func (r *ToolResult) Limit(n int) {
+	budget := n
 	if r.Structured != nil {
 		b, err := json.Marshal(r.Structured)
 		if err == nil && sameJSON(b, r.Text) {
@@ -45,10 +47,12 @@ func (r *ToolResult) Limit(n int) {
 				r.Text = string(b)
 			}
 			r.Structured, r.Truncated = nil, true
+		} else {
+			budget = n - len(b)
 		}
 	}
-	if len(r.Text) > n {
-		cut := n
+	if len(r.Text) > budget {
+		cut := budget
 		for cut > 0 && !utf8.RuneStart(r.Text[cut]) {
 			cut--
 		}

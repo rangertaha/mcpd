@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -290,5 +291,19 @@ func TestSessionsToolsErrorKeepsSession(t *testing.T) {
 	}
 	if len(s.Open()) != 1 {
 		t.Fatal("tools/list error closed the session")
+	}
+}
+
+// Limit bounds the whole result: structured output plus text beside it.
+func TestToolResultLimitTotal(t *testing.T) {
+	r := &ToolResult{Structured: map[string]any{"rows": strings.Repeat("x", 600)}, Text: strings.Repeat("y", 1000)}
+	r.Limit(1000)
+	b, _ := json.Marshal(r.Structured)
+	if r.Structured == nil || len(b)+len(r.Text) > 1000 || !r.Truncated {
+		t.Fatalf("total %d (structured %d, text %d), truncated=%v", len(b)+len(r.Text), len(b), len(r.Text), r.Truncated)
+	}
+	small := &ToolResult{Structured: map[string]any{"n": 1}, Text: "done"}
+	if small.Limit(1000); small.Text != "done" || small.Truncated {
+		t.Fatalf("small result changed: %+v", small)
 	}
 }
