@@ -38,7 +38,6 @@ var Settings = []Setting{
 	{"provider_idle", "duration", "5m", "how long an unused provider stays running", func(c Config) string { return c.ProviderIdle }},
 	{"connection_idle", "duration", "10m", "how long an unused SSH connection or shell stays open", func(c Config) string { return c.ConnectionIdle }},
 	{"auto_install", "bool", "true", "install providers plans use from the Terraform Registry", func(c Config) string { return strconv.FormatBool(c.AutoInstalls()) }},
-	{"expose_server_tools", "bool", "false", "list each MCP server's tools as mcpd tools", func(c Config) string { return strconv.FormatBool(c.ExposeServerTools) }},
 	{"read_only", "bool", "false", "agents may only read: no applies, changes, installs, shell commands or file writes (file_read and lookups stay allowed); people at the CLI are not limited", func(c Config) string { return strconv.FormatBool(c.ReadOnly) }},
 	{"github_token_secret", "text", "github_token", "secret holding a GitHub token for release downloads", func(c Config) string { return c.GitHubTokenSecret }},
 	{"database", "text", "", "database location; empty uses the built-in SQLite file", func(c Config) string { return c.Database }},

@@ -21,9 +21,6 @@ type Config struct {
 	// GitHubTokenSecret names a secret holding a GitHub token, used for
 	// release downloads (higher rate limits, private repos).
 	GitHubTokenSecret string `hcl:"github_token_secret,optional"`
-	// ExposeServerTools lists each managed MCP server's tools as mcpd tools,
-	// named <server>__<tool>. Off, agents use the server_call tool.
-	ExposeServerTools bool `hcl:"expose_server_tools,optional"`
 	// ReadOnly refuses every agent tool that changes something: plan
 	// apply and destroy, resource changes, host writes, secrets, plugins.
 	ReadOnly bool `hcl:"read_only,optional"`

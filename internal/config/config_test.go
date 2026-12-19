@@ -57,8 +57,8 @@ func TestSettings(t *testing.T) {
 }
 
 func TestLoadValues(t *testing.T) {
-	cfg, err := Load(write(t, "listen = \"127.0.0.1:1\"\nexpose_server_tools = true\n"))
-	if err != nil || cfg.Listen != "127.0.0.1:1" || !cfg.ExposeServerTools || cfg.LogLevel != "info" {
+	cfg, err := Load(write(t, "listen = \"127.0.0.1:1\"\nread_only = true\n"))
+	if err != nil || cfg.Listen != "127.0.0.1:1" || !cfg.ReadOnly || cfg.LogLevel != "info" {
 		t.Fatalf("got %+v, %v", cfg, err)
 	}
 }
@@ -101,5 +101,12 @@ func TestIdleValidated(t *testing.T) {
 	c := Config{ConnectionIdle: "2m"}
 	if d, err := c.ConnIdle(); err != nil || d != 2*time.Minute {
 		t.Fatal(d, err)
+	}
+}
+
+// A setting that did nothing is gone, and refused rather than ignored.
+func TestLoadRemovedSetting(t *testing.T) {
+	if _, err := Load(write(t, "expose_server_tools = true\n")); err == nil {
+		t.Fatal("expose_server_tools accepted")
 	}
 }
