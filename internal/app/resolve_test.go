@@ -522,3 +522,39 @@ func TestBuiltinNamedMCPServerRenamed(t *testing.T) {
 		t.Fatalf("existing rdp-mcp overwritten: %+v", p)
 	}
 }
+
+// The rename never stops mcpd from opening: a reference to a missing
+// secret is kept as it was; and a target name whose scope already holds
+// secrets (staged for a later install) is skipped, never overwritten.
+func TestBuiltinRenameBestEffort(t *testing.T) {
+	base := t.TempDir()
+	ctx := context.Background()
+	a := openAt(t, base)
+	a.Store.Reserved = nil // as before the guard
+	if err := a.Store.PutPlugin(ctx, store.Plugin{Name: "k8s", Kind: store.KindMCP, URL: "https://tools.example/mcp", Enabled: true,
+		Env: map[string]string{"Authorization": "secret:k8s/TOKEN", "X-Key": "secret:key"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Vault.Set(ctx, "k8s", "key", "k1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Vault.Set(ctx, "k8s-mcp", "key", "staged", ""); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+
+	a = openAt(t, base) // must open despite the missing k8s/TOKEN
+	if _, err := a.Store.GetPlugin(ctx, "k8s-mcp"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("renamed onto a scope holding secrets: %v", err)
+	}
+	p, err := a.Store.GetPlugin(ctx, "k8s-mcp-2")
+	if err != nil || p.Env["Authorization"] != "secret:k8s/TOKEN" || p.Env["X-Key"] != "secret:key" {
+		t.Fatalf("renamed record: %+v %v", p, err)
+	}
+	if v, _ := a.Vault.Get(ctx, "k8s-mcp", "key"); v != "staged" {
+		t.Fatalf("staged secret overwritten: %q", v)
+	}
+	if v, err := a.Vault.Lookup(ctx, "k8s-mcp-2", "key"); err != nil || v != "k1" {
+		t.Fatalf("copied secret: %q %v", v, err)
+	}
+}
