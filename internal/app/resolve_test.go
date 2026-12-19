@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/rangertaha/mcpd/internal/installer/regtest"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -48,10 +49,26 @@ func fakeRegistry(t *testing.T) *atomic.Int32 {
 	mux.HandleFunc("/v1/providers/hashicorp/mcpdtest/versions", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintf(w, `{"versions":[{"version":"1.0.0","protocols":["6.0"],"platforms":[%s]},{"version":"1.1.0","protocols":["6.0"],"platforms":[%s]}]}`, plat, plat)
 	})
+	signer := regtest.New(t)
+	sigs := map[string][2][]byte{}
+	for v, z := range zips {
+		h := sha256.Sum256(z)
+		sums, sig := signer.Sums(t, map[string]string{"p_" + v + ".zip": hex.EncodeToString(h[:])})
+		sigs[v] = [2][]byte{sums, sig}
+	}
+	mux.HandleFunc("/sums/", func(w http.ResponseWriter, r *http.Request) {
+		v, isSig := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/sums/"), ".sig")
+		if isSig {
+			w.Write(sigs[v][1])
+		} else {
+			w.Write(sigs[v][0])
+		}
+	})
 	mux.HandleFunc("/v1/providers/hashicorp/mcpdtest/", func(w http.ResponseWriter, r *http.Request) {
 		v := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/providers/hashicorp/mcpdtest/"), "/")[0]
 		h := sha256.Sum256(zips[v])
-		json.NewEncoder(w).Encode(map[string]string{"filename": "p_" + v + ".zip", "download_url": srv.URL + "/dl/" + v, "shasum": hex.EncodeToString(h[:])})
+		json.NewEncoder(w).Encode(map[string]any{"filename": "p_" + v + ".zip", "download_url": srv.URL + "/dl/" + v, "shasum": hex.EncodeToString(h[:]),
+			"shasums_url": srv.URL + "/sums/" + v, "shasums_signature_url": srv.URL + "/sums/" + v + ".sig", "signing_keys": signer.Keys()})
 	})
 	mux.HandleFunc("/dl/", func(w http.ResponseWriter, r *http.Request) {
 		downloads.Add(1)

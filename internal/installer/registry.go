@@ -1,8 +1,12 @@
 package installer
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"github.com/ProtonMail/go-crypto/openpgp"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -24,10 +28,17 @@ type regVersions struct {
 }
 
 type regDownload struct {
-	Filename   string `json:"filename"`
-	URL        string `json:"download_url"`
-	SHASum     string `json:"shasum"`
-	SHASumsURL string `json:"shasums_url"`
+	Filename            string `json:"filename"`
+	URL                 string `json:"download_url"`
+	SHASum              string `json:"shasum"`
+	SHASumsURL          string `json:"shasums_url"`
+	SHASumsSignatureURL string `json:"shasums_signature_url"`
+	SigningKeys         struct {
+		GPGPublicKeys []struct {
+			KeyID      string `json:"key_id"`
+			ASCIIArmor string `json:"ascii_armor"`
+		} `json:"gpg_public_keys"`
+	} `json:"signing_keys"`
 }
 
 // RegistryBase maps a registry host to its providers API base URL. Tests
@@ -47,6 +58,13 @@ func (in *Installer) installRegistry(ctx context.Context, src Source, kind, name
 	var dl regDownload
 	if err := in.getJSON(ctx, fmt.Sprintf("%s/%s/download/%s/%s", base, version, goos, goarch), false, &dl); err != nil {
 		return nil, err
+	}
+	// As Terraform does: the release's SHA256SUMS must be signed by one
+	// of the provider's signing keys and list this archive's checksum.
+	if err := in.verifyRegistrySums(ctx, &dl); err != nil {
+		if !in.Insecure {
+			return nil, fmt.Errorf("%s %s: %w; refusing to install", src, version, err)
+		}
 	}
 	file, sum, err := in.download(ctx, dl.URL, false, "")
 	if err != nil {
@@ -135,4 +153,64 @@ func semverLess(a, b string) bool {
 		}
 	}
 	return false
+}
+
+// verifyRegistrySums checks that the release's SHA256SUMS file is signed
+// by one of the signing keys the registry lists for the provider, and
+// that it gives dl.SHASum for dl.Filename.
+func (in *Installer) verifyRegistrySums(ctx context.Context, dl *regDownload) error {
+	if dl.SHASumsURL == "" || dl.SHASumsSignatureURL == "" || len(dl.SigningKeys.GPGPublicKeys) == 0 {
+		return errors.New("registry gives no signed checksums")
+	}
+	var keys openpgp.EntityList
+	for _, k := range dl.SigningKeys.GPGPublicKeys {
+		el, err := openpgp.ReadArmoredKeyRing(strings.NewReader(k.ASCIIArmor))
+		if err != nil {
+			return fmt.Errorf("signing key %s: %w", k.KeyID, err)
+		}
+		keys = append(keys, el...)
+	}
+	sums, err := in.fetch(ctx, dl.SHASumsURL, 1<<20)
+	if err != nil {
+		return fmt.Errorf("checksums: %w", err)
+	}
+	sig, err := in.fetch(ctx, dl.SHASumsSignatureURL, 64<<10)
+	if err != nil {
+		return fmt.Errorf("checksums signature: %w", err)
+	}
+	if _, err := openpgp.CheckDetachedSignature(keys, bytes.NewReader(sums), bytes.NewReader(sig), nil); err != nil {
+		return fmt.Errorf("checksums signature does not verify: %w", err)
+	}
+	want, ok := parseSums(sums)[dl.Filename]
+	if !ok {
+		return fmt.Errorf("signed checksums do not list %s", dl.Filename)
+	}
+	if dl.SHASum == "" {
+		dl.SHASum = want
+	} else if !strings.EqualFold(want, dl.SHASum) {
+		return fmt.Errorf("registry checksum for %s differs from the signed one", dl.Filename)
+	}
+	return nil
+}
+
+// fetch downloads a small file into memory.
+func (in *Installer) fetch(ctx context.Context, url string, max int64) ([]byte, error) {
+	file, _, err := in.download(ctx, url, false, "")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(file)
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > max {
+		return nil, fmt.Errorf("%s is larger than %d bytes", url, max)
+	}
+	return b, nil
 }

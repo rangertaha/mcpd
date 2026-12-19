@@ -99,17 +99,19 @@ func (in *Installer) installGitHub(ctx context.Context, src Source, kind, name s
 	}
 	var sums map[string]string
 	for _, a := range rel.Assets {
-		l := strings.ToLower(a.Name)
-		if strings.Contains(l, "checksums") || strings.HasSuffix(l, "sha256sums") || strings.HasSuffix(l, "_sha256sums") {
-			file, _, err := in.download(ctx, a.URL, true, "application/octet-stream")
-			if err != nil {
-				return nil, err
-			}
-			b, err := os.ReadFile(file)
-			os.Remove(file)
-			if err != nil {
-				return nil, err
-			}
+		if !sumsFile(a.Name) {
+			continue
+		}
+		file, _, err := in.download(ctx, a.URL, true, "application/octet-stream")
+		if err != nil {
+			return nil, err
+		}
+		b, err := os.ReadFile(file)
+		os.Remove(file)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := parseSums(b)[asset.Name]; ok {
 			sums = parseSums(b)
 			break
 		}
@@ -139,4 +141,16 @@ func (in *Installer) installGitHub(ctx context.Context, src Source, kind, name s
 		return nil, err
 	}
 	return &Result{Kind: kind, Name: name, Version: rel.TagName, Path: bin, Source: Source{Kind: FromGitHub, Owner: src.Owner, Repo: src.Repo}.String(), SHA256: binSum}, nil
+}
+
+// sumsFile reports whether a release asset is a checksums list (not its
+// signature or certificate).
+func sumsFile(name string) bool {
+	l := strings.ToLower(name)
+	for _, ext := range []string{".sig", ".asc", ".pem", ".crt", ".bundle", ".sbom", ".json", ".intoto.jsonl"} {
+		if strings.HasSuffix(l, ext) {
+			return false
+		}
+	}
+	return strings.Contains(l, "checksums") || strings.HasSuffix(l, "sha256sums") || strings.HasSuffix(l, ".sha256sum")
 }

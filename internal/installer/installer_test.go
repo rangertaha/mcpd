@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/rangertaha/mcpd/internal/installer/regtest"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -241,10 +242,22 @@ func TestInstallRegistryAndFallback(t *testing.T) {
 	mux.HandleFunc("/v1/providers/hashicorp/local/versions", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"versions":[{"version":"2.4.0","platforms":[{"os":"linux","arch":"amd64"}]},{"version":"2.5.0","platforms":[{"os":"linux","arch":"amd64"}]},{"version":"2.6.0-beta","platforms":[{"os":"linux","arch":"amd64"}]},{"version":"2.10.0","platforms":[{"os":"darwin","arch":"arm64"}]}]}`)
 	})
+	signer := regtest.New(t)
+	sums, sig := signer.Sums(t, map[string]string{"p.zip": sum(zipped), "other.zip": strings.Repeat("0", 64)})
+	tamper := false
 	mux.HandleFunc("/v1/providers/hashicorp/local/2.5.0/download/linux/amd64", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(regDownload{Filename: "p.zip", URL: srv.URL + "/dl/p.zip", SHASum: sum(zipped)})
+		json.NewEncoder(w).Encode(map[string]any{"filename": "p.zip", "download_url": srv.URL + "/dl/p.zip", "shasum": sum(zipped),
+			"shasums_url": srv.URL + "/dl/SUMS", "shasums_signature_url": srv.URL + "/dl/SUMS.sig", "signing_keys": signer.Keys()})
 	})
 	mux.HandleFunc("/dl/p.zip", func(w http.ResponseWriter, r *http.Request) { w.Write(zipped) })
+	mux.HandleFunc("/dl/SUMS", func(w http.ResponseWriter, r *http.Request) {
+		if tamper {
+			w.Write(bytes.Replace(sums, []byte("other"), []byte("evil!"), 1))
+			return
+		}
+		w.Write(sums)
+	})
+	mux.HandleFunc("/dl/SUMS.sig", func(w http.ResponseWriter, r *http.Request) { w.Write(sig) })
 	srv = httptest.NewServer(mux)
 	defer srv.Close()
 	old := RegistryBase
@@ -258,6 +271,13 @@ func TestInstallRegistryAndFallback(t *testing.T) {
 	if err != nil || res.Version != "v2.5.0" || res.Name != "local" || !strings.HasPrefix(res.Source, "registry.terraform.io/") {
 		t.Fatalf("fallback: %+v %v", res, err)
 	}
+	// Checksums whose signature does not verify are refused.
+	tamper = true
+	in2 := newInstaller(t, gh)
+	if _, err := in2.Install(context.Background(), src, "", "other"); err == nil || !strings.Contains(err.Error(), "signature") {
+		t.Fatalf("tampered checksums accepted: %v", err)
+	}
+	tamper = false
 	reg, _ := ParseSource("tf:hashicorp/local@2.5.0")
 	if _, err := in.Install(context.Background(), reg, store.KindMCP, "x"); err == nil {
 		t.Fatal("registry MCP install accepted")
@@ -317,5 +337,16 @@ func TestPluginLock(t *testing.T) {
 	}
 	if err := in.Prune("aws"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSumsFile(t *testing.T) {
+	for name, want := range map[string]bool{
+		"checksums.txt": true, "p_SHA256SUMS": true, "checksums.txt.sig": false,
+		"checksums.txt.pem": false, "checksums.txt.sigstore.json": false, "p_SHA256SUMS.sig": false,
+	} {
+		if sumsFile(name) != want {
+			t.Errorf("%s: %v", name, !want)
+		}
 	}
 }
