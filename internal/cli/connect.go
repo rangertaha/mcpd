@@ -298,7 +298,7 @@ func (g *globals) runForwards(ctx context.Context, a *app.App, runs []forwardRun
 				return err
 			}
 			for _, p := range ports {
-				if p.Bind != "127.0.0.1" && p.Bind != "localhost" {
+				if (connect.ForwardSpec{Bind: p.Bind}).Exposed() {
 					fmt.Fprintf(g.stderr, "Warning: %s listens on %s: anyone who can reach this machine can use it.\n", p, p.Bind)
 				}
 			}

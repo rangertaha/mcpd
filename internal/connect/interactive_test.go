@@ -417,3 +417,13 @@ func TestSocksReplyCodes(t *testing.T) {
 		t.Errorf("forwarding refused: reply %d", got)
 	}
 }
+
+// Every loopback bind is local, not only 127.0.0.1: no exposure warning
+// for ::1 or 127.0.0.2 (pod forwards share this check).
+func TestExposedLoopback(t *testing.T) {
+	for bind, exposed := range map[string]bool{"127.0.0.1": false, "127.0.0.2": false, "::1": false, "localhost": false, "0.0.0.0": true, "::": true, "192.0.2.1": true, "example.test": true} {
+		if got := (ForwardSpec{Bind: bind}).Exposed(); got != exposed {
+			t.Errorf("%s: exposed=%v, want %v", bind, got, exposed)
+		}
+	}
+}

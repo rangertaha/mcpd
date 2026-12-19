@@ -193,18 +193,46 @@ func bearer(token string, next http.Handler) http.Handler {
 // tokenPath is the file holding the HTTP bearer token.
 func tokenPath(stateDir string) string { return filepath.Join(stateDir, "http.token") }
 
+// minToken is the shortest bearer token accepted from the token file.
+const minToken = 16
+
 // loadToken returns the HTTP bearer token in file p, creating it on first
-// use.
+// use, or replacing it when the file is empty (left by a crash, or
+// cleared to rotate the token): with an empty token no request could
+// authenticate. A token that is set but short is refused.
 func loadToken(p string) (string, error) {
-	if b, err := os.ReadFile(p); err == nil {
-		return strings.TrimSpace(string(b)), nil
+	b, err := os.ReadFile(p)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if tok := strings.TrimSpace(string(b)); tok != "" {
+		if len(tok) < minToken {
+			return "", fmt.Errorf("%s: the token is %d characters; use at least %d, or empty the file to have a new one made", p, len(tok), minToken)
+		}
+		return tok, nil
 	}
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		return "", err
 	}
 	tok := hex.EncodeToString(buf)
-	if err := os.WriteFile(p, []byte(tok+"\n"), 0o600); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(p), ".http.token-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.WriteString(tok + "\n"); err != nil {
+		f.Close()
+		return "", err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Rename(f.Name(), p); err != nil {
 		return "", err
 	}
 	return tok, nil
