@@ -451,3 +451,26 @@ func TestModuleDepthSameForSaveAndRun(t *testing.T) {
 		t.Fatalf("run of 17 deep: %s (save said %s)", res, saveMsg)
 	}
 }
+
+// A dependant that was already broken does not block an update; one the
+// update would break does.
+func TestCheckUsersOnlyNewBreakage(t *testing.T) {
+	c, _ := start(t)
+	in := map[string]any{"inputs": map[string]any{"name": map[string]any{"type": "string"}}}
+	c.ok("plan_create", map[string]any{"name": "c", "spec": in})
+	c.ok("plan_create", map[string]any{"name": "gone", "spec": map[string]any{}})
+	c.ok("plan_create", map[string]any{"name": "a", "spec": map[string]any{"modules": map[string]any{
+		"c": map[string]any{"plan": "c", "inputs": map[string]any{"name": "x"}}, "g": map[string]any{"plan": "gone"}}}})
+	c.ok("plan_delete", map[string]any{"name": "gone", "force": true})
+	// a is already broken (gone was deleted): a harmless change to c is fine,
+	// and so is one that would also break a.
+	c.ok("plan_update", map[string]any{"name": "c", "spec": map[string]any{"description": "same", "inputs": in["inputs"]}})
+	c.ok("plan_update", map[string]any{"name": "c", "spec": map[string]any{}})
+	// b works now; the same breaking change is refused for it.
+	c.ok("plan_update", map[string]any{"name": "c", "spec": in, "force": true})
+	c.ok("plan_create", map[string]any{"name": "b", "spec": map[string]any{"modules": map[string]any{
+		"c": map[string]any{"plan": "c", "inputs": map[string]any{"name": "x"}}}}})
+	if res, isErr := c.call("plan_update", map[string]any{"name": "c", "spec": map[string]any{}}); !isErr || !strings.Contains(res, "would break plan b") || strings.Contains(res, "plan a") {
+		t.Fatalf("breaking update: %s", res)
+	}
+}

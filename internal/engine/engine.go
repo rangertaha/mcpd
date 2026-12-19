@@ -384,13 +384,16 @@ func (e *Engine) loaderWith(name string, s *Spec) Loader {
 }
 
 // CheckUsers checks that every saved plan using plan name as a module,
-// directly or through others, still expands with raw as name's spec.
+// directly or through others, and expanding now, still expands with raw
+// as name's spec.
 func (e *Engine) CheckUsers(ctx context.Context, name string, raw []byte) error {
 	s, err := Parse(raw)
 	if err != nil {
 		return err
 	}
-	load := e.loaderWith(name, s)
+	// A dependant counts as broken by this change only if it expands
+	// with name's stored spec and does not with the new one.
+	load, old := e.loaderWith(name, s), e.loader()
 	seen := map[string]bool{name: true}
 	queue := []string{name}
 	for len(queue) > 0 {
@@ -405,9 +408,12 @@ func (e *Engine) CheckUsers(ctx context.Context, name string, raw []byte) error 
 			}
 			seen[u] = true
 			queue = append(queue, u)
-			us, err := load(ctx, u)
+			us, err := old(ctx, u)
 			if err != nil {
-				return fmt.Errorf("would break plan %s: %w", u, err)
+				continue // cannot be read now: not this change's doing
+			}
+			if _, err := expandAs(ctx, u, us, old); err != nil {
+				continue // already broken (a deleted module, an old cycle)
 			}
 			if _, err := expandAs(ctx, u, us, load); err != nil {
 				return fmt.Errorf("would break plan %s: %w", u, err)
