@@ -164,3 +164,19 @@ func TestEffectiveValues(t *testing.T) {
 		t.Errorf("history_runs 0 (keep all) refused: %v", err)
 	}
 }
+
+// Settings that would only fail later are refused when set: a port out
+// of range, a database mcpd cannot open (every command would fail).
+func TestSetRefusesUnusable(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.hcl")
+	for _, kv := range [][2]string{{"listen", ":99999"}, {"listen", "127.0.0.1:0"}, {"metrics_listen", "localhost:http"}, {"database", "postgres://u:pw@db/mcpd"}} {
+		if err := Set(p, kv[0], kv[1]); err == nil {
+			t.Errorf("%s %s accepted", kv[0], kv[1])
+		}
+	}
+	for _, kv := range [][2]string{{"listen", "127.0.0.1:8765"}, {"listen", "[::1]:8765"}, {"database", "sqlite:///var/lib/mcpd/other.db"}, {"database", "/tmp/x.db"}, {"history_runs", "0"}} {
+		if err := Set(p, kv[0], kv[1]); err != nil {
+			t.Errorf("%s %s: %v", kv[0], kv[1], err)
+		}
+	}
+}
