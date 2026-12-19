@@ -399,3 +399,32 @@ func TestRecreateFailureKeepsProtection(t *testing.T) {
 		t.Fatalf("record or protection lost: %v %+v", err, r)
 	}
 }
+
+// A refresh that changes only what the provider reads records the old
+// and new values.
+func TestRefreshHistoryBeforeAfter(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	f := filepath.Join(t.TempDir(), "f")
+	put(t, st, "r", `{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "`+f+`", "content": "x"}}}}`)
+	if rep, err := e.Execute(ctx, "r", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	os.WriteFile(f, []byte("changed outside"), 0o644)
+	if rep, err := e.Execute(ctx, "r", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	cs, _ := st.Changes(ctx, store.ChangeFilter{Plan: "r", Address: "resource.f"})
+	var read *store.Change
+	for i := range cs {
+		if cs[i].Action == store.ActionRead {
+			read = &cs[i]
+		}
+	}
+	if read == nil {
+		t.Fatalf("no refresh recorded: %+v", cs)
+	}
+	if string(read.Before) == string(read.After) || !strings.Contains(string(read.After), "changed outside") {
+		t.Fatalf("before %s after %s", read.Before, read.After)
+	}
+}

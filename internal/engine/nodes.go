@@ -438,9 +438,10 @@ func (r *runState) saveRefreshed(ctx context.Context, nr *NodeResult, b *tfplugi
 		return err
 	}
 	after := view(b, v, sens)
+	before := store.JSON(s.View)
 	s.State, s.View, s.Private, s.SchemaVersion = string(state), string(jsonOf(after)), private, version
 	return r.e.Store.Commit(context.WithoutCancel(ctx), r.plan, s.Address, &s, store.Change{Run: r.run, Plan: r.plan, Address: s.Address,
-		Action: store.ActionRead, Status: StatusOK, Before: store.JSON(s.View), After: jsonOf(after), Output: nr.Diagnostics})
+		Action: store.ActionRead, Status: StatusOK, Before: before, After: jsonOf(after), Output: nr.Diagnostics})
 }
 
 // replaceCtx carries the old object of a resource being replaced.
