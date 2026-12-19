@@ -75,12 +75,12 @@ func TestPrePush(t *testing.T) {
 	git("config", "hooks.denyword", "Forbiddenword")
 	for msg, want := range map[string]string{
 		"feat: x\n\nCo-authored-by: Someone <s@example.com>": "Co-authored-by",
-		"feat: x\n\nGenerated with a tool":                    "generated with",
-		"feat: mention forbiddenword here":                    "hooks.denyword",
-		"wip":                                                 "subject",
-		"WIP: half done":                                      "subject",
-		"fixup! feat: start":                                  "subject",
-		"squash! feat: start":                                 "subject",
+		"feat: x\n\nGenerated with a tool":                   "generated with",
+		"feat: mention forbiddenword here":                   "hooks.denyword",
+		"wip":                                                "subject",
+		"WIP: half done":                                     "subject",
+		"fixup! feat: start":                                 "subject",
+		"squash! feat: start":                                "subject",
 	} {
 		git("commit", "-q", "--allow-empty", "-m", msg)
 		if out, err := push(t, dir, "refs/heads/feature/x", git("rev-parse", "HEAD")); err == nil || !strings.Contains(out, want) || strings.Contains(out, "CHECK-RAN") {
