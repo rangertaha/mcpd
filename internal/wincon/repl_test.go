@@ -69,3 +69,22 @@ func TestREPL(t *testing.T) {
 		t.Fatal("interrupt did not cancel the line")
 	}
 }
+
+// splitCwd never panics; the output it returns is a prefix of the input,
+// and a found directory is one line.
+func FuzzSplitCwd(f *testing.F) {
+	const m = "@@MCPD-CWD@@abc@"
+	f.Add("hello\r\n\r\n" + m + "C:\\Users\\x\r\n")
+	f.Add(m)
+	f.Add("x" + m + "a\nb")
+	f.Add("")
+	f.Fuzz(func(t *testing.T, out string) {
+		o, cwd := splitCwd(out, m)
+		if !strings.HasPrefix(out, o) {
+			t.Fatalf("output %q not a prefix of %q", o, out)
+		}
+		if strings.ContainsAny(cwd, "\r\n") {
+			t.Fatalf("cwd %q spans lines", cwd)
+		}
+	})
+}

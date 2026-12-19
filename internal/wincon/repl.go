@@ -3,6 +3,8 @@ package wincon
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -39,20 +41,19 @@ func (r *REPL) Prompt() string { return fmt.Sprintf("PS %s:%s> ", r.t.Host, r.Cw
 
 // Run runs one line and returns its output.
 func (r *REPL) Run(ctx context.Context, line string) (stdout, stderr string, err error) {
+	// A marker of its own for each line: output that prints a marker
+	// cannot fake a directory change.
+	marker := cwdMarker + nonce() + "@"
 	script := "Set-Location -LiteralPath " + psQuote(r.Cwd) + "\n" +
-		"try {\n" + line + "\n} finally { [Console]::Out.WriteLine(); [Console]::Out.WriteLine('" + cwdMarker + "' + (Get-Location).Path) }\n" +
+		"try {\n" + line + "\n} finally { [Console]::Out.WriteLine(); [Console]::Out.WriteLine('" + marker + "' + (Get-Location).Path) }\n" +
 		"if ($LASTEXITCODE) { exit $LASTEXITCODE }"
 	res, err := r.m.Exec(ctx, r.t, ExecRequest{Command: script})
 	if err != nil {
 		return "", "", err
 	}
-	out := res.Stdout
-	if i := strings.LastIndex(out, cwdMarker); i >= 0 {
-		rest := strings.TrimRight(out[i+len(cwdMarker):], "\r\n")
-		out = strings.TrimSuffix(strings.TrimSuffix(out[:i], "\n"), "\r")
-		if rest != "" {
-			r.Cwd = rest
-		}
+	out, cwd := splitCwd(res.Stdout, marker)
+	if cwd != "" {
+		r.Cwd = cwd
 	}
 	r.Last = res.ExitCode
 	if res.TimedOut {
@@ -137,4 +138,24 @@ func (r *REPL) Interact(ctx context.Context, in io.Reader, out, errw io.Writer, 
 			}
 		}
 	}
+}
+
+// splitCwd separates a line's output from the directory printed after
+// marker. The directory is one line; anything else leaves it unknown.
+func splitCwd(out, marker string) (string, string) {
+	i := strings.LastIndex(out, marker)
+	if i < 0 {
+		return out, ""
+	}
+	cwd := strings.TrimRight(out[i+len(marker):], "\r\n")
+	if strings.ContainsAny(cwd, "\r\n") {
+		cwd = "" // not what the marker line prints
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(out[:i], "\n"), "\r"), cwd
+}
+
+func nonce() string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }

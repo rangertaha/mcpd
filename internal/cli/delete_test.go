@@ -44,3 +44,14 @@ func TestRawScalar(t *testing.T) {
 		}
 	}
 }
+
+// pick never panics on any path.
+func FuzzPick(f *testing.F) {
+	v := map[string]any{"a": map[string]any{"b": []any{map[string]any{"c": 1}}}, "l": []any{1, 2}}
+	for _, s := range []string{"a.b[0].c", "l[1]", "l[-1]", "a.b[", "[0]", "a..b", "l[99999999999999999999]", ""} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, path string) {
+		pick(v, path)
+	})
+}
