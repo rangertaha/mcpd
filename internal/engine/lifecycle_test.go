@@ -704,3 +704,35 @@ func TestImportRefusesTrackedID(t *testing.T) {
 		t.Fatal("object gone")
 	}
 }
+
+// The same id under another provider instance is a different object: its
+// import is allowed. A module rename keeps the instance: refused.
+func TestImportTrackedIDProviderInstance(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	f := filepath.Join(t.TempDir(), "f")
+	provs := `"providers": {"prod": {"plugin": "mcpdtest", "config": {"prefix": "P"}}, "stage": {"plugin": "mcpdtest", "config": {"prefix": "S"}}}`
+	res := func(name, prov string) string {
+		return fmt.Sprintf(`%q: {"type": "mcpdtest_file", "provider": %q, "config": {"filename": %q, "content": "x"}}`, name, prov, f)
+	}
+	put(t, st, "i", `{`+provs+`, "resources": {`+res("a", "prod")+`}}`)
+	if rep, err := e.Execute(ctx, "i", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	put(t, st, "i", `{`+provs+`, "resources": {`+res("a", "prod")+`, `+res("b", "stage")+`}}`)
+	if rep, err := e.Import(ctx, "i", "b", f, nil); err != nil || rep.Status != StatusOK {
+		t.Fatalf("import under another provider instance refused: %v %+v", err, rep)
+	}
+
+	// A module renamed web → site: the same provider instance.
+	g := filepath.Join(t.TempDir(), "g")
+	put(t, st, "blk", `{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "`+g+`", "content": "x"}}}}`)
+	put(t, st, "o", `{"modules": {"web": {"plan": "blk"}}}`)
+	if rep, err := e.Execute(ctx, "o", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	put(t, st, "o", `{"modules": {"site": {"plan": "blk"}}}`)
+	if _, err := e.Import(ctx, "o", "site/f", g, nil); err == nil || !strings.Contains(err.Error(), "resource.web/f") {
+		t.Fatalf("import after a module rename: %v", err)
+	}
+}

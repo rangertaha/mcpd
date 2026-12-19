@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/rangertaha/mcpd/internal/store"
@@ -66,7 +67,7 @@ func (e *Engine) Import(ctx context.Context, plan, name, id string, given map[st
 	// The same object at another address (a module or resource renamed):
 	// adopting it again would leave the old entry, and the next apply
 	// would delete the object along with it.
-	if other, err := e.trackedAt(ctx, plan, n.Type, id); err != nil || other != "" {
+	if other, err := e.trackedAt(ctx, spec, plan, n, id); err != nil || other != "" {
 		if err == nil {
 			err = fmt.Errorf("%s already tracks %s %q: importing it at %s too would have the next apply delete it with the old entry; keep the old address (moving state between addresses is not supported yet)", other, n.Type, id, addr)
 		}
@@ -160,23 +161,49 @@ func (r *runState) importNode(ctx context.Context, n *Node, nr *NodeResult, id s
 	}, store.Change{Run: r.run, Plan: r.plan, Address: nr.Address, Action: ActionImport, Status: StatusOK, After: jsonOf(after), Output: nr.Diagnostics})
 }
 
-// trackedAt returns the address of a resource of type typ in plan whose
-// recorded id is id, or "".
-func (e *Engine) trackedAt(ctx context.Context, plan, typ, id string) (string, error) {
+// trackedAt returns the address of a resource in plan that already
+// tracks the object node n would import as id, or "": same type, same id,
+// and the same provider instance. A module rename changes the provider's
+// key prefix (web/aws → site/aws) but not the instance, so keys are
+// compared without it, along with the provider's settings.
+func (e *Engine) trackedAt(ctx context.Context, spec *Spec, plan string, n *Node, id string) (string, error) {
 	res, err := e.Store.Resources(ctx, plan)
 	if err != nil {
 		return "", err
 	}
+	key := ProviderKey(n)
+	var cfg map[string]any
+	if p, ok := spec.Providers[key]; ok && p != nil {
+		cfg = p.Config
+	}
+	want, _ := json.Marshal(unwrapExprs(cfg))
 	for _, r := range res {
-		if r.Kind != store.NodeResource || r.Type != typ {
+		if r.Kind != store.NodeResource || r.Type != n.Type || baseKey(r.Plugin) != baseKey(key) {
 			continue
 		}
 		var st struct {
 			ID any `json:"id"`
 		}
-		if json.Unmarshal([]byte(r.State), &st) == nil && st.ID != nil && fmt.Sprint(st.ID) == id {
-			return r.Address, nil
+		if json.Unmarshal([]byte(r.State), &st) != nil || st.ID == nil || fmt.Sprint(st.ID) != id {
+			continue
 		}
+		if r.ProviderDecl != "" {
+			var d Provider
+			if json.Unmarshal([]byte(r.ProviderDecl), &d) == nil {
+				if got, _ := json.Marshal(unwrapExprs(d.Config)); string(got) != string(want) {
+					continue // another instance (region, cluster, account)
+				}
+			}
+		}
+		return r.Address, nil
 	}
 	return "", nil
+}
+
+// baseKey is a provider key without its module prefix.
+func baseKey(key string) string {
+	if i := strings.LastIndex(key, "/"); i >= 0 {
+		return key[i+1:]
+	}
+	return key
 }
