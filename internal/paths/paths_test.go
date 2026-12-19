@@ -1,6 +1,7 @@
 package paths
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -53,5 +54,23 @@ func TestEnsureAndHelpers(t *testing.T) {
 	if d.Database() != filepath.Join(base, "s", "mcpd.db") || d.Socket() != filepath.Join(base, "r", "mcpd.sock") ||
 		d.ConfigFile() != filepath.Join(base, "c", "config.hcl") || d.SecretKey() != filepath.Join(base, "s", "secret.key") {
 		t.Fatal("unexpected helper paths")
+	}
+}
+
+// Existing directories with a looser mode are tightened.
+func TestEnsureTightens(t *testing.T) {
+	base := t.TempDir()
+	d := Dirs{Config: base + "/c", State: base + "/s", Cache: base + "/k", Runtime: base + "/r"}
+	if err := os.MkdirAll(d.State, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(d.State, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(d.State); fi.Mode().Perm() != 0o700 {
+		t.Fatalf("state dir is %o", fi.Mode().Perm())
 	}
 }

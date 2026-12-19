@@ -602,3 +602,70 @@ func TestNoProcessClassification(t *testing.T) {
 		t.Fatal("a missing process not counted as gone")
 	}
 }
+
+// The database and its side files are owner-only, whatever the umask, and
+// an existing looser file is tightened.
+func TestDatabasePrivate(t *testing.T) {
+	old := syscall.Umask(0o022)
+	defer syscall.Umask(old)
+	dir := t.TempDir()
+	path := dir + "/mcpd.db"
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreatePlan(context.Background(), Plan{Name: "p", Spec: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm()&0o077 != 0 {
+			t.Fatalf("%s is %o", p, fi.Mode().Perm())
+		}
+	}
+	s.Close()
+}
+
+// Paths with URI characters open the file named, and a query in the dsn
+// is kept alongside mcpd's own settings.
+func TestDatabasePathEscaping(t *testing.T) {
+	// A plain path keeps every character, '?' included.
+	odd := t.TempDir() + "/C#/100%25 x?y"
+	if err := os.MkdirAll(odd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ps, err := Open(context.Background(), odd+"/mcpd.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps.Close()
+	if _, err := os.Stat(odd + "/mcpd.db"); err != nil {
+		t.Fatalf("plain path: %v", err)
+	}
+	dir := t.TempDir() + "/C#/100%25 x"
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := dir + "/mcpd.db"
+	s, err := Open(context.Background(), "sqlite://"+path+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mode string
+	s.db.Raw("PRAGMA journal_mode").Scan(&mode)
+	var fk int
+	s.db.Raw("PRAGMA foreign_keys").Scan(&fk)
+	s.Close()
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("database not at the path given: %v", err)
+	}
+	if mode != "wal" || fk != 1 {
+		t.Fatalf("journal_mode %q foreign_keys %d", mode, fk)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	goruntime "runtime"
 	"strings"
 
@@ -35,6 +36,14 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 	dialector, err := dialect(dsn)
 	if err != nil {
 		return nil, err
+	}
+	if path, _, ok := sqlitePath(dsn); ok && path != ":memory:" && path != "" {
+		// State can hold generated passwords and keys: owner-only, also
+		// when the directory or file was made with a looser mode. SQLite
+		// gives its -wal and -shm files the database file's mode.
+		if err := private(path); err != nil {
+			return nil, err
+		}
 	}
 	db, err := gorm.Open(dialector, &gorm.Config{
 		Logger:                 logger.Discard,
@@ -60,18 +69,60 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 	return s, nil
 }
 
+// sqlitePath splits a SQLite dsn into its file path and the query the
+// user gave, if the dsn names SQLite. A plain path (mcpd's default) is a
+// path, every character of it; only a sqlite:// URL takes a query.
+func sqlitePath(dsn string) (path, query string, ok bool) {
+	scheme, rest, found := strings.Cut(dsn, "://")
+	if !found {
+		return dsn, "", true
+	}
+	if scheme != "sqlite" && scheme != "file" {
+		return "", "", false
+	}
+	path, query, _ = strings.Cut(rest, "?")
+	return path, query, true
+}
+
+// private makes the database files owner-only, creating the database
+// file so SQLite does not make it with the umask. (Its directory is
+// mcpd's to tighten, in paths.Ensure, not here: a configured path may
+// sit in a directory mcpd does not own.)
+func private(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	f.Close()
+	for _, p := range []string{path, path + "-wal", path + "-shm", path + "-journal"} {
+		if err := os.Chmod(p, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
 func dialect(dsn string) (gorm.Dialector, error) {
-	scheme, rest, ok := strings.Cut(dsn, "://")
+	scheme, _, ok := strings.Cut(dsn, "://")
 	if !ok {
-		scheme, rest = "sqlite", dsn
+		scheme = "sqlite"
 	}
 	switch scheme {
 	case "sqlite", "file":
+		path, query, _ := sqlitePath(dsn)
+		// A URI filename: '#', '?' and '%' in the path are escaped, so a
+		// directory like C# or 100% opens the right file.
+		uri := "file:" + (&url.URL{Path: path}).EscapedPath()
 		// WAL lets readers run alongside the single writer; NORMAL sync is
-		// crash-safe in WAL mode and avoids an fsync per commit.
-		return sqlite.Open("file:" + rest + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)" +
+		// crash-safe in WAL mode and avoids an fsync per commit. The
+		// user's own query (mode=ro, ...) is kept.
+		uri += "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)" +
 			"&_pragma=synchronous(NORMAL)&_pragma=cache_size(-65536)&_pragma=temp_store(MEMORY)" +
-			"&_pragma=mmap_size(268435456)&_txlock=immediate"), nil
+			"&_pragma=mmap_size(268435456)&_txlock=immediate"
+		if query != "" {
+			uri += "&" + query
+		}
+		return sqlite.Open(uri), nil
 	default:
 		return nil, fmt.Errorf("database %q: unsupported scheme %q (supported: sqlite)", redact(dsn), scheme)
 	}

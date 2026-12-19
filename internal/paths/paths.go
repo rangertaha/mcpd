@@ -37,10 +37,15 @@ func (d Dirs) ConfigFile() string { return filepath.Join(d.Config, "config.hcl")
 // Socket is the path of the daemon's MCP socket.
 func (d Dirs) Socket() string { return filepath.Join(d.Runtime, "mcpd.sock") }
 
-// Ensure creates every directory with owner-only permissions.
+// Ensure creates every directory with owner-only permissions, and
+// tightens one that exists with a looser mode (systemd's StateDirectory=
+// makes 0755 by default).
 func (d Dirs) Ensure() error {
 	for _, p := range []string{d.Config, d.State, d.Cache, d.Runtime, d.Plugins()} {
 		if err := os.MkdirAll(p, 0o700); err != nil {
+			return err
+		}
+		if err := os.Chmod(p, 0o700); err != nil {
 			return err
 		}
 	}
