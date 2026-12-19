@@ -350,3 +350,43 @@ func TestApplyExpectAllowsNoop(t *testing.T) {
 		t.Fatalf("no-op refused: %+v", rep)
 	}
 }
+
+// A provider change applied with a preview replaces the object; a preview
+// that did not show the replace refuses before deleting anything.
+func TestProviderChangeUnderExpect(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	a := filepath.Join(t.TempDir(), "a")
+	put(t, st, "p", lcSpec(t, map[string]map[string]any{"a": file(a, "1", nil)}))
+	mustApply(t, e, "p")
+	n := file(a, "1", nil)
+	n["provider"] = "alt"
+	b, _ := json.Marshal(map[string]any{"providers": map[string]any{"alt": map[string]any{"plugin": "mcpdtest"}}, "resources": map[string]any{"a": n}})
+	put(t, st, "p", string(b))
+
+	rep, _ := e.Execute(ctx, "p", Options{Action: ActionApply, Expect: map[string]string{"resource.a": store.ActionUpdate}})
+	if rep.Status == StatusOK {
+		t.Fatal("unseen replace ran")
+	}
+	if r, err := st.GetResource(ctx, "p", "resource.a"); err != nil || r.Plugin != "mcpdtest" {
+		t.Fatalf("old object lost on refusal: %v %+v", err, r)
+	}
+	if _, err := os.Stat(a); err != nil {
+		t.Fatal("refused apply deleted the file")
+	}
+	pre, _ := e.Execute(ctx, "p", Options{Action: ActionPlan})
+	expect := map[string]string{}
+	for _, n := range pre.Nodes {
+		expect[n.Address] = n.Action
+	}
+	rep, _ = e.Execute(ctx, "p", Options{Action: ActionApply, Expect: expect})
+	if rep.Status != StatusOK {
+		t.Fatalf("previewed replace refused: %+v", rep)
+	}
+	if r, _ := st.GetResource(ctx, "p", "resource.a"); r.Plugin != "alt" {
+		t.Fatalf("not replaced: %+v", r)
+	}
+	if _, err := os.Stat(a); err != nil {
+		t.Fatal("replacement not created")
+	}
+}

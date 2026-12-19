@@ -234,14 +234,18 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 			nr.Action = store.ActionReplace
 			return errProtected(nr.Address, "replace")
 		}
+		// Shown as a replace in plans and applies alike, and checked
+		// against a preview before the old object is touched.
+		typeChange = fmt.Sprintf("replaced because it changed from %s (%s) to %s (%s)", stored.Type, stored.Plugin, n.Type, key)
 		if r.action == ActionApply {
+			if err := r.expected(nr.Address, store.ActionReplace); err != nil {
+				nr.Action = store.ActionReplace
+				return err
+			}
 			if err := r.destroyWith(ctx, stored, nil); err != nil {
 				nr.Action = store.ActionReplace
 				return err
 			}
-		} else {
-			// A plan changes nothing: show the replace, plan the new object.
-			typeChange = fmt.Sprintf("replaced because it changed from %s (%s) to %s (%s)", stored.Type, stored.Plugin, n.Type, key)
 		}
 		stored = store.Resource{}
 	}
@@ -342,7 +346,7 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 	planned := pr.Planned
 	private = pr.Private
 	var deposed *replaceCtx // create_before_destroy: the old object, deleted after the create
-	if nr.Action == store.ActionReplace {
+	if nr.Action == store.ActionReplace && !prior.IsNull() {
 		old := &replaceCtx{prov: prov, typ: n.Type, prior: prior, private: stored.Private, b: b, sens: sens, nr: nr}
 		if lc.CreateBeforeDestroy {
 			deposed = old
