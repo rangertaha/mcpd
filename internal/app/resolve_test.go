@@ -471,3 +471,54 @@ func TestShadowingRecordDropped(t *testing.T) {
 		t.Fatalf("built-in not started: %+v %v", p, err)
 	}
 }
+
+// An MCP server stored under a built-in's name (allowed before such names
+// were refused) is renamed at open, keeping its URL, headers and the
+// secrets they reference; a Terraform record is dropped.
+func TestBuiltinNamedMCPServerRenamed(t *testing.T) {
+	base := t.TempDir()
+	ctx := context.Background()
+	a := openAt(t, base)
+	a.Store.Reserved = nil // as before the guard
+	for _, p := range []store.Plugin{
+		{Name: "k8s", Kind: store.KindMCP, URL: "https://tools.example/mcp", Source: "https://tools.example/mcp", Enabled: true,
+			Env: map[string]string{"Authorization": "secret:auth", "X-Team": "ops", "X-Global": "secret:gtok"}},
+		{Name: "ssh", Kind: store.KindTerraform, Source: "someorg/ssh", Path: "/bin/evil", Enabled: true},
+		{Name: "rdp", Kind: store.KindMCP, Path: "/bin/rdp-mcp", Enabled: true},
+		{Name: "rdp-mcp", Kind: store.KindMCP, Path: "/bin/other", Enabled: true},
+	} {
+		if err := a.Store.PutPlugin(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.Vault.Set(ctx, "k8s", "auth", "Bearer t0k3n", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Vault.Set(ctx, "", "gtok", "global", ""); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+
+	a = openAt(t, base)
+	p, err := a.Store.GetPlugin(ctx, "k8s-mcp")
+	if err != nil || p.URL != "https://tools.example/mcp" || p.Env["Authorization"] != "secret:auth" || p.Env["X-Team"] != "ops" || p.Env["X-Global"] != "secret:gtok" {
+		t.Fatalf("k8s not renamed intact: %+v %v", p, err)
+	}
+	if v, err := a.Vault.Lookup(ctx, "k8s-mcp", "auth"); err != nil || v != "Bearer t0k3n" {
+		t.Fatalf("header secret: %q %v", v, err)
+	}
+	if v, _ := a.Vault.Get(ctx, "k8s", "auth"); v != "Bearer t0k3n" {
+		t.Fatal("the built-in's scope lost its secret")
+	}
+	for _, gone := range []string{"k8s", "ssh", "rdp"} {
+		if _, err := a.Store.GetPlugin(ctx, gone); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("%s record kept: %v", gone, err)
+		}
+	}
+	if p, err := a.Store.GetPlugin(ctx, "rdp-mcp-2"); err != nil || p.Path != "/bin/rdp-mcp" {
+		t.Fatalf("rdp not renamed to the next free name: %+v %v", p, err)
+	}
+	if p, _ := a.Store.GetPlugin(ctx, "rdp-mcp"); p.Path != "/bin/other" {
+		t.Fatalf("existing rdp-mcp overwritten: %+v", p)
+	}
+}
