@@ -3,6 +3,7 @@ package wincon
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -298,5 +299,55 @@ func TestWinRMCancelNotSuccess(t *testing.T) {
 	res, err = m.Exec(ctx, tg, ExecRequest{Command: "Start-Sleep -Seconds 20", Stdin: "x\n"})
 	if err == nil || res == nil || res.ExitCode == 0 {
 		t.Fatalf("cancelled command with input: %+v %v", res, err)
+	}
+}
+
+// The Windows PowerShell 5.1 move (no overwrite overload) creates,
+// overwrites, and survives concurrent uploads to one path.
+func TestWinRMLegacyMove(t *testing.T) {
+	if wintest.PwshPath() == "" {
+		t.Skip("pwsh not installed")
+	}
+	legacyMove = true
+	defer func() { legacyMove = false }()
+	w := wintest.NewWinRM(t, "admin", "s3cret")
+	host, port := w.Addr()
+	m := New(secrets(map[string]string{"pw": "s3cret"}), time.Minute)
+	defer m.Close()
+	tg := Target{Host: host, Port: port, User: "admin", PasswordSecret: "pw", Auth: "basic"}
+	ctx := context.Background()
+	pin, err := m.Check(ctx, tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg.CertPin = pin
+	dir := t.TempDir()
+	for _, v := range []string{"first", "second"} {
+		if _, err := m.Upload(ctx, tg, dir+"/f.txt", []byte(v)); err != nil {
+			t.Fatalf("upload %s: %v", v, err)
+		}
+		if b, _ := os.ReadFile(dir + "/f.txt"); string(b) != v {
+			t.Fatalf("after %s: %q", v, b)
+		}
+	}
+	for round := 0; round < 3; round++ {
+		var wg sync.WaitGroup
+		errs := make([]error, 8)
+		for i := range errs {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				_, errs[i] = m.Upload(ctx, tg, fmt.Sprintf("%s/new%d.txt", dir, round), []byte{byte('a' + i)})
+			}(i)
+		}
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("concurrent first upload %d (round %d): %v", i, round, err)
+			}
+		}
+	}
+	if left, _ := filepath.Glob(dir + "/*.mcpd-*"); len(left) > 0 {
+		t.Fatalf("temp files left: %v", left)
 	}
 }

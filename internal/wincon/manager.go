@@ -356,6 +356,17 @@ func (m *Manager) exec(ctx context.Context, t Target, r ExecRequest) (*ExecResul
 	return res, nil
 }
 
+// legacyMove makes uploads take the Windows PowerShell 5.1 path even
+// where the overwrite overload exists, so tests run it under pwsh 7.
+var legacyMove = false
+
+func psBool(b bool) string {
+	if b {
+		return "$true"
+	}
+	return "$false"
+}
+
 // psQuote quotes s as a PowerShell literal string.
 // PSQuote makes s a PowerShell single-quoted literal. PowerShell treats
 // U+2018, U+2019, U+201A and U+201B as single quotes too, so each of the
@@ -411,9 +422,14 @@ func (m *Manager) Upload(ctx context.Context, t Target, path string, content []b
 		`$h=(Get-FileHash -Algorithm SHA256 -LiteralPath $t).Hash; `+
 		// One replacing move, not Move-Item -Force (delete, then move),
 		// which concurrent uploads to one path race. Windows PowerShell
-		// 5.1 (.NET Framework) has no overwrite overload: Replace then.
-		`if ([IO.File].GetMethod('Move',[type[]]@([string],[string],[bool]))) { [IO.File]::Move($t,$p,$true) } `+
-		`elseif (Test-Path -LiteralPath $p) { [IO.File]::Replace($t,$p,$null) } else { [IO.File]::Move($t,$p) } } finally { if (Test-Path -LiteralPath $t) { Remove-Item -Force -LiteralPath $t } }; $h`, psQuote(path), psQuote(nonce()))
+		// 5.1 (.NET Framework) has no overwrite overload: a plain Move
+		// (which only creates, atomically), and if the file is there,
+		// Replace. Its backup argument must be a real null: PowerShell
+		// passes $null to a string parameter as "", which Replace refuses.
+		`$ow=[IO.File].GetMethod('Move',[type[]]@([string],[string],[bool])); `+
+		`if ($ow -and -not %s) { [IO.File]::Move($t,$p,$true) } `+
+		`else { try { [IO.File]::Move($t,$p) } catch { if (Test-Path -LiteralPath $p -PathType Leaf) { [IO.File]::Replace($t,$p,[NullString]::Value) } else { throw } } } `+
+		`} finally { if (Test-Path -LiteralPath $t) { Remove-Item -Force -LiteralPath $t } }; $h`, psQuote(path), psQuote(nonce()), psBool(legacyMove))
 	res, err := m.Exec(ctx, t, ExecRequest{Command: script, Stdin: base64.StdEncoding.EncodeToString(content) + "\r\n"})
 	if err != nil {
 		return nil, err
