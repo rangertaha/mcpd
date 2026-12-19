@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/rangertaha/mcpd/internal/tfplugin"
 	"net/http"
 	"os/exec"
 	"strings"
@@ -203,7 +204,7 @@ func (s *Sessions) connect(ctx context.Context, server string) (*mcp.ClientSessi
 	case p.Path != "":
 		// Not tied to ctx: the session outlives the request that opened it.
 		cmd := exec.Command(p.Path, p.Args...)
-		cmd.Env = append(cmd.Environ(), env...)
+		cmd.Env = tfplugin.ChildEnv(env...)
 		t = &mcp.CommandTransport{Command: cmd}
 	default:
 		return nil, fmt.Errorf("MCP server %s has neither a path nor a URL", server)

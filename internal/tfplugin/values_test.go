@@ -230,3 +230,21 @@ func TestCheckConfigAndSensitivePath(t *testing.T) {
 		t.Fatalf("nested sensitive not redacted: %v", d["auth"])
 	}
 }
+
+// Plugin processes never see mcpd's secrets.
+func TestChildEnv(t *testing.T) {
+	t.Setenv("MCPD_SECRET_KEY", "k")
+	t.Setenv("CREDENTIALS_DIRECTORY", "/run/credentials/mcpd")
+	t.Setenv("GITHUB_TOKEN", "ghp")
+	t.Setenv("NOTIFY_SOCKET", "/run/systemd/notify")
+	t.Setenv("MCPDTEST_KEEP", "1")
+	env := strings.Join(ChildEnv("EXTRA=1"), "\n")
+	for _, bad := range []string{"MCPD_SECRET_KEY", "CREDENTIALS_DIRECTORY", "GITHUB_TOKEN", "NOTIFY_SOCKET"} {
+		if strings.Contains(env, bad+"=") {
+			t.Errorf("%s passed to plugins", bad)
+		}
+	}
+	if !strings.Contains(env, "MCPDTEST_KEEP=1") || !strings.Contains(env, "EXTRA=1") || !strings.Contains(env, "PATH=") {
+		t.Error("needed variables dropped")
+	}
+}

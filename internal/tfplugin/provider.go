@@ -46,7 +46,7 @@ func Start(ctx context.Context, path string, opts Options) (*Provider, error) {
 		logger = hclog.NewNullLogger()
 	}
 	cmd := exec.Command(path, opts.Args...)
-	cmd.Env = append(cmd.Environ(), opts.Env...)
+	cmd.Env = ChildEnv(opts.Env...)
 	client := plugin.NewClient(&plugin.ClientConfig{
 		HandshakeConfig: handshake,
 		VersionedPlugins: map[int]plugin.PluginSet{
