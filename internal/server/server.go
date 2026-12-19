@@ -218,7 +218,7 @@ type runWaitIn struct {
 type runListIn struct {
 	Plan   string `json:"plan,omitempty"`
 	Status string `json:"status,omitempty" jsonschema:"ok, failed, cancelled, running or interrupted"`
-	Limit  int    `json:"limit,omitempty"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"runs to return, newest first (default 50, at most 1000)"`
 }
 
 type stateIn struct {
@@ -231,7 +231,7 @@ type historyIn struct {
 	Plan    string `json:"plan" jsonschema:"plan name"`
 	Address string `json:"address,omitempty"`
 	Run     int64  `json:"run,omitempty"`
-	Limit   int    `json:"limit,omitempty"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"changes to return, newest kept (default 500, at most 5000)"`
 }
 
 type graphIn struct {
