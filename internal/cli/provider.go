@@ -94,7 +94,7 @@ func (g *globals) providerSub(ctx context.Context, a *app.App, name string) *cli
 					return err
 				}
 				if code := g.rerun(ctx); code != 0 {
-					return errSilent
+					return exitCode(code) // its own status, 130 included
 				}
 				return nil
 			},
@@ -600,7 +600,7 @@ func (g *globals) typeCmd(a *app.App, cat *catalog.Provider, t *catalog.Type) *c
 							if err := ch.Cancel(ctx); err != nil {
 								return err
 							}
-							return errNotConfirmed
+							return g.declined()
 						}
 					}
 					rep, err := ch.Commit(ctx)

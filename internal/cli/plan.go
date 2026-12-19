@@ -348,7 +348,7 @@ func (g *globals) previewRun(ctx context.Context, a *app.App, name string, o eng
 			}
 		}
 		if !g.confirm(fmt.Sprintf("Apply these changes to %s?", name)) {
-			return nil, nil, errNotConfirmed
+			return nil, nil, g.declined()
 		}
 		return expect, nil, nil
 	case engine.ActionDestroy:
@@ -368,7 +368,7 @@ func (g *globals) previewRun(ctx context.Context, a *app.App, name string, o eng
 			return nil, &engine.Report{Plan: name, Action: o.Action, Status: engine.StatusOK, Summary: "destroy: nothing to do", Nodes: []engine.NodeResult{}}, nil
 		}
 		if !g.confirm(fmt.Sprintf("Delete these %d resources of %s?", len(expect), name)) {
-			return nil, nil, errNotConfirmed
+			return nil, nil, g.declined()
 		}
 		// Only these: a resource added meanwhile is not deleted unseen.
 		return expect, nil, nil
@@ -379,6 +379,15 @@ func (g *globals) previewRun(ctx context.Context, a *app.App, name string, o eng
 // errNotConfirmed ends a command whose question was not answered yes:
 // nothing changed, and the exit status says so.
 var errNotConfirmed = errors.New("not confirmed: nothing was changed (pass --yes to skip the question)")
+
+// declined is the error for a question not answered yes: the interrupt,
+// if that is why, so the command reports it as one.
+func (g *globals) declined() error {
+	if err := g.context().Err(); err != nil {
+		return err
+	}
+	return errNotConfirmed
+}
 
 // preview shows a planned change before the question: on stdout, or on
 // stderr with --json, where stdout holds only the final result.

@@ -59,3 +59,23 @@ func TestReadLineAfterInterrupt(t *testing.T) {
 		}
 	}
 }
+
+// A question ended by Ctrl-C reports the interrupt, not a refusal, so
+// the command exits 130 with "Interrupted.".
+func TestDeclinedByInterrupt(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	g := &globals{stdin: pr, stdout: io.Discard, stderr: io.Discard, ctx: ctx}
+	time.AfterFunc(50*time.Millisecond, cancel)
+	if g.confirm("Go on?") {
+		t.Fatal("yes")
+	}
+	if err := g.declined(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted question: %v", err)
+	}
+	g2 := &globals{stdin: strings.NewReader("n\n"), stdout: io.Discard, stderr: io.Discard}
+	if g2.confirm("Go on?") || !errors.Is(g2.declined(), errNotConfirmed) {
+		t.Fatal("a no is a refusal")
+	}
+}
