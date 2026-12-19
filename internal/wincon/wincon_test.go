@@ -108,8 +108,9 @@ func TestWinRM(t *testing.T) {
 	host, port := w.Addr()
 	m := New(secrets(map[string]string{"pw": "s3cret", "bad": "nope"}), time.Minute)
 	defer m.Close()
+	var opsMu sync.Mutex
 	var ops []string
-	m.Observe = func(op string, _ time.Duration, _ bool) { ops = append(ops, op) }
+	m.Observe = func(op string, _ time.Duration, _ bool) { opsMu.Lock(); ops = append(ops, op); opsMu.Unlock() }
 	tg := Target{Host: host, Port: port, User: "admin", PasswordSecret: "pw", Auth: "basic"}
 
 	// Unpinned certificates are refused; Check pins on first contact.
@@ -224,7 +225,10 @@ func TestWinRM(t *testing.T) {
 	if _, err := m.Exec(ctx, badpw, ExecRequest{Command: "'x'"}); err == nil {
 		t.Fatal("bad password accepted")
 	}
-	if len(ops) == 0 {
+	opsMu.Lock()
+	nops := len(ops)
+	opsMu.Unlock()
+	if nops == 0 {
 		t.Fatal("no metrics observed")
 	}
 	if n := m.Reap(time.Now().Add(time.Hour)); n == 0 || len(m.List()) != 0 {
