@@ -18,23 +18,20 @@ const MaxModuleDepth = 16
 // Loader returns the spec of a saved plan, for use as a module.
 type Loader func(ctx context.Context, plan string) (*Spec, error)
 
-// Expand replaces a plan's modules with their nodes, so the whole
+// expandAs replaces a plan's modules with their nodes, so the whole
 // composition runs as one DAG. A module's nodes are named
 // MODULE/NAME (nested: OUTER/INNER/NAME); its inputs and outputs are
 // substituted as expressions, so references across module boundaries
 // become ordinary dependencies. A spec without modules is returned as is.
-func Expand(ctx context.Context, s *Spec, load Loader) (*Spec, error) {
-	return expandAs(ctx, "", s, load)
-}
-
-// expandAs is Expand for the saved plan name (if any), so a module that
-// leads back to it is refused as a cycle.
+//
+// name is the saved plan being expanded (if any), so a module that leads
+// back to it is refused as a cycle. Engine.expandPlan is the entry point.
 func expandAs(ctx context.Context, name string, s *Spec, load Loader) (*Spec, error) {
 	var stack []string
 	if name != "" {
 		stack = []string{name}
 	}
-	out, err := expand(ctx, s, load, stack)
+	out, err := expand(ctx, s, load, stack, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -46,11 +43,14 @@ func expandAs(ctx context.Context, name string, s *Spec, load Loader) (*Spec, er
 	return out, nil
 }
 
-func expand(ctx context.Context, s *Spec, load Loader, stack []string) (*Spec, error) {
+// expand inlines s's modules. stack holds the plans above s, for cycle
+// checks (it may start with s's own name); depth is how many module
+// levels s is below the plan being expanded, whatever the stack holds.
+func expand(ctx context.Context, s *Spec, load Loader, stack []string, depth int) (*Spec, error) {
 	if len(s.Modules) == 0 {
 		return s, nil
 	}
-	if len(stack) >= MaxModuleDepth {
+	if depth >= MaxModuleDepth {
 		return nil, fmt.Errorf("modules nested more than %d deep: %s", MaxModuleDepth, strings.Join(stack, " > "))
 	}
 	out := s.shallowCopy()
@@ -73,7 +73,7 @@ func expand(ctx context.Context, s *Spec, load Loader, stack []string) (*Spec, e
 		if err != nil {
 			return nil, fmt.Errorf("module %s: %w", name, err)
 		}
-		if child, err = expand(ctx, child, load, append(stack, m.Plan)); err != nil {
+		if child, err = expand(ctx, child, load, append(stack, m.Plan), depth+1); err != nil {
 			return nil, fmt.Errorf("module %s: %w", name, err)
 		}
 		// Inputs may use outputs of modules already expanded.

@@ -292,6 +292,13 @@ func TestResolveExecFiles(t *testing.T) {
 		done <- code
 	}()
 	resize <- Size{Cols: 100, Rows: 30}
+	// Sizes are sent asynchronously: end the session only once the server
+	// has both, or a quick exit can close the stream before they go out.
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if r := strings.Join(s.ResizeLog(), " "); strings.Contains(r, "120") && strings.Contains(r, "100") {
+			break
+		}
+	}
 	pw.Write([]byte("echo tty; exit 5\n"))
 	select {
 	case code := <-done:

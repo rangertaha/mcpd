@@ -142,7 +142,7 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		return nil, err
 	}
 	var fallback string
-	if expanded, err := Expand(ctx, spec, e.loader()); err == nil {
+	if expanded, err := e.expandPlan(ctx, name, spec); err == nil {
 		spec = expanded
 	} else if o.Action == ActionDestroy {
 		// Destroy needs only state (each object's provider declaration is
@@ -351,7 +351,7 @@ func (e *Engine) Prepare(ctx context.Context, raw []byte) (*Spec, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Expand(ctx, s, e.loader())
+	return e.expandPlan(ctx, "", s)
 }
 
 // PrepareAs is Prepare for a spec about to be saved as plan name: the
@@ -362,7 +362,15 @@ func (e *Engine) PrepareAs(ctx context.Context, name string, raw []byte) (*Spec,
 	if err != nil {
 		return nil, err
 	}
-	return expandAs(ctx, name, s, e.loaderWith(name, s))
+	return e.expandPlan(ctx, name, s)
+}
+
+// expandPlan expands spec as plan name (none: a spec only checked): the
+// one entry point that saves, previews, checks and runs all use, so they
+// count depth, find cycles and read modules the same way (name itself is
+// read as spec).
+func (e *Engine) expandPlan(ctx context.Context, name string, spec *Spec) (*Spec, error) {
+	return expandAs(ctx, name, spec, e.loaderWith(name, spec))
 }
 
 // loaderWith is loader, with plan name read as s.
@@ -377,13 +385,16 @@ func (e *Engine) loaderWith(name string, s *Spec) Loader {
 }
 
 // CheckUsers checks that every saved plan using plan name as a module,
-// directly or through others, still expands with raw as name's spec.
+// directly or through others, and expanding now, still expands with raw
+// as name's spec.
 func (e *Engine) CheckUsers(ctx context.Context, name string, raw []byte) error {
 	s, err := Parse(raw)
 	if err != nil {
 		return err
 	}
-	load := e.loaderWith(name, s)
+	// A dependant counts as broken by this change only if it expands
+	// with name's stored spec and does not with the new one.
+	load, old := e.loaderWith(name, s), e.loader()
 	seen := map[string]bool{name: true}
 	queue := []string{name}
 	for len(queue) > 0 {
@@ -398,9 +409,12 @@ func (e *Engine) CheckUsers(ctx context.Context, name string, raw []byte) error 
 			}
 			seen[u] = true
 			queue = append(queue, u)
-			us, err := load(ctx, u)
+			us, err := old(ctx, u)
 			if err != nil {
-				return fmt.Errorf("would break plan %s: %w", u, err)
+				continue // cannot be read now: not this change's doing
+			}
+			if _, err := expandAs(ctx, u, us, old); err != nil {
+				continue // already broken (a deleted module, an old cycle)
 			}
 			if _, err := expandAs(ctx, u, us, load); err != nil {
 				return fmt.Errorf("would break plan %s: %w", u, err)
@@ -912,7 +926,7 @@ func (e *Engine) TestProvider(ctx context.Context, plan, provider string) error 
 	if err != nil {
 		return err
 	}
-	spec, err := e.Prepare(ctx, []byte(p.Spec))
+	spec, err := e.PrepareAs(ctx, plan, []byte(p.Spec))
 	if err != nil {
 		return err
 	}
