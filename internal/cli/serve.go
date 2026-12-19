@@ -85,8 +85,22 @@ func serve(ctx context.Context, a *app.App, log *slog.Logger, listen string) err
 	errc := make(chan error, 3)
 
 	// Unix socket: access is controlled by the file's permissions.
+	// The lock says whether the socket is ours: only its holder may
+	// remove a leftover socket, and only it removes the socket at
+	// shutdown, so a second serve never takes a live daemon's socket.
 	sock := a.Dirs.Socket()
-	_ = os.Remove(sock)
+	unlock, err := lockServe(sock + ".lock")
+	if errors.Is(err, errServing) {
+		return fmt.Errorf("%s: %w (stop it first, e.g. systemctl stop mcpd)", sock, err)
+	} else if err != nil {
+		return fmt.Errorf("lock %s: %w", sock, err)
+	}
+	defer unlock()
+	if c, err := net.DialTimeout("unix", sock, time.Second); err == nil {
+		c.Close() // a daemon that does not take the lock (an older mcpd)
+		return fmt.Errorf("%s: %w (it answers on the socket)", sock, errServing)
+	}
+	_ = os.Remove(sock) // left by a daemon that is gone
 	ul, err := net.Listen("unix", sock)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", sock, err)
