@@ -59,7 +59,7 @@ func (x moduleExpr) eval(resolve Resolver) (cty.Value, error) {
 		raw, marks := ev.Unmark()
 		cv, err := c.In.Convert(raw)
 		if err != nil {
-			return cty.NilVal, fmt.Errorf("input %s: %w", c.Name, err)
+			return cty.NilVal, fmt.Errorf("%s: %w", c.Name, err)
 		}
 		if i == 0 && x.Whole {
 			whole = cv.WithMarks(marks)

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -41,5 +42,29 @@ func TestModuleJoinKeepsMeaning(t *testing.T) {
 	mod, _ := e.Execute(ctx, "wrap", Options{Action: ActionApply})
 	if top == nil || mod == nil || top.Outputs["o"] != mod.Outputs["o"] {
 		t.Fatalf("escaped default differs: top %v, module %v", top.Outputs["o"], mod.Outputs["o"])
+	}
+}
+
+// Module outputs declare types that are checked, as top-level ones are.
+func TestModuleOutputTypes(t *testing.T) {
+	e, st, _ := setup(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	put(t, st, "child", `{
+	  "inputs": {"c": {"type": "string"}},
+	  "resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "`+dir+`/f", "content": "${var.c}"}}},
+	  "outputs": {"n": {"value": "${resource.f.content}", "type": "number"}}
+	}`)
+	put(t, st, "bad", `{"modules": {"m": {"plan": "child", "inputs": {"c": "abc"}}}, "outputs": {"o": {"value": "${module.m.n}"}}}`)
+	if rep, _ := e.Execute(ctx, "bad", Options{Action: ActionApply}); rep == nil || !strings.Contains(fmt.Sprint(rep), "module m output n") {
+		t.Fatalf("mistyped module output accepted: %+v", rep)
+	}
+	put(t, st, "good", `{"modules": {"m": {"plan": "child", "inputs": {"c": "42"}}}, "outputs": {"o": {"value": "${module.m.n}"}}}`)
+	if rep, err := e.Execute(ctx, "good", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	put(t, st, "lit", `{"outputs": {"n": {"value": "abc", "type": "number"}}}`)
+	if _, err := e.Prepare(ctx, []byte(`{"modules": {"m": {"plan": "lit"}}}`)); err == nil {
+		t.Fatal("mistyped literal module output accepted")
 	}
 }

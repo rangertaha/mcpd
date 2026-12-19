@@ -105,7 +105,7 @@ func expand(ctx context.Context, s *Spec, load Loader, stack []string) (*Spec, e
 				x := moduleExpr{V: v, Sensitive: in.Sensitive}
 				if len(refsIn(v)) > 0 {
 					// Checked when the reference has a value.
-					x.Checks, x.Whole = []inputCheck{{In: in, Name: name + "." + r.Name, V: v}}, true
+					x.Checks, x.Whole = []inputCheck{{In: in, Name: "input " + name + "." + r.Name, V: v}}, true
 				}
 				if !x.Sensitive && len(x.Checks) == 0 {
 					return v, true, nil
@@ -171,6 +171,19 @@ func expand(ctx context.Context, s *Spec, load Loader, stack []string) (*Spec, e
 		for o, ov := range child.Outputs {
 			if outputs[name][o], err = rw(ov.Value); err != nil {
 				return nil, fmt.Errorf("module %s output %s: %w", name, o, err)
+			}
+			if ov.Type != "" {
+				// A typed output is checked, and converted, when it has a
+				// value: literals now, references when they resolve.
+				v := outputs[name][o]
+				in := &Input{Type: ov.Type}
+				if len(refsIn(v)) == 0 {
+					if _, err := in.Value(v); err != nil {
+						return nil, fmt.Errorf("module %s output %s: %w", name, o, err)
+					}
+				} else {
+					outputs[name][o] = moduleExpr{V: v, Checks: []inputCheck{{In: in, Name: "module " + name + " output " + o, V: v}}, Whole: true}
+				}
 			}
 			if ov.Sensitive {
 				outputs[name][o] = sensitive(outputs[name][o])
