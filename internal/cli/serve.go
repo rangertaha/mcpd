@@ -114,7 +114,7 @@ func serve(ctx context.Context, a *app.App, log *slog.Logger, listen string) err
 	log.Info("serving MCP", "socket", sock, "version", internal.VERSION)
 
 	if listen != "" {
-		token, err := loadToken(a.Dirs.State)
+		token, err := loadToken(tokenPath(a.Dirs.State))
 		if err != nil {
 			return err
 		}
@@ -125,7 +125,7 @@ func serve(ctx context.Context, a *app.App, log *slog.Logger, listen string) err
 		ts := &http.Server{Handler: bearer(token, mux), ReadHeaderTimeout: 10 * time.Second}
 		servers = append(servers, ts)
 		go func() { errc <- ts.Serve(tl) }()
-		log.Info("serving MCP over HTTP", "url", "http://"+tl.Addr().String()+"/mcp", "token", "mcpd token")
+		log.Info("serving MCP over HTTP", "url", "http://"+tl.Addr().String()+"/mcp", "token_file", tokenPath(a.Dirs.State))
 	}
 	if a.Config.MetricsListen != "" {
 		ml, err := net.Listen("tcp", a.Config.MetricsListen)
@@ -187,9 +187,12 @@ func bearer(token string, next http.Handler) http.Handler {
 	})
 }
 
-// loadToken returns the HTTP bearer token, creating it on first use.
-func loadToken(stateDir string) (string, error) {
-	p := filepath.Join(stateDir, "http.token")
+// tokenPath is the file holding the HTTP bearer token.
+func tokenPath(stateDir string) string { return filepath.Join(stateDir, "http.token") }
+
+// loadToken returns the HTTP bearer token in file p, creating it on first
+// use.
+func loadToken(p string) (string, error) {
 	if b, err := os.ReadFile(p); err == nil {
 		return strings.TrimSpace(string(b)), nil
 	}
