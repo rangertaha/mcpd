@@ -220,7 +220,7 @@ func (r *runState) readData(ctx context.Context, nr *NodeResult, prov tfplugin.I
 	if err != nil {
 		return err
 	}
-	return r.e.Store.Commit(context.WithoutCancel(ctx), r.plan, nr.Address, &store.Resource{
+	return r.commit(ctx, nr.Address, &store.Resource{
 		Plan: r.plan, Address: nr.Address, Kind: store.NodeData, Plugin: key, ProviderDecl: r.decl(key), Type: n.Type,
 		State: string(state), View: string(jsonOf(v)), DependsOn: r.graph.Deps[nr.Address],
 	}, c)
@@ -470,7 +470,7 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 		c.Status, c.Error = StatusFailed, applyErr.Error()
 	}
 	r.changed.Store(true) // the provider applied, wholly or in part
-	err = r.e.Store.Commit(context.WithoutCancel(ctx), r.plan, nr.Address, &store.Resource{
+	err = r.commit(ctx, nr.Address, &store.Resource{
 		Plan: r.plan, Address: nr.Address, Kind: store.NodeResource, Plugin: key, ProviderDecl: r.decl(key), Type: n.Type, SchemaVersion: schema.Version,
 		State: string(state), View: string(jsonOf(after)), Private: res.Private, DependsOn: r.graph.Deps[nr.Address], Tainted: tainted,
 		Protected: protected,
@@ -515,7 +515,7 @@ func (r *runState) saveRefreshed(ctx context.Context, nr *NodeResult, b *tfplugi
 	after := view(b, v, sens)
 	before := store.JSON(s.View)
 	s.State, s.View, s.Private, s.SchemaVersion = string(state), string(jsonOf(after)), private, version
-	return r.e.Store.Commit(context.WithoutCancel(ctx), r.plan, s.Address, &s, store.Change{Run: r.run, Plan: r.plan, Address: s.Address,
+	return r.commit(ctx, s.Address, &s, store.Change{Run: r.run, Plan: r.plan, Address: s.Address,
 		Action: store.ActionRead, Status: StatusOK, Before: before, After: jsonOf(after), Output: nr.Diagnostics})
 }
 
@@ -579,7 +579,7 @@ func (r *runState) destroy(ctx context.Context, s store.Resource) (err error) {
 			}
 			nr.Diagnostics = "already deleted outside mcpd; removed from state"
 			r.changed.Store(true)
-			return r.e.Store.Commit(context.WithoutCancel(ctx), r.plan, s.Address, nil, store.Change{Run: r.run, Plan: r.plan, Address: s.Address,
+			return r.commit(ctx, s.Address, nil, store.Change{Run: r.run, Plan: r.plan, Address: s.Address,
 				Action: store.ActionForget, Status: StatusOK, Before: store.JSON(s.View), Output: nr.Diagnostics})
 		}
 		rc.prior, rc.private = rr.State, rr.Private
@@ -643,7 +643,7 @@ func (r *runState) destroyWith(ctx context.Context, s store.Resource, rc *replac
 	if s.Address == "" {
 		return nil // replacement: the create that follows commits
 	}
-	return r.e.Store.Commit(context.WithoutCancel(ctx), r.plan, s.Address, nil, store.Change{Run: r.run, Plan: r.plan, Address: s.Address,
+	return r.commit(ctx, s.Address, nil, store.Change{Run: r.run, Plan: r.plan, Address: s.Address,
 		Action: store.ActionDelete, Status: StatusOK, Before: store.JSON(s.View), Output: res.Diagnostics.String()})
 }
 
@@ -736,7 +736,7 @@ func (r *runState) refresh(ctx context.Context, s store.Resource) (err error) {
 	if rr.State.IsNull() {
 		nr.Diagnostics = joinLines(nr.Diagnostics, "the object no longer exists; removed from state")
 		c.Output = nr.Diagnostics
-		return r.e.Store.Commit(context.WithoutCancel(ctx), r.plan, s.Address, nil, c)
+		return r.commit(ctx, s.Address, nil, c)
 	}
 	rr.State, _ = unknownAsNull(rr.State)
 	state, err := tfplugin.StateJSON(b, rr.State)
@@ -746,7 +746,7 @@ func (r *runState) refresh(ctx context.Context, s store.Resource) (err error) {
 	after := view(b, rr.State, sens)
 	nr.After, c.After = after, jsonOf(after)
 	s.State, s.View, s.Private, s.SchemaVersion = string(state), string(c.After), rr.Private, schema.Version
-	return r.e.Store.Commit(context.WithoutCancel(ctx), r.plan, s.Address, &s, c)
+	return r.commit(ctx, s.Address, &s, c)
 }
 
 // outputs evaluates the spec's outputs against the applied values.

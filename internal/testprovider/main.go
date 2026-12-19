@@ -179,6 +179,15 @@ func (f *fileRes) Read(ctx context.Context, req resource.ReadRequest, r *resourc
 func (f *fileRes) Update(ctx context.Context, req resource.UpdateRequest, r *resource.UpdateResponse) {
 	var m fileModel
 	r.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
+	// Test hook: fail keeping the prior state, with an error that echoes
+	// the provider's prefix (as an API echoes a bad credential).
+	if strings.HasPrefix(m.Content.ValueString(), "update-fail") {
+		var prior fileModel
+		r.Diagnostics.Append(req.State.Get(ctx, &prior)...)
+		r.Diagnostics.Append(r.State.Set(ctx, &prior)...)
+		r.Diagnostics.AddError("update failed", "bad credentials for "+f.p.prefix)
+		return
+	}
 	if err := f.writeOnly(ctx, req.Config, &m); err != nil {
 		r.Diagnostics.AddError("write-only", err.Error())
 		return

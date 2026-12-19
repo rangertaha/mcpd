@@ -613,6 +613,14 @@ func (r *runState) addChange(ctx context.Context, c store.Change) (int64, error)
 	return r.e.Store.AddChange(context.WithoutCancel(ctx), c)
 }
 
+// commit records an object's state and its change together, with the
+// change's error and output scrubbed. Every change the engine records goes
+// through addChange or commit.
+func (r *runState) commit(ctx context.Context, address string, put *store.Resource, c store.Change) error {
+	c.Error, c.Output = r.scrub(c.Error), r.scrub(c.Output)
+	return r.e.Store.Commit(context.WithoutCancel(ctx), r.plan, address, put, c)
+}
+
 // resolve resolves one reference; see resolver.
 func (r *runState) resolve(ctx context.Context, plugin string) Resolver {
 	return func(ref Ref) (cty.Value, error) {

@@ -764,3 +764,62 @@ func TestImportTrackedIDStaleDecl(t *testing.T) {
 		t.Fatalf("import with a stale recorded provider: %v", err)
 	}
 }
+
+// A provider that fails an update but returns its state (as Terraform
+// providers do) and echoes a secret in the error: the change history
+// must not keep the secret, like the report.
+func TestFailedUpdateWithStateScrubbed(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	f := filepath.Join(t.TempDir(), "f")
+	spec := func(content string) string {
+		return `{"providers": {"mcpdtest": {"config": {"prefix": "${secret.token}"}}},
+		  "resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "` + f + `", "content": "` + content + `"}}}}`
+	}
+	put(t, st, "u", spec("one"))
+	if rep, err := e.Execute(ctx, "u", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	put(t, st, "u", spec("update-fail"))
+	rep, _ := e.Execute(ctx, "u", Options{Action: ActionApply})
+	if rep == nil || rep.Status != StatusFailed {
+		t.Fatalf("update did not fail: %+v", rep)
+	}
+	changes, err := st.Changes(ctx, store.ChangeFilter{Plan: "u"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, c := range changes {
+		if strings.Contains(c.Error+c.Output, "s3cret") {
+			t.Fatalf("secret in history: %+v", c)
+		}
+		found = found || strings.Contains(c.Error+c.Output, "bad credentials for (sensitive)")
+	}
+	if !found {
+		t.Fatalf("failed update not recorded: %+v", changes)
+	}
+}
+
+// Every change the engine records goes through runState.addChange or
+// runState.commit, which scrub secrets: a direct store call would skip it.
+func TestChangesOnlyThroughScrubber(t *testing.T) {
+	files, _ := filepath.Glob("*.go")
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			if !strings.Contains(line, "Store.Commit(") && !strings.Contains(line, "Store.AddChange(") {
+				continue
+			}
+			if !strings.Contains(line, "return r.e.Store.") || f != "engine.go" {
+				t.Errorf("%s:%d records a change without scrubbing; use r.commit or r.addChange", f, i+1)
+			}
+		}
+	}
+}

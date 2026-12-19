@@ -154,7 +154,7 @@ func (r *runState) importNode(ctx context.Context, n *Node, nr *NodeResult, id s
 	}
 	after := view(b, v, sens)
 	nr.After = after
-	return r.e.Store.Commit(context.WithoutCancel(ctx), r.plan, nr.Address, &store.Resource{
+	return r.commit(ctx, nr.Address, &store.Resource{
 		Plan: r.plan, Address: nr.Address, Kind: store.NodeResource, Plugin: key, ProviderDecl: r.decl(key), Type: n.Type, SchemaVersion: schema.Version,
 		State: string(state), View: string(jsonOf(after)), Private: rr.Private, DependsOn: r.graph.Deps[nr.Address],
 		Protected: true, // imported objects existed before mcpd: protect them
