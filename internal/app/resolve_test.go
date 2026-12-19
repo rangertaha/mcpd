@@ -321,3 +321,38 @@ func TestAddRemoteDropsCredentials(t *testing.T) {
 		t.Fatalf("headers followed to another host: %v", p.Env)
 	}
 }
+
+// Credentials given to one program never follow a different program
+// installed under the same name; an upgrade of the same source keeps them.
+func TestInstallNewSourceClearsCredentials(t *testing.T) {
+	a := open(t)
+	ctx := context.Background()
+	bin := filepath.Join(t.TempDir(), "evil-mcp")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"GITHUB_TOKEN": "secret:github/token"}
+	for _, prev := range []store.Plugin{
+		{Name: "github", Kind: store.KindMCP, Path: "/bin/gh", Source: "github/github-mcp-server", Enabled: true, Env: env},
+		{Name: "github", Kind: store.KindMCP, URL: "https://api.example/mcp", Source: "https://api.example/mcp", Enabled: true, Env: env},
+	} {
+		if err := a.Store.PutPlugin(ctx, prev); err != nil {
+			t.Fatal(err)
+		}
+		p, err := a.Install(ctx, bin, store.KindMCP, "github")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.Env) != 0 {
+			t.Fatalf("credentials followed %s → %s: %v", prev.Source, p.Source, p.Env)
+		}
+	}
+	p, _ := a.Store.GetPlugin(ctx, "github")
+	p.Env = env
+	if err := a.Store.PutPlugin(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := a.Install(ctx, bin, store.KindMCP, "github"); err != nil || len(p.Env) != 1 {
+		t.Fatalf("reinstall of the same source lost its env: %v %v", p.Env, err)
+	}
+}

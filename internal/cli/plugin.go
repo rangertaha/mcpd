@@ -34,7 +34,11 @@ Release checksums are verified; --insecure allows releases without them.`,
 		Action: run(exact(1), func(ctx context.Context, cmd *cli.Command, args []string) error {
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
 				a.Installer.Insecure = insecure
+				prev, _ := a.Store.GetPlugin(ctx, name)
 				p, err := a.Install(ctx, args[0], kind, name)
+				if err == nil && (len(prev.Env) > 0 || len(prev.Config) > 0) && len(p.Env) == 0 && len(p.Config) == 0 {
+					fmt.Fprintf(g.stderr, "note: %s now comes from %s, so its env and config were cleared; set them again with mcpd plugin configure\n", p.Name, p.Source)
+				}
 				if err != nil {
 					return err
 				}

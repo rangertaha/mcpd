@@ -20,6 +20,7 @@ import (
 	"github.com/rangertaha/mcpd/internal/app"
 	"github.com/rangertaha/mcpd/internal/connect"
 	"github.com/rangertaha/mcpd/internal/engine"
+	"github.com/rangertaha/mcpd/internal/installer"
 	"github.com/rangertaha/mcpd/internal/metrics"
 	"github.com/rangertaha/mcpd/internal/runtime"
 	"github.com/rangertaha/mcpd/internal/store"
@@ -614,7 +615,18 @@ func (h *handlers) register(s *mcp.Server) {
 		})
 	tool(s, "plugin_install", "Install or upgrade a Terraform provider or MCP server from a GitHub release, the Terraform Registry or a local path. Checksums are verified.", write,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in pluginInstallIn) (any, error) {
-			p, err := a.Install(ctx, in.Source, in.Kind, in.Name)
+			name := in.Name
+			if name == "" {
+				src, err := installer.ParseSource(in.Source)
+				if err != nil {
+					return nil, err
+				}
+				name = src.GuessName()
+			}
+			if err := h.mutable(ctx, name); err != nil {
+				return nil, err
+			}
+			p, err := a.Install(ctx, in.Source, in.Kind, name)
 			if err != nil {
 				return nil, err
 			}
@@ -622,10 +634,10 @@ func (h *handlers) register(s *mcp.Server) {
 		})
 	tool(s, "plugin_add_remote", "Register a remote MCP server by URL (Streamable HTTP or SSE). Header values may be secret:NAME, naming a secret stored for this plugin (NAME/...).", write,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in pluginRemoteIn) (any, error) {
-			if err := h.ownSecretsOnly(ctx, in.Name, in.Headers, nil); err != nil {
+			if err := h.mutable(ctx, in.Name); err != nil {
 				return nil, err
 			}
-			if err := h.keepsOrigin(ctx, in.Name, in.URL); err != nil {
+			if err := h.ownSecretsOnly(ctx, in.Name, in.Headers, nil); err != nil {
 				return nil, err
 			}
 			p, err := a.AddRemote(ctx, in.Name, in.URL, in.Transport, in.Headers)
@@ -638,6 +650,9 @@ func (h *handlers) register(s *mcp.Server) {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in pluginConfigureIn) (any, error) {
 			p, err := a.Store.GetPlugin(ctx, in.Name)
 			if err != nil {
+				return nil, err
+			}
+			if err := h.mutable(ctx, in.Name); err != nil {
 				return nil, err
 			}
 			if err := h.ownSecretsOnly(ctx, in.Name, in.Env, in.Config); err != nil {
@@ -672,6 +687,9 @@ func (h *handlers) register(s *mcp.Server) {
 		})
 	tool(s, "plugin_remove", "Uninstall a plugin: its record, binaries and plugin-scoped secrets.", destructive,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in planRef) (any, error) {
+			if err := h.mutable(ctx, in.Name); err != nil {
+				return nil, err
+			}
 			if err := a.Remove(ctx, in.Name); err != nil {
 				return nil, err
 			}
@@ -735,7 +753,10 @@ func (h *handlers) register(s *mcp.Server) {
 			if err != nil {
 				return nil, err
 			}
-			if err := a.Vault.Set(ctx, scope, name, in.Value, in.Description); err != nil {
+			if err := h.secretMutable(ctx, scope, name); err != nil {
+				return nil, err
+			}
+			if err := a.Vault.SetBy(ctx, scope, name, in.Value, in.Description, true); err != nil {
 				return nil, err
 			}
 			return map[string]any{"stored": in.Name}, nil
@@ -744,6 +765,9 @@ func (h *handlers) register(s *mcp.Server) {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in secretRef) (any, error) {
 			scope, name, err := runtime.SplitName(in.Name)
 			if err != nil {
+				return nil, err
+			}
+			if err := h.secretMutable(ctx, scope, name); err != nil {
 				return nil, err
 			}
 			if err := a.Vault.Delete(ctx, scope, name); err != nil {
@@ -891,23 +915,86 @@ func (h *handlers) ownSecretsOnly(ctx context.Context, plugin string, env map[st
 	return nil
 }
 
-// keepsOrigin refuses, through agent tools, pointing a plugin whose
-// scope holds stored secrets at a new place: creating it, or moving it to
-// another host or from a local process to a URL. Its secrets would
-// otherwise go wherever the agent chose. People do this at the CLI.
-func (h *handlers) keepsOrigin(ctx context.Context, name, url string) error {
+// ErrHoldsSecrets is returned when an agent tries to change a plugin, or
+// a secret, that holds a person's credentials.
+var ErrHoldsSecrets = errors.New("holds secrets")
+
+// secretBearing reports whether plugin name holds credentials: secrets a
+// person stored in its scope, or env, headers or config that reference
+// any secret.
+func (h *handlers) secretBearing(ctx context.Context, name string) (bool, error) {
 	stored, err := h.a.Store.ListSecrets(ctx, name, false)
-	if err != nil || len(stored) == 0 {
+	if err != nil {
+		return false, err
+	}
+	for _, sec := range stored {
+		if !sec.ByAgent {
+			return true, nil
+		}
+	}
+	p, err := h.a.Store.GetPlugin(ctx, name)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	for _, v := range p.Env {
+		if strings.HasPrefix(v, runtime.SecretPrefix) {
+			return true, nil
+		}
+	}
+	found := false
+	var walk func(any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case string:
+			found = found || secretRefRE.MatchString(x)
+		case map[string]any:
+			for _, e := range x {
+				walk(e)
+			}
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		}
+	}
+	walk(map[string]any(p.Config))
+	return found, nil
+}
+
+// mutable is the one rule for every agent tool that changes a plugin:
+// once a plugin holds credentials, agents may use it but not change it
+// (install over it, configure, re-point, remove), since any change could
+// send those credentials somewhere else. An agent sets up a new plugin
+// from scratch (add, store its secret, attach it) up to that point.
+// People change it at the CLI.
+func (h *handlers) mutable(ctx context.Context, name string) error {
+	held, err := h.secretBearing(ctx, name)
+	if err != nil {
 		return err
 	}
-	cur, err := h.a.Store.GetPlugin(ctx, name)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		return fmt.Errorf("secrets are stored for %s, so agents may not create a plugin of that name; a person can add it with mcpd plugin add", name)
-	case err != nil:
+	if held {
+		return fmt.Errorf("plugin %s %w, so agents may use it but not change it; a person can with mcpd plugin", name, ErrHoldsSecrets)
+	}
+	return nil
+}
+
+// secretMutable applies the same rule to secret_set and secret_delete:
+// agents may not change or remove a secret a person stored, or any secret
+// of a plugin that holds credentials.
+func (h *handlers) secretMutable(ctx context.Context, scope, name string) error {
+	if scope != "" {
+		return h.mutable(ctx, scope)
+	}
+	stored, err := h.a.Store.ListSecrets(ctx, "", false)
+	if err != nil {
 		return err
-	case !app.SameOrigin(cur.URL, url):
-		return fmt.Errorf("plugin %s has stored secrets, so agents may not point it at another host or turn it into a remote server; a person can with mcpd plugin add", name)
+	}
+	for _, sec := range stored {
+		if sec.Name == name && !sec.ByAgent {
+			return fmt.Errorf("secret %s was stored by a person, so agents may not change or delete it; a person can with mcpd secret", name)
+		}
 	}
 	return nil
 }

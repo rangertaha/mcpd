@@ -178,5 +178,8 @@ func TestAgentWorkflow(t *testing.T) {
 	if _, isErr := c.call("plan_run", map[string]any{"name": "x"}); !isErr {
 		t.Fatal("missing action accepted")
 	}
-	c.ok("plugin_remove", map[string]any{"name": "mcpdtest"})
+	// It now holds a secret: agents use it, people remove it.
+	if res, isErr := c.call("plugin_remove", map[string]any{"name": "mcpdtest"}); !isErr || !strings.Contains(res, "holds secrets") {
+		t.Fatalf("secret-bearing plugin removed by an agent: %s", res)
+	}
 }

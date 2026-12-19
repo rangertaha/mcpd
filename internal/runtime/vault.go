@@ -43,6 +43,11 @@ func SplitName(full string) (scope, name string, err error) {
 
 // Set stores a secret.
 func (v *Vault) Set(ctx context.Context, scope, name, value, description string) error {
+	return v.SetBy(ctx, scope, name, value, description, false)
+}
+
+// SetBy is Set, recording whether an agent set the value.
+func (v *Vault) SetBy(ctx context.Context, scope, name, value, description string, byAgent bool) error {
 	if _, _, err := SplitName(join(scope, name)); err != nil {
 		return err
 	}
@@ -50,7 +55,7 @@ func (v *Vault) Set(ctx context.Context, scope, name, value, description string)
 	if err != nil {
 		return err
 	}
-	return v.st.PutSecret(ctx, scope, name, box, description)
+	return v.st.PutSecretBy(ctx, scope, name, box, description, byAgent)
 }
 
 // Get returns a secret's value.

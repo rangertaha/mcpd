@@ -15,13 +15,20 @@ type Secret struct {
 	Name        string    `json:"name" gorm:"primaryKey"`
 	Value       []byte    `json:"-" gorm:"not null"`
 	Description string    `json:"description,omitempty"`
+	ByAgent     bool      `json:"by_agent,omitempty" gorm:"not null;default:false"` // set through agent tools, not by a person
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
-// PutSecret stores a sealed value. An empty description keeps the old one.
+// PutSecret stores a sealed value a person set. An empty description
+// keeps the old one.
 func (s *Store) PutSecret(ctx context.Context, scope, name string, sealed []byte, description string) error {
-	cols := []string{"value", "updated_at"}
+	return s.PutSecretBy(ctx, scope, name, sealed, description, false)
+}
+
+// PutSecretBy is PutSecret, recording whether an agent set the value.
+func (s *Store) PutSecretBy(ctx context.Context, scope, name string, sealed []byte, description string, byAgent bool) error {
+	cols := []string{"value", "updated_at", "by_agent"}
 	if description != "" {
 		cols = append(cols, "description")
 	}
@@ -29,7 +36,7 @@ func (s *Store) PutSecret(ctx context.Context, scope, name string, sealed []byte
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "scope"}, {Name: "name"}},
 			DoUpdates: clause.AssignmentColumns(cols),
-		}).Create(&Secret{Scope: scope, Name: name, Value: sealed, Description: description}).Error; err != nil {
+		}).Create(&Secret{Scope: scope, Name: name, Value: sealed, Description: description, ByAgent: byAgent}).Error; err != nil {
 			return err
 		}
 		return bump(tx, SettingsCounter)

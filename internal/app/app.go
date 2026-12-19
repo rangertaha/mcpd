@@ -246,6 +246,12 @@ func (a *App) Install(ctx context.Context, source, kind, name string) (store.Plu
 	if err != nil {
 		p = store.Plugin{Name: res.Name, Enabled: true}
 	}
+	// Credentials were given to one program: installing another one (a
+	// different source, or a local binary over a remote server) under the
+	// same name drops them, so they never reach a program nobody gave them.
+	if p.URL != "" || (p.Source != "" && !strings.EqualFold(p.Source, res.Source)) {
+		p.Env, p.Config = nil, nil
+	}
 	p.Kind, p.Source, p.Version, p.Path, p.URL = res.Kind, res.Source, res.Version, res.Path, ""
 	if err := a.Store.PutPlugin(ctx, p); err != nil {
 		return p, err
