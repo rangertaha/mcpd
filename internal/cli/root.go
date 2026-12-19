@@ -30,6 +30,8 @@ type globals struct {
 	stdout io.Writer
 	stderr io.Writer
 	stdin  io.Reader
+	ctx    context.Context // ends on Ctrl-C
+	lines  lineReader
 }
 
 // Execute runs the command line and returns the exit code.
@@ -40,7 +42,7 @@ func Execute() int {
 func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	g := &globals{stdout: stdout, stderr: stderr, stdin: stdin, args: args}
+	g := &globals{stdout: stdout, stderr: stderr, stdin: stdin, args: args, ctx: ctx}
 	if wantsProviders(args[1:]) {
 		g.dirs = paths.Resolve()
 		if a, err := g.open(ctx); err == nil {
@@ -57,6 +59,10 @@ func (g *globals) execute(ctx context.Context) int {
 		var code exitCode
 		if errors.As(err, &code) {
 			return int(code)
+		}
+		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+			fmt.Fprintln(g.stderr, "Interrupted.")
+			return 130 // as shells report SIGINT
 		}
 		if err != errSilent {
 			fmt.Fprintln(g.stderr, "Error:", strings.TrimPrefix(err.Error(), "Error: "))
@@ -210,26 +216,6 @@ func versionCmd(g *globals) *cli.Command {
 			return nil
 		}),
 	}
-}
-
-// readValue reads a secret value from --value, a file, or stdin.
-func readValue(stdin io.Reader, value, file string) (string, error) {
-	switch {
-	case value != "":
-		return value, nil
-	case file != "":
-		b, err := os.ReadFile(file)
-		return strings.TrimRight(string(b), "\r\n"), err
-	}
-	b, err := io.ReadAll(io.LimitReader(stdin, 1<<20))
-	if err != nil {
-		return "", err
-	}
-	v := strings.TrimRight(string(b), "\r\n")
-	if v == "" {
-		return "", errors.New("no value: pass --value, --file, or pipe it on stdin")
-	}
-	return v, nil
 }
 
 // kv parses KEY=VALUE pairs.

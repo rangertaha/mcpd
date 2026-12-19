@@ -28,7 +28,7 @@ as secret:NAME in env or headers and ${secret.NAME} in plans and provider config
 			if err != nil {
 				return err
 			}
-			v, err := readValue(g.stdin, value, file)
+			v, err := g.readValue(value, file)
 			if err != nil {
 				return err
 			}

@@ -17,11 +17,14 @@ import (
 	"github.com/rangertaha/mcpd/internal/store"
 )
 
-func readSpec(stdin io.Reader, file string) ([]byte, error) {
+func readSpec(g *globals, stdin io.Reader, file string) ([]byte, error) {
 	if file == "" {
 		return nil, errors.New("-f FILE is required (- for stdin)")
 	}
 	if file == "-" {
+		if g != nil {
+			return g.readAll(16 << 20)
+		}
 		return io.ReadAll(io.LimitReader(stdin, 16<<20))
 	}
 	return os.ReadFile(file)
@@ -38,7 +41,7 @@ func planCmd(g *globals) *cli.Command {
 			Usage:     short,
 			Hidden:    true, // plans are written by agents
 			Action: run(exact(1), func(ctx context.Context, cmd *cli.Command, args []string) error {
-				raw, err := readSpec(g.stdin, file)
+				raw, err := readSpec(g, g.stdin, file)
 				if err != nil {
 					return err
 				}
@@ -74,7 +77,7 @@ func planCmd(g *globals) *cli.Command {
 		Usage:     "Check a plan document and print its execution order",
 		Hidden:    true,
 		Action: run(exact(0), func(ctx context.Context, cmd *cli.Command, _ []string) error {
-			raw, err := readSpec(g.stdin, file)
+			raw, err := readSpec(g, g.stdin, file)
 			if err != nil {
 				return err
 			}

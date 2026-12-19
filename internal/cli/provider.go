@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -792,7 +791,10 @@ func mergeFile(attrs map[string]any, path string) error {
 // confirm asks a yes/no question on the terminal.
 func (g *globals) confirm(prompt string) bool {
 	fmt.Fprintf(g.msgs(), "%s [y/N] ", prompt)
-	line, err := bufio.NewReader(g.stdin).ReadString('\n')
+	line, err := g.readLine()
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
 	if err != nil && line == "" {
 		fmt.Fprintln(g.msgs(), "\n(no answer; use --yes to confirm without asking)")
 		return false

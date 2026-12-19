@@ -1,0 +1,48 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Prompts and stdin reads end on Ctrl-C (the command's context) even
+// while stdin stays silent.
+func TestInputInterruptible(t *testing.T) {
+	pr, pw := io.Pipe() // never written: a silent terminal
+	defer pw.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	g := &globals{stdin: pr, stdout: io.Discard, stderr: io.Discard, ctx: ctx}
+	time.AfterFunc(100*time.Millisecond, cancel)
+
+	done := make(chan bool, 1)
+	go func() { done <- g.confirm("Go on?") }()
+	select {
+	case ok := <-done:
+		if ok {
+			t.Fatal("interrupted prompt said yes")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("prompt ignored the interrupt")
+	}
+	if _, err := g.readValue("", ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("value read: %v", err)
+	}
+	if _, err := g.ask("Listen", "x"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ask: %v", err)
+	}
+}
+
+// Lines are read one per prompt: nothing is read ahead.
+func TestReadLineOnDemand(t *testing.T) {
+	g := &globals{stdin: strings.NewReader("y\nrest of input\n"), stdout: io.Discard, stderr: io.Discard}
+	if !g.confirm("Go on?") {
+		t.Fatal("yes not read")
+	}
+	if l, _ := g.readLine(); l != "rest of input\n" {
+		t.Fatalf("next line %q", l)
+	}
+}

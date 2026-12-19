@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -235,10 +234,12 @@ With --yes, keep the defaults without asking.`,
 				if err != nil {
 					return err
 				}
-				r := bufio.NewReader(g.stdin)
 				for _, key := range []string{"listen", "metrics_listen", "auto_install", "max_concurrent_runs"} {
 					s, _ := config.Lookup(key)
-					v := g.ask(r, s.Help, s.Value(cfg))
+					v, err := g.ask(s.Help, s.Value(cfg))
+					if err != nil {
+						return err
+					}
 					if v == s.Value(cfg) {
 						continue
 					}

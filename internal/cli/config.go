@@ -1,8 +1,8 @@
 package cli
 
 import (
-	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -89,16 +89,20 @@ func configCmd(g *globals) *cli.Command {
 	return cmd
 }
 
-// ask prompts on stderr and reads a line; empty input keeps def.
-func (g *globals) ask(r *bufio.Reader, question, def string) string {
+// ask prompts on stderr and reads a line; empty input keeps def. It
+// fails only when the command is interrupted.
+func (g *globals) ask(question, def string) (string, error) {
 	if def != "" {
 		fmt.Fprintf(g.stderr, "%s [%s]: ", question, def)
 	} else {
 		fmt.Fprintf(g.stderr, "%s: ", question)
 	}
-	line, _ := r.ReadString('\n')
-	if line = strings.TrimSpace(line); line == "" {
-		return def
+	line, err := g.readLine()
+	if errors.Is(err, context.Canceled) {
+		return "", err
 	}
-	return line
+	if line = strings.TrimSpace(line); line == "" {
+		return def, nil
+	}
+	return line, nil
 }
