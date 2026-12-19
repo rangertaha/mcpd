@@ -271,6 +271,14 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 	}
 	cfg = ignoreChanges(b, cfg, prior, lc.IgnoreChanges)
 	pr, err := prov.Plan(ctx, n.Type, prior, cfg, private)
+	if err == nil {
+		r.mu.Lock()
+		if r.planned == nil {
+			r.planned = map[string][2]cty.Value{}
+		}
+		r.planned[nr.Address] = [2]cty.Value{prior, pr.Planned}
+		r.mu.Unlock()
+	}
 	nr.Diagnostics = joinLines(nr.Diagnostics, pr.Diagnostics.String())
 	replace := stored.Tainted || needsReplace(prior, pr)
 	if t := r.triggered(lc.ReplaceTriggeredBy); t != "" && !prior.IsNull() && !replace {

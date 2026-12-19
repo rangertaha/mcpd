@@ -327,6 +327,7 @@ type runState struct {
 	sens         map[string]map[string]bool // sensitive top-level attributes per node
 	blocks       map[string]*tfplugin.Block // schema per node
 	results      map[string]*NodeResult
+	planned      map[string][2]cty.Value // prior and planned values of each resource, for replace_triggered_by
 	provs        map[string]*provEntry
 	used         map[string]any // context entries read, for the run record
 	slots        chan struct{}  // shared budget across runs; nil: unlimited

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"context"
 	"encoding/json"
 	"os"
@@ -241,5 +242,28 @@ func TestPlanProviderChangeDeletesNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(a); err != nil {
 		t.Fatal("apply should recreate the file")
+	}
+}
+
+// replace_triggered_by fires on a sensitive attribute's change, which
+// views hide.
+func TestReplaceTriggeredBySensitive(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	dir := t.TempDir()
+	spec := func(content string) string {
+		return fmt.Sprintf(`{"resources": {
+		  "a": {"type": "mcpdtest_file", "config": {"filename": "%s/a", "content": %q}},
+		  "b": {"type": "mcpdtest_file", "config": {"filename": "%s/b", "content": "b"}, "lifecycle": {"replace_triggered_by": ["resource.a.content"]}}
+		}}`, dir, content, dir)
+	}
+	put(t, st, "t", spec("${secret.token}"))
+	if rep, err := e.Execute(ctx, "t", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	put(t, st, "t", spec("${secret.token}-2"))
+	rep, err := e.Execute(ctx, "t", Options{Action: ActionPlan})
+	if err != nil || node(rep, "resource.a").Action != store.ActionUpdate || node(rep, "resource.b").Action != store.ActionReplace {
+		t.Fatalf("%v a=%s b=%s", err, node(rep, "resource.a").Action, node(rep, "resource.b").Action)
 	}
 }

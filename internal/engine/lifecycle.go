@@ -46,7 +46,8 @@ func (r *runState) triggered(refs []string) string {
 		case store.ActionCreate, store.ActionReplace:
 			return t
 		case store.ActionUpdate:
-			if len(ref.Path) == 0 || changedAt(nr.Before, nr.After, ref.Path) {
+			// Compare values, not views: views hide sensitive values.
+			if v, ok := r.planned[ref.Address()]; len(ref.Path) == 0 || !ok || changedAt(v[0], v[1], ref.Path) {
 				return t
 			}
 		}
@@ -54,19 +55,37 @@ func (r *runState) triggered(refs []string) string {
 	return ""
 }
 
-// changedAt compares one attribute of two views.
-func changedAt(before, after any, path []string) bool {
-	get := func(v any) any {
+// changedAt reports whether one attribute differs between two values.
+// A value not known until apply counts as changed.
+func changedAt(before, after cty.Value, path []string) bool {
+	get := func(v cty.Value) cty.Value {
+		v, _ = v.Unmark()
 		for _, p := range path {
-			m, ok := v.(map[string]any)
-			if !ok {
-				return nil
+			if v.IsNull() || !v.IsKnown() {
+				return v
 			}
-			v = m[p]
+			ty := v.Type()
+			switch {
+			case ty.IsObjectType() && ty.HasAttribute(p):
+				v = v.GetAttr(p)
+			case ty.IsMapType() && v.HasIndex(cty.StringVal(p)).True():
+				v = v.Index(cty.StringVal(p))
+			default:
+				return cty.NullVal(cty.DynamicPseudoType)
+			}
+			v, _ = v.Unmark()
 		}
 		return v
 	}
-	return fmt.Sprint(get(before)) != fmt.Sprint(get(after))
+	b, a := get(before), get(after)
+	if !b.IsWhollyKnown() || !a.IsWhollyKnown() {
+		return true
+	}
+	if b.IsNull() || a.IsNull() {
+		return b.IsNull() != a.IsNull()
+	}
+	eq := b.Equals(a)
+	return !eq.IsKnown() || eq.False()
 }
 
 // ignoreChanges replaces config values with prior state for the given
