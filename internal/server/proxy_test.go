@@ -85,3 +85,34 @@ func TestToolErrorSecretScrubbed(t *testing.T) {
 		t.Fatalf("error lost: %s", rep)
 	}
 }
+
+// Two agents editing one plan: the second save, made from the version
+// both read, is refused instead of silently dropping the first. A save
+// without a description keeps the plan's own.
+func TestPlanUpdateVersion(t *testing.T) {
+	c, _ := start(t)
+	spec := func(n int) map[string]any {
+		return map[string]any{"outputs": map[string]any{"n": n}}
+	}
+	c.ok("plan_create", map[string]any{"name": "p", "description": "shared plan", "spec": spec(1)})
+	got := c.ok("plan_get", map[string]any{"name": "p"})
+	v, _ := got["version"].(float64)
+	if v != 1 {
+		t.Fatalf("version: %v", got)
+	}
+	if r := c.ok("plan_update", map[string]any{"name": "p", "spec": spec(2), "if_version": 1}); r["version"] != float64(2) {
+		t.Fatalf("update: %v", r)
+	}
+	res, isErr := c.call("plan_update", map[string]any{"name": "p", "spec": spec(3), "if_version": 1})
+	if !isErr || !strings.Contains(res, "version 2, not 1") {
+		t.Fatalf("stale update: error=%v %s", isErr, res)
+	}
+	res, isErr = c.call("plan_run", map[string]any{"name": "p", "spec": spec(3), "if_version": 1, "action": "plan"})
+	if !isErr || !strings.Contains(res, "version 2, not 1") {
+		t.Fatalf("stale plan_run: error=%v %s", isErr, res)
+	}
+	c.ok("plan_run", map[string]any{"name": "p", "spec": spec(4), "action": "plan"})
+	if got := c.ok("plan_get", map[string]any{"name": "p"}); got["description"] != "shared plan" || got["version"] != float64(3) {
+		t.Fatalf("after plan_run: %v", got)
+	}
+}

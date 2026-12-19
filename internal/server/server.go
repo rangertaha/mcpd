@@ -176,8 +176,9 @@ type planGetIn struct {
 
 type planPutIn struct {
 	Name        string `json:"name" jsonschema:"plan name"`
-	Description string `json:"description,omitempty"`
+	Description string `json:"description,omitempty" jsonschema:"kept when not given"`
 	Spec        any    `json:"spec" jsonschema:"plan document: {variables, providers, data, resources, outputs}"`
+	IfVersion   int64  `json:"if_version,omitempty" jsonschema:"only save if the plan is at this version (from plan_get), so another agent's edit is not overwritten"`
 }
 
 type planDeleteIn struct {
@@ -191,8 +192,9 @@ type validateIn struct {
 
 type runIn struct {
 	Name        string         `json:"name" jsonschema:"plan name"`
-	Description string         `json:"description,omitempty"`
+	Description string         `json:"description,omitempty" jsonschema:"kept when not given"`
 	Spec        any            `json:"spec,omitempty" jsonschema:"plan document; when given, the plan is created or updated first"`
+	IfVersion   int64          `json:"if_version,omitempty" jsonschema:"with spec: only save if the plan is at this version (from plan_get)"`
 	Action      string         `json:"action" jsonschema:"plan (preview), apply, destroy or refresh"`
 	Inputs      map[string]any `json:"inputs,omitempty" jsonschema:"values for the plan's inputs (see its signature in plan_get)"`
 	Variables   map[string]any `json:"variables,omitempty" jsonschema:"same as inputs (older name)"`
@@ -354,7 +356,7 @@ func (h *handlers) register(s *mcp.Server) {
 			}
 			runs, _ := a.Store.Runs(ctx, in.Name, 5)
 			out := map[string]any{"name": p.Name, "description": p.Description, "status": p.Status, "outputs": p.Outputs,
-				"nodes": nodes, "recent_runs": compactRuns(runs), "created_at": p.CreatedAt, "updated_at": p.UpdatedAt}
+				"nodes": nodes, "recent_runs": compactRuns(runs), "version": p.Version, "created_at": p.CreatedAt, "updated_at": p.UpdatedAt}
 			if s, err := engine.Parse([]byte(p.Spec)); err == nil {
 				out["signature"] = s.Signature()
 			}
@@ -390,10 +392,19 @@ func (h *handlers) register(s *mcp.Server) {
 				return nil, err
 			}
 			raw, _ := specJSON(in.Spec)
-			if err := a.Store.UpdatePlan(ctx, store.Plan{Name: in.Name, Description: in.Description, Spec: string(raw)}); err != nil {
+			cur, err := a.Store.GetPlan(ctx, in.Name)
+			if err != nil {
+				return nil, err
+			}
+			if err := a.Store.UpdatePlanIf(ctx, store.Plan{Name: in.Name, Description: keepDesc(in.Description, cur), Spec: string(raw)}, in.IfVersion); err != nil {
 				return nil, err
 			}
 			h.syncPrompts(ctx)
+			if m, ok := v.(map[string]any); ok {
+				if p, err := a.Store.GetPlan(ctx, in.Name); err == nil {
+					m["version"] = p.Version
+				}
+			}
 			return v, nil
 		})
 	tool(s, "plan_delete", "Delete a plan and its history. Refuses while it manages resources unless force is set; run action destroy first to remove them.", destructive,
@@ -432,15 +443,18 @@ func (h *handlers) register(s *mcp.Server) {
 				}
 				raw, _ := specJSON(in.Spec)
 				p := store.Plan{Name: in.Name, Description: in.Description, Spec: string(raw)}
-				if _, err := a.Store.GetPlan(ctx, in.Name); errors.Is(err, store.ErrNotFound) {
+				if cur, err := a.Store.GetPlan(ctx, in.Name); errors.Is(err, store.ErrNotFound) {
 					err = a.Store.CreatePlan(ctx, p)
 					if err != nil {
 						return nil, err
 					}
 				} else if err != nil {
 					return nil, err
-				} else if err := a.Store.UpdatePlan(ctx, p); err != nil {
-					return nil, err
+				} else {
+					p.Description = keepDesc(in.Description, cur)
+					if err := a.Store.UpdatePlanIf(ctx, p, in.IfVersion); err != nil {
+						return nil, err
+					}
 				}
 				h.syncPrompts(ctx)
 			}
@@ -777,6 +791,14 @@ func specJSON(v any) (json.RawMessage, error) {
 }
 
 // validate parses a spec, expands its modules and orders the DAG.
+// keepDesc is the description to save: the one given, or the plan's own.
+func keepDesc(given string, cur store.Plan) string {
+	if given == "" {
+		return cur.Description
+	}
+	return given
+}
+
 func (h *handlers) validate(ctx context.Context, v any) (any, error) {
 	raw, err := specJSON(v)
 	if err != nil {

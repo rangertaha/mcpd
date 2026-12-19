@@ -28,8 +28,11 @@ type Plan struct {
 	Status      string         `json:"status" gorm:"not null;default:draft;index"`
 	Outputs     map[string]any `json:"outputs,omitempty" gorm:"serializer:json"`
 	LockedBy    int64          `json:"locked_by,omitempty" gorm:"not null;default:0"`
-	CreatedAt   time.Time      `json:"created_at"`
-	UpdatedAt   time.Time      `json:"updated_at"`
+	// Version counts saves of the spec, for writes that must not
+	// overwrite another agent's edit (if_version).
+	Version   int64     `json:"version" gorm:"not null;default:1"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Node kinds recorded in the resources table.
@@ -99,8 +102,24 @@ func (s *Store) CreatePlan(ctx context.Context, p Plan) error {
 
 // UpdatePlan replaces a plan's description and spec.
 func (s *Store) UpdatePlan(ctx context.Context, p Plan) error {
-	return affected(s.with(ctx).Model(&Plan{}).Where("name = ?", p.Name).
-		Updates(map[string]any{"description": p.Description, "spec": p.Spec, "updated_at": time.Now()}), "plan", p.Name)
+	return s.UpdatePlanIf(ctx, p, 0)
+}
+
+// UpdatePlanIf replaces a plan's description and spec if it is at
+// version ifVersion (0: any version), failing with ErrConflict otherwise,
+// so two agents editing one plan cannot silently lose an edit.
+func (s *Store) UpdatePlanIf(ctx context.Context, p Plan, ifVersion int64) error {
+	q := s.with(ctx).Model(&Plan{}).Where("name = ?", p.Name)
+	if ifVersion != 0 {
+		q = q.Where("version = ?", ifVersion)
+	}
+	tx := q.Updates(map[string]any{"description": p.Description, "spec": p.Spec, "version": gorm.Expr("version + 1"), "updated_at": time.Now()})
+	if tx.Error == nil && tx.RowsAffected == 0 && ifVersion != 0 {
+		if cur, err := s.GetPlan(ctx, p.Name); err == nil {
+			return fmt.Errorf("plan %s is at version %d, not %d (changed since it was read; get it again): %w", p.Name, cur.Version, ifVersion, ErrConflict)
+		}
+	}
+	return affected(tx, "plan", p.Name)
 }
 
 // SetPlanStatus records a plan's status.
