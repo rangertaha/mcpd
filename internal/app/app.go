@@ -97,19 +97,12 @@ func Open(ctx context.Context, dirs paths.Dirs, o Options) (*App, error) {
 		return nil, err
 	}
 	st.Reserved = builtin
-	// A plugin record under a built-in's name (written before such names
-	// were refused) would shadow the built-in: drop the record only. The
-	// profiles and secrets under the name are the built-in's.
-	for _, name := range builtinNames {
-		if dropped, err := st.DropPluginRecord(ctx, name); err != nil {
-			st.Close()
-			return nil, err
-		} else if dropped {
-			log.Warn("removed a plugin record that shadowed a built-in provider; its profiles and secrets were kept", "plugin", name)
-		}
-	}
 	a := &App{Dirs: dirs, Config: cfg, Store: st, Log: log}
 	a.Vault = runtime.NewVault(st, sealer)
+	if err := a.moveOffBuiltinNames(ctx); err != nil {
+		st.Close()
+		return nil, err
+	}
 	a.Sessions = runtime.NewSessions(a.Vault, st.GetPlugin)
 	// A rotated or revoked secret must not stay in use, wherever it was
 	// changed (this process, the CLI, another daemon): sessions compare
@@ -417,3 +410,82 @@ func (a *App) Close() error {
 // RedactURL hides what a URL may carry that is secret: user info and
 // query values. Agents see this form.
 func RedactURL(raw string) string { return runtime.RedactURL(raw) }
+
+// moveOffBuiltinNames handles plugin records under a built-in provider's
+// name, written before such names were refused. A Terraform provider
+// would shadow the built-in: its record is dropped (only the record; the
+// profiles and secrets under the name are the built-in's). An MCP server
+// does not shadow it, but cannot keep the name: it is renamed to
+// NAME-mcp (or NAME-mcp-N), keeping everything, and the secrets it
+// references in the old scope are copied to the new one (the originals
+// stay, as the built-in may use them).
+func (a *App) moveOffBuiltinNames(ctx context.Context) error {
+	for _, name := range builtinNames {
+		p, err := a.Store.GetPlugin(ctx, name)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if p.Kind != store.KindMCP {
+			if _, err := a.Store.DropPluginRecord(ctx, name); err != nil {
+				return err
+			}
+			a.Log.Warn("removed a provider record that shadowed a built-in provider; its profiles and secrets were kept", "plugin", name)
+			continue
+		}
+		to := name + "-mcp"
+		for i := 2; ; i++ {
+			if _, err := a.Store.GetPlugin(ctx, to); errors.Is(err, store.ErrNotFound) {
+				break
+			} else if err != nil {
+				return err
+			}
+			to = fmt.Sprintf("%s-mcp-%d", name, i)
+		}
+		env := map[string]string{}
+		for k, v := range p.Env {
+			ref, isRef := strings.CutPrefix(v, runtime.SecretPrefix)
+			if !isRef {
+				env[k] = v
+				continue
+			}
+			scope, sec, err := runtime.SplitName(ref)
+			if err != nil {
+				return err
+			}
+			if scope != "" && scope != name {
+				env[k] = v // another scope's: unchanged
+				continue
+			}
+			if scope == "" {
+				if _, err := a.Store.SealedSecret(ctx, name, sec); errors.Is(err, store.ErrNotFound) {
+					env[k] = v // a global secret
+					continue
+				}
+			}
+			val, err := a.Vault.Get(ctx, name, sec)
+			if err != nil {
+				return fmt.Errorf("copying secret %s/%s for %s: %w", name, sec, to, err)
+			}
+			byAgent := false
+			if list, err := a.Store.ListSecrets(ctx, name, false); err == nil {
+				for _, s := range list {
+					if s.Name == sec {
+						byAgent = s.ByAgent
+					}
+				}
+			}
+			if err := a.Vault.SetBy(ctx, to, sec, val, "", byAgent); err != nil {
+				return err
+			}
+			env[k] = runtime.SecretPrefix + sec
+		}
+		p.Env = env
+		if err := a.Store.RenamePlugin(ctx, name, p, to); err != nil {
+			return err
+		}
+		a.Log.Warn("renamed an MCP server off a built-in provider's name", "from", name, "to", to)
+	}
+	return nil
+}

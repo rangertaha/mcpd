@@ -105,3 +105,22 @@ func (s *Store) DropPluginRecord(ctx context.Context, name string) (bool, error)
 	})
 	return dropped, err
 }
+
+// RenamePlugin replaces the record of plugin from with p stored as to, in
+// one transaction, keeping its install time. It bypasses Reserved for the
+// old name, which is being vacated.
+func (s *Store) RenamePlugin(ctx context.Context, from string, p Plugin, to string) error {
+	if s.Reserved != nil && s.Reserved(to) {
+		return fmt.Errorf("plugin name %q is a built-in provider (%w)", to, ErrReserved)
+	}
+	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		p.Name = to
+		if err := tx.Create(&p).Error; err != nil {
+			return err
+		}
+		if err := affected(tx.Where("name = ?", from).Delete(&Plugin{}), "plugin", from); err != nil {
+			return err
+		}
+		return bump(tx, SettingsCounter)
+	})
+}
