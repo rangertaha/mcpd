@@ -736,3 +736,31 @@ func TestImportTrackedIDProviderInstance(t *testing.T) {
 		t.Fatalf("import after a module rename: %v", err)
 	}
 }
+
+// An object recorded with settings that no longer match the plan's text
+// (written before an upgrade, or before a provider edit that changes
+// nothing): after a module rename it must not let the same object in
+// under the new address.
+func TestImportTrackedIDStaleDecl(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	g := filepath.Join(t.TempDir(), "g")
+	put(t, st, "blk", `{"providers": {"mcpdtest": {"config": {"prefix": "p"}}},
+	  "resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "`+g+`", "content": "x"}}}}`)
+	put(t, st, "o", `{"modules": {"web": {"plan": "blk"}}}`)
+	if rep, err := e.Execute(ctx, "o", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	r, err := st.GetResource(ctx, "o", "resource.web/f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ProviderDecl = `{"plugin":"mcpdtest","config":{"prefix":"(sensitive)"}}`
+	if err := st.PutResource(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	put(t, st, "o", `{"modules": {"site": {"plan": "blk"}}}`)
+	if _, err := e.Import(ctx, "o", "site/f", g, nil); err == nil || !strings.Contains(err.Error(), "resource.web/f") {
+		t.Fatalf("import with a stale recorded provider: %v", err)
+	}
+}

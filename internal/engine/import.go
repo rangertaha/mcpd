@@ -163,20 +163,17 @@ func (r *runState) importNode(ctx context.Context, n *Node, nr *NodeResult, id s
 
 // trackedAt returns the address of a resource in plan that already
 // tracks the object node n would import as id, or "": same type, same id,
-// and the same provider instance. A module rename changes the provider's
-// key prefix (web/aws → site/aws) but not the instance, so keys are
-// compared without it, along with the provider's settings.
+// and the same provider instance. Two instances are told apart only when
+// both are still declared: a tracked object whose provider key is gone
+// (a module renamed web → site, an alias removed) is refused whatever its
+// recorded settings say, since those are rewritten only when the object
+// is.
 func (e *Engine) trackedAt(ctx context.Context, spec *Spec, plan string, n *Node, id string) (string, error) {
 	res, err := e.Store.Resources(ctx, plan)
 	if err != nil {
 		return "", err
 	}
 	key := ProviderKey(n)
-	var cfg map[string]any
-	if p, ok := spec.Providers[key]; ok && p != nil {
-		cfg = p.Config
-	}
-	want, _ := json.Marshal(unwrapExprs(cfg))
 	for _, r := range res {
 		if r.Kind != store.NodeResource || r.Type != n.Type || baseKey(r.Plugin) != baseKey(key) {
 			continue
@@ -187,17 +184,41 @@ func (e *Engine) trackedAt(ctx context.Context, spec *Spec, plan string, n *Node
 		if json.Unmarshal([]byte(r.State), &st) != nil || st.ID == nil || fmt.Sprint(st.ID) != id {
 			continue
 		}
-		if r.ProviderDecl != "" {
-			var d Provider
-			if json.Unmarshal([]byte(r.ProviderDecl), &d) == nil {
-				if got, _ := json.Marshal(unwrapExprs(d.Config)); string(got) != string(want) {
-					continue // another instance (region, cluster, account)
-				}
-			}
+		if r.Plugin != key && declared(spec, r.Plugin) && !sameConfig(spec, r.Plugin, key) {
+			continue // another instance (region, cluster, account) that is still declared
 		}
 		return r.Address, nil
 	}
 	return "", nil
+}
+
+// declared reports whether provider key is still in the (expanded) spec:
+// declared, or used by one of its nodes as a type's default provider.
+func declared(spec *Spec, key string) bool {
+	if p, ok := spec.Providers[key]; ok && p != nil {
+		return true
+	}
+	for _, nodes := range []map[string]*Node{spec.Resources, spec.Data} {
+		for _, n := range nodes {
+			if n != nil && ProviderKey(n) == key {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// sameConfig reports whether two declared providers have the same settings.
+func sameConfig(spec *Spec, a, b string) bool {
+	cfg := func(k string) string {
+		var c map[string]any
+		if p, ok := spec.Providers[k]; ok && p != nil {
+			c = p.Config
+		}
+		out, _ := json.Marshal(unwrapExprs(c))
+		return string(out)
+	}
+	return cfg(a) == cfg(b)
 }
 
 // baseKey is a provider key without its module prefix.
