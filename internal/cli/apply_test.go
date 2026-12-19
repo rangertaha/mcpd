@@ -153,3 +153,24 @@ func TestResourceLiteralDollarBrace(t *testing.T) {
 		}
 	}
 }
+
+// Installing another program under a plugin's name says what it cleared,
+// also when the name comes from the source (no --name).
+func TestInstallClearedNote(t *testing.T) {
+	e := newEnv(t)
+	bin := buildTestProvider(t)
+	e.ok("", "plugin", "install", bin)
+	e.ok("", "plugin", "configure", "mcpdtest", "--profile", "prod", "--config", "prefix=p")
+	other := filepath.Join(t.TempDir(), filepath.Base(bin))
+	b, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, errs, code := e.run("", "plugin", "install", other)
+	if code != 0 || !strings.Contains(errs, "profiles (prod) were removed") {
+		t.Fatalf("no note for the removed profile: %d %q", code, errs)
+	}
+}

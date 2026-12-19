@@ -34,23 +34,10 @@ Release checksums are verified; --insecure allows releases without them.`,
 		Action: run(exact(1), func(ctx context.Context, cmd *cli.Command, args []string) error {
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
 				a.Installer.Insecure = insecure
-				prev, _ := a.Store.GetPlugin(ctx, name)
-				prevProfiles, _ := a.Store.Profiles(ctx, name)
-				p, err := a.Install(ctx, args[0], kind, name)
+				p, cleared, err := a.InstallCleared(ctx, args[0], kind, name)
 				if err == nil {
-					nowProfiles, _ := a.Store.Profiles(ctx, p.Name)
-					var dropped []string
-					if len(nowProfiles) == 0 {
-						for _, pr := range prevProfiles {
-							dropped = append(dropped, pr.Name)
-						}
-					}
-					if ((len(prev.Env) > 0 || len(prev.Config) > 0) && len(p.Env) == 0 && len(p.Config) == 0) || len(dropped) > 0 {
-						what := "its env and config were cleared"
-						if len(dropped) > 0 {
-							what += ", and its profiles (" + strings.Join(dropped, ", ") + ") removed"
-						}
-						fmt.Fprintf(g.stderr, "note: %s now comes from %s, so %s; set them again with mcpd plugin configure\n", p.Name, p.Source, what)
+					if note := clearedNote(cleared); note != "" {
+						fmt.Fprintf(g.stderr, "note: %s now comes from %s, so %s; set them again with mcpd plugin configure\n", p.Name, p.Source, note)
 					}
 				}
 				if err != nil {
@@ -339,4 +326,16 @@ func (g *globals) schemaTable(b *tfplugin.Block, prefix string) {
 		fmt.Fprintf(g.stdout, "%-36s %-22s\n", prefix+n, "block ("+nb.Nesting.String()+")")
 		g.schemaTable(nb.Block, prefix+n+".")
 	}
+}
+
+// clearedNote says what an install cleared, or "" for nothing.
+func clearedNote(c app.Cleared) string {
+	var parts []string
+	if c.Settings {
+		parts = append(parts, "its env and config were cleared")
+	}
+	if len(c.Profiles) > 0 {
+		parts = append(parts, "its profiles ("+strings.Join(c.Profiles, ", ")+") were removed")
+	}
+	return strings.Join(parts, " and ")
 }

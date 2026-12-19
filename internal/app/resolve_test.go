@@ -377,3 +377,24 @@ func TestInstallNewSourceClearsCredentials(t *testing.T) {
 		t.Fatalf("profiles outlived the plugin: %v", ps)
 	}
 }
+
+// Profiles left without a plugin record (by a remove from before remove
+// deleted them) do not configure a program installed later under the name.
+func TestInstallDropsOrphanProfiles(t *testing.T) {
+	a := open(t)
+	ctx := context.Background()
+	bin := filepath.Join(t.TempDir(), "aws-mcp")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Store.PutProfile(ctx, store.Profile{Plugin: "aws", Name: "prod", Config: map[string]any{"access_key": "${secret.aws_key}"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, cleared, err := a.InstallCleared(ctx, bin, store.KindMCP, "aws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps, _ := a.Store.Profiles(ctx, "aws"); len(ps) != 0 || len(cleared.Profiles) != 1 || cleared.Profiles[0] != "prod" {
+		t.Fatalf("orphan profile kept: %v, cleared %+v", ps, cleared)
+	}
+}

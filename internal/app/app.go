@@ -223,6 +223,25 @@ func (a *App) Schema(ctx context.Context, plugin string) (*tfplugin.ProviderSche
 // Install installs a plugin from source and records it. An existing
 // plugin keeps its settings (env, args, config) across upgrades.
 func (a *App) Install(ctx context.Context, source, kind, name string) (store.Plugin, error) {
+	p, _, err := a.InstallCleared(ctx, source, kind, name)
+	return p, err
+}
+
+// Cleared is what an install removed because a different program now has
+// the plugin's name.
+type Cleared struct {
+	Settings bool     // env and config
+	Profiles []string // profile names
+}
+
+// InstallCleared is Install, also reporting what it cleared.
+func (a *App) InstallCleared(ctx context.Context, source, kind, name string) (store.Plugin, Cleared, error) {
+	var cleared Cleared
+	p, err := a.install(ctx, source, kind, name, &cleared)
+	return p, cleared, err
+}
+
+func (a *App) install(ctx context.Context, source, kind, name string, cleared *Cleared) (store.Plugin, error) {
 	src, err := installer.ParseSource(source)
 	if err != nil {
 		return store.Plugin{}, err
@@ -243,13 +262,20 @@ func (a *App) Install(ctx context.Context, source, kind, name string) (store.Plu
 		return store.Plugin{}, err
 	}
 	p, err := a.Store.GetPlugin(ctx, res.Name)
-	if err != nil {
+	fresh := errors.Is(err, store.ErrNotFound)
+	if err != nil && !fresh {
+		return store.Plugin{}, err
+	}
+	if fresh {
 		p = store.Plugin{Name: res.Name, Enabled: true}
 	}
 	// Credentials were given to one program: installing another one (a
 	// different source, or a local binary over a remote server) under the
 	// same name drops them, so they never reach a program nobody gave them.
-	if p.URL != "" || (p.Source != "" && !strings.EqualFold(p.Source, res.Source)) {
+	// A new plugin starts clean too: profiles left by a removed one (from
+	// before remove deleted them) are not its own.
+	if fresh || p.URL != "" || (p.Source != "" && !strings.EqualFold(p.Source, res.Source)) {
+		cleared.Settings = len(p.Env) > 0 || len(p.Config) > 0
 		p.Env, p.Config = nil, nil
 		// Profiles too: each is a provider config with its own credentials.
 		profiles, err := a.Store.Profiles(ctx, res.Name)
@@ -260,6 +286,7 @@ func (a *App) Install(ctx context.Context, source, kind, name string) (store.Plu
 			if err := a.Store.DeleteProfile(ctx, res.Name, pr.Name); err != nil {
 				return store.Plugin{}, err
 			}
+			cleared.Profiles = append(cleared.Profiles, pr.Name)
 		}
 	}
 	p.Kind, p.Source, p.Version, p.Path, p.URL = res.Kind, res.Source, res.Version, res.Path, ""
