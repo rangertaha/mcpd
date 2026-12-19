@@ -170,9 +170,14 @@ func (s *Spec) Validate() error {
 			add("provider %s: empty", n)
 			continue
 		}
+		for _, e := range badRefs(p.Config) {
+			add("provider %s: %v", n, e)
+		}
 		for _, r := range refsIn(p.Config) {
 			if r.Kind != "var" && r.Kind != "secret" && r.Kind != "context" {
 				add("provider %s: config may only reference var, secret and context, not %s", n, r)
+			} else if err := s.checkRef(r); err != nil {
+				add("provider %s: %v", n, err)
 			}
 		}
 	}
@@ -187,6 +192,9 @@ func (s *Spec) Validate() error {
 			continue
 		}
 		for k, v := range m.Inputs {
+			for _, e := range badRefs(v) {
+				add("module %s input %s: %v", n, k, e)
+			}
 			for _, r := range refsIn(v) {
 				if err := s.checkRef(r); err != nil {
 					add("module %s input %s: %v", n, k, err)
@@ -195,6 +203,9 @@ func (s *Spec) Validate() error {
 		}
 	}
 	for n, o := range s.Outputs {
+		for _, e := range badRefs(o.Value) {
+			add("output %s: %v", n, e)
+		}
 		if o.Type != "" {
 			if _, err := ParseType(o.Type); err != nil {
 				add("output %s: %v", n, err)

@@ -444,3 +444,23 @@ func TestOutputType(t *testing.T) {
 		t.Fatalf("number output not converted: %#v", rep.Outputs["n"])
 	}
 }
+
+// Misspelled or malformed references are reported by validation wherever
+// they appear, not found halfway through an apply.
+func TestValidateReportsBadRefs(t *testing.T) {
+	for name, spec := range map[string]string{
+		"provider var":    `{"variables": {"region": "x"}, "providers": {"mcpdtest": {"config": {"prefix": "${var.regoin}"}}}, "resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "/tmp/x", "content": "a"}}}}`,
+		"provider bad":    `{"providers": {"mcpdtest": {"config": {"prefix": "${nope}"}}}, "resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "/tmp/x", "content": "a"}}}}`,
+		"module input":    `{"modules": {"m": {"plan": "child", "inputs": {"x": "${resorce.page.id}"}}}}`,
+		"output kind":     `{"resources": {"page": {"type": "mcpdtest_file", "config": {"filename": "/tmp/x", "content": "a"}}}, "outputs": {"id": {"value": "${resorce.page.id}"}}}`,
+		"output no attr":  `{"outputs": {"id": {"value": "${module.m}"}}}`,
+	} {
+		s, err := Parse([]byte(spec))
+		if err == nil {
+			err = s.Validate()
+		}
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
