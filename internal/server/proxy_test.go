@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -114,5 +115,43 @@ func TestPlanUpdateVersion(t *testing.T) {
 	c.ok("plan_run", map[string]any{"name": "p", "spec": spec(4), "action": "plan"})
 	if got := c.ok("plan_get", map[string]any{"name": "p"}); got["description"] != "shared plan" || got["version"] != float64(3) {
 		t.Fatalf("after plan_run: %v", got)
+	}
+}
+
+// A provider's type names come a page at a time, filtered by query.
+func TestSchemaPage(t *testing.T) {
+	res := []string{"aws_instance", "aws_s3_bucket", "aws_s3_object", "aws_vpc"}
+	data := []string{"aws_ami", "aws_s3_bucket"}
+	get := func(in schemaIn) map[string]any {
+		t.Helper()
+		out, err := schemaPage("aws", res, data, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(map[string]any)
+	}
+	p := get(schemaIn{Limit: 3})
+	if len(p["resources"].([]string)) != 3 || len(p["data_sources"].([]string)) != 0 || p["next_cursor"] != "3" || p["total"] != 6 {
+		t.Fatalf("page 1: %v", p)
+	}
+	p = get(schemaIn{Limit: 3, Cursor: "3"})
+	if r, d := p["resources"].([]string), p["data_sources"].([]string); len(r) != 1 || r[0] != "aws_vpc" || len(d) != 2 || p["next_cursor"] != nil {
+		t.Fatalf("page 2: %v", p)
+	}
+	p = get(schemaIn{Query: "S3"})
+	if len(p["resources"].([]string)) != 2 || len(p["data_sources"].([]string)) != 1 || p["total"] != 3 {
+		t.Fatalf("query: %v", p)
+	}
+	if many := make([]string, 2500); true {
+		for i := range many {
+			many[i] = fmt.Sprintf("t%04d", i)
+		}
+		out, _ := schemaPage("x", many, nil, schemaIn{})
+		if len(out.(map[string]any)["resources"].([]string)) != 100 {
+			t.Fatal("default limit")
+		}
+	}
+	if _, err := schemaPage("x", res, data, schemaIn{Cursor: "abc"}); err == nil {
+		t.Fatal("bad cursor accepted")
 	}
 }

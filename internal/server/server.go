@@ -272,8 +272,11 @@ type pluginConfigureIn struct {
 }
 
 type schemaIn struct {
-	Name string `json:"name" jsonschema:"plugin name (mcp for the built-in provider)"`
-	Type string `json:"type,omitempty" jsonschema:"resource or data source type to describe in full; types are listed when empty"`
+	Name   string `json:"name" jsonschema:"plugin name (mcp for the built-in provider)"`
+	Type   string `json:"type,omitempty" jsonschema:"resource or data source type to describe in full; types are listed when empty"`
+	Query  string `json:"query,omitempty" jsonschema:"list only type names containing this text, such as s3 or instance"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"type names per page (default 100, at most 1000)"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor from the previous page"`
 }
 
 type serverToolsIn struct {
@@ -677,7 +680,7 @@ func (h *handlers) register(s *mcp.Server) {
 				return nil, err
 			}
 			if in.Type == "" {
-				return map[string]any{"provider": ps.Provider, "resources": tfplugin.Names(ps.Resources), "data_sources": tfplugin.Names(ps.DataSources)}, nil
+				return schemaPage(ps.Provider, tfplugin.Names(ps.Resources), tfplugin.Names(ps.DataSources), in)
 			}
 			out := map[string]any{}
 			if s, ok := ps.Resources[in.Type]; ok {
@@ -791,6 +794,51 @@ func specJSON(v any) (json.RawMessage, error) {
 }
 
 // validate parses a spec, expands its modules and orders the DAG.
+// schemaPage lists a provider's type names a page at a time, filtered by
+// query: a large provider has thousands, more than an agent should read
+// to find one.
+func schemaPage(provider any, resources, data []string, in schemaIn) (any, error) {
+	limit := in.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	limit = min(limit, 1000)
+	start := 0
+	if in.Cursor != "" {
+		n, err := strconv.Atoi(in.Cursor)
+		if err != nil || n < 0 {
+			return nil, fmt.Errorf("cursor %q: give next_cursor from the previous page", in.Cursor)
+		}
+		start = n
+	}
+	match := func(names []string) []string {
+		q := strings.ToLower(in.Query)
+		out := names[:0:0]
+		for _, n := range names {
+			if q == "" || strings.Contains(strings.ToLower(n), q) {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	resources, data = match(resources), match(data)
+	total := len(resources) + len(data)
+	end := min(start+limit, total)
+	page := func(names []string, offset int) []string {
+		lo, hi := max(start-offset, 0), min(end-offset, len(names))
+		if lo >= hi {
+			return []string{}
+		}
+		return names[lo:hi]
+	}
+	out := map[string]any{"provider": provider, "resources": page(resources, 0), "data_sources": page(data, len(resources)), "total": total}
+	if end < total {
+		out["next_cursor"] = strconv.Itoa(end)
+		out["note"] = fmt.Sprintf("%d of %d types shown: narrow with query, or pass next_cursor for more", end-min(start, end), total)
+	}
+	return out, nil
+}
+
 // keepDesc is the description to save: the one given, or the plan's own.
 func keepDesc(given string, cur store.Plan) string {
 	if given == "" {
