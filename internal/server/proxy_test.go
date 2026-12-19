@@ -342,3 +342,20 @@ func TestAgentCannotDeleteAttachedSecret(t *testing.T) {
 		t.Fatalf("header resolves to %q %v", v, err)
 	}
 }
+
+// plan_run with if_version on a plan deleted since it was read is a
+// conflict: it does not bring the plan back.
+func TestPlanRunIfVersionAfterDelete(t *testing.T) {
+	c, a := start(t)
+	spec := map[string]any{"outputs": map[string]any{"x": map[string]any{"value": "1"}}}
+	c.ok("plan_create", map[string]any{"name": "cas", "spec": spec})
+	c.ok("plan_delete", map[string]any{"name": "cas"})
+	res, isErr := c.call("plan_run", map[string]any{"name": "cas", "spec": spec, "if_version": 1, "action": "plan"})
+	if !isErr || !strings.Contains(res, "conflict") {
+		t.Fatalf("plan_run on a deleted plan: %s", res)
+	}
+	if _, err := a.Store.GetPlan(context.Background(), "cas"); err == nil {
+		t.Fatal("deleted plan recreated")
+	}
+	c.ok("plan_run", map[string]any{"name": "cas", "spec": spec, "action": "plan"}) // no if_version: creates
+}

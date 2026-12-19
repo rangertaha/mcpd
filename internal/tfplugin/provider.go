@@ -355,3 +355,8 @@ type Interface interface {
 }
 
 var _ Interface = (*Provider)(nil)
+
+// StopAll stops every provider process this process started that is
+// still running. For the end of the program only: it stops providers in
+// use too.
+func StopAll() { plugin.CleanupClients() }
