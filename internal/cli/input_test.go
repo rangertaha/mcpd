@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -77,5 +78,17 @@ func TestDeclinedByInterrupt(t *testing.T) {
 	g2 := &globals{stdin: strings.NewReader("n\n"), stdout: io.Discard, stderr: io.Discard}
 	if g2.confirm("Go on?") || !errors.Is(g2.declined(), errNotConfirmed) {
 		t.Fatal("a no is a refusal")
+	}
+}
+
+// An empty file is refused like empty piped input.
+func TestReadValueEmptyFile(t *testing.T) {
+	f := t.TempDir() + "/empty"
+	if err := os.WriteFile(f, []byte("\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g := &globals{stdin: strings.NewReader(""), stdout: io.Discard, stderr: io.Discard}
+	if v, err := g.readValue("", f); err == nil {
+		t.Fatalf("empty file stored as %q", v)
 	}
 }

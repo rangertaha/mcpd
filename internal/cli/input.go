@@ -94,7 +94,14 @@ func (g *globals) readValue(value, file string) (string, error) {
 		return value, nil
 	case file != "":
 		b, err := os.ReadFile(file)
-		return strings.TrimRight(string(b), "\r\n"), err
+		if err != nil {
+			return "", err
+		}
+		v := strings.TrimRight(string(b), "\r\n")
+		if v == "" {
+			return "", fmt.Errorf("%s is empty", file)
+		}
+		return v, nil
 	}
 	if f, ok := g.stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 		return g.readHidden(int(f.Fd()))
