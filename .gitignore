@@ -1,0 +1,18 @@
+# Plans
+plans/
+.claude/
+PLAN.md
+*.plan.md
+
+# Build output
+/bin/
+/dist/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Local env
+.env
