@@ -645,3 +645,21 @@ func TestRefreshOrphanAndTainted(t *testing.T) {
 		t.Fatalf("after create: %v %+v", err, r)
 	}
 }
+
+// Importing a resource the plan already manages is refused (checked
+// under the plan lock), and the plan is left unlocked.
+func TestImportAlreadyManaged(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	f := filepath.Join(t.TempDir(), "f")
+	put(t, st, "m", `{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "`+f+`", "content": "x"}}}}`)
+	if rep, err := e.Execute(ctx, "m", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	if _, err := e.Import(ctx, "m", "f", f, nil); err == nil || !strings.Contains(err.Error(), "already managed") {
+		t.Fatalf("import over a managed resource: %v", err)
+	}
+	if err := st.LockPlan(ctx, "m", 99); err != nil {
+		t.Fatalf("plan left locked: %v", err)
+	}
+}

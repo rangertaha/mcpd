@@ -38,9 +38,6 @@ func (e *Engine) Import(ctx context.Context, plan, name, id string, given map[st
 		return nil, fmt.Errorf("plan %s declares no resource %q; add it to the plan first", plan, name)
 	}
 	addr := "resource." + name
-	if _, err := e.Store.GetResource(ctx, plan, addr); err == nil {
-		return nil, fmt.Errorf("%s is already managed by plan %s", addr, plan)
-	}
 	g, err := spec.Graph()
 	if err != nil {
 		return nil, err
@@ -58,6 +55,13 @@ func (e *Engine) Import(ctx context.Context, plan, name, id string, given map[st
 		return nil, err
 	}
 	defer e.Store.UnlockPlan(context.WithoutCancel(ctx), plan, run)
+	// Checked under the lock: an apply running meanwhile may have created
+	// it, and the import would overwrite that object's state.
+	if _, err := e.Store.GetResource(ctx, plan, addr); err == nil {
+		err = fmt.Errorf("%s is already managed by plan %s", addr, plan)
+		_ = e.Store.FinishRun(context.WithoutCancel(ctx), run, StatusFailed, err.Error(), "", "")
+		return nil, err
+	}
 	ctx, stopKeepAlive := e.keepAlive(ctx, run)
 	defer stopKeepAlive()
 	start := time.Now()
