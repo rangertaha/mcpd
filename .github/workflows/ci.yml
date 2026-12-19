@@ -1,0 +1,32 @@
+name: CI
+
+# Runs once per release tag: the release workflow calls it, so nothing is
+# published unless it passes. It can also be run by hand. Day-to-day
+# checks run locally with `make check`. Concurrency is the caller's.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Format
+        run: make fmt-check
+      - name: Vet
+        run: go vet ./...
+      - name: Staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+      - name: Test (race)
+        run: go test -race -count=1 ./...
+      - name: Build (darwin)
+        run: GOOS=darwin go build ./...

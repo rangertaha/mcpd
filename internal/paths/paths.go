@@ -9,6 +9,7 @@ package paths
 import (
 	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -39,43 +40,67 @@ func (d Dirs) ConfigFile() string { return filepath.Join(d.Config, "config.hcl")
 // Socket is the path of the daemon's MCP socket.
 func (d Dirs) Socket() string { return filepath.Join(d.Runtime, "mcpd.sock") }
 
-// Ensure creates every directory with owner-only permissions, and
-// tightens one that exists with a looser mode (systemd's StateDirectory=
-// makes 0755 by default).
+// Ensure creates the config, state and cache directories with owner-only
+// permissions, and tightens one that exists with a looser mode (systemd's
+// StateDirectory= makes 0755 by default). The runtime directory is the
+// daemon's: see EnsureRuntime.
 func (d Dirs) Ensure() error {
-	for _, p := range []string{d.Config, d.State, d.Cache, d.Runtime, d.Plugins()} {
+	for _, p := range []string{d.Config, d.State, d.Cache, d.Plugins()} {
 		if err := os.MkdirAll(p, 0o700); err != nil {
 			return err
 		}
-		if err := tighten(p); err != nil {
+		if err := tighten(p, 0o077); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// EnsureRuntime creates the runtime directory, for the daemon's socket.
+// Its group may enter it (the socket's own mode decides who connects), so
+// only group write and all access by others are removed.
+func (d Dirs) EnsureRuntime() error {
+	if err := os.MkdirAll(d.Runtime, 0o750); err != nil {
+		return err
+	}
+	return tighten(d.Runtime, 0o027)
 }
 
 // chmod is os.Chmod; tests replace it.
 var chmod = os.Chmod
 
-// tighten makes a looser directory owner-only. One already private is
-// left alone (it may be on a read-only mount); one mcpd cannot change
-// (another user's, or read-only) is left as its owner set it.
-func tighten(p string) error {
+// tighten removes the permission bits in deny from directory p. One with
+// none of them is left alone (it may be on a read-only mount); one mcpd
+// cannot change (another user's, or read-only) is left as its owner set
+// it.
+func tighten(p string, deny os.FileMode) error {
 	fi, err := os.Stat(p)
 	if err != nil {
 		return err
 	}
-	if fi.Mode().Perm()&0o077 == 0 {
+	if fi.Mode().Perm()&deny == 0 {
 		return nil
 	}
-	if err := chmod(p, 0o700); err != nil && !errors.Is(err, os.ErrPermission) && !errors.Is(err, syscall.EROFS) {
+	if err := chmod(p, fi.Mode().Perm()&^deny); err != nil && !errors.Is(err, os.ErrPermission) && !errors.Is(err, syscall.EROFS) {
 		return err
 	}
 	return nil
 }
 
-// Resolve returns the directories for the current process.
-func Resolve() Dirs { return resolve(os.Getenv, os.Geteuid() == 0) }
+// Resolve returns the directories for the current process. Root and the
+// service account (the mcpd system user the packages create) use the
+// system directories, so that sudo -u mcpd mcpd ... manages the daemon's
+// own state.
+func Resolve() Dirs { return resolve(os.Getenv, os.Geteuid() == 0 || serviceAccount()) }
+
+// ServiceUser is the system user the packaged service runs as.
+const ServiceUser = name
+
+// serviceAccount reports whether the process runs as ServiceUser.
+func serviceAccount() bool {
+	u, err := user.Current()
+	return err == nil && u.Username == ServiceUser
+}
 
 func resolve(getenv func(string) string, root bool) Dirs {
 	home := getenv("HOME")

@@ -97,3 +97,38 @@ func TestEnsureReadOnly(t *testing.T) {
 		t.Fatalf("read-only loose dir: %v", err)
 	}
 }
+
+// The CLI does not create the runtime directory (only the daemon, which
+// may be another user, needs it); the daemon's keeps group access, so
+// members of its group can reach the socket, and loses the rest.
+func TestEnsureRuntime(t *testing.T) {
+	base := t.TempDir()
+	d := Dirs{Config: base + "/c", State: base + "/s", Cache: base + "/k", Runtime: base + "/r"}
+	if err := d.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(d.Runtime); !os.IsNotExist(err) {
+		t.Fatalf("Ensure created the runtime directory: %v", err)
+	}
+	if err := d.EnsureRuntime(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(d.Runtime, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.EnsureRuntime(); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(d.Runtime); fi.Mode().Perm() != 0o750 {
+		t.Fatalf("runtime dir is %o, want 750", fi.Mode().Perm())
+	}
+	if err := os.Chmod(d.Runtime, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.EnsureRuntime(); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(d.Runtime); fi.Mode().Perm() != 0o750 {
+		t.Fatalf("group access removed: %o", fi.Mode().Perm())
+	}
+}
