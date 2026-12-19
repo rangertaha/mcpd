@@ -198,19 +198,25 @@ func planCmd(g *globals) *cli.Command {
 	}
 
 	var id string
+	var impVars []string
 	imp := &cli.Command{
 		Name:      "import",
 		ArgsUsage: "PLAN RESOURCE ID",
 		Usage:     "Adopt an existing object as a resource of a plan",
 		Action: run(exact(3), func(ctx context.Context, cmd *cli.Command, args []string) error {
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
-				rep, err := a.Engine.Import(ctx, args[0], args[1], args[2])
+				vm, err := varMap(impVars)
+				if err != nil {
+					return err
+				}
+				rep, err := a.Engine.Import(ctx, args[0], args[1], args[2], vm)
 				if rep != nil {
 					g.report(rep)
 				}
 				return err
 			})
 		}),
+		Flags: []cli.Flag{&cli.StringSliceFlag{Name: "var", Usage: "set a plan input: NAME=VALUE (repeatable)", Destination: &impVars}},
 	}
 	_ = id
 
@@ -263,18 +269,9 @@ func actionCmd(g *globals, action string) *cli.Command {
 		ArgsUsage: "NAME",
 		Usage:     short,
 		Action: run(exact(1), func(ctx context.Context, cmd *cli.Command, args []string) error {
-			vm := map[string]any{}
-			for _, v := range vars {
-				k, val, ok := strings.Cut(v, "=")
-				if !ok {
-					return fmt.Errorf("--var %q: want NAME=VALUE", v)
-				}
-				var j any
-				if json.Unmarshal([]byte(val), &j) == nil {
-					vm[k] = j
-				} else {
-					vm[k] = val
-				}
+			vm, err := varMap(vars)
+			if err != nil {
+				return err
 			}
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
 				rep, err := a.Runs.Run(ctx, args[0], engine.Options{Action: action, Variables: vm, NoRefresh: noRefresh, Parallelism: par}, true)
@@ -320,4 +317,22 @@ func (g *globals) report(rep *engine.Report) {
 		}
 	}
 	fmt.Fprintf(g.stdout, "run %d %s: %s (%dms)\n", rep.Run, rep.Status, rep.Summary, rep.Millis)
+}
+
+// varMap parses --var NAME=VALUE flags (JSON values, else text).
+func varMap(vars []string) (map[string]any, error) {
+	vm := map[string]any{}
+	for _, v := range vars {
+		k, val, ok := strings.Cut(v, "=")
+		if !ok {
+			return nil, fmt.Errorf("--var %q: want NAME=VALUE", v)
+		}
+		var j any
+		if json.Unmarshal([]byte(val), &j) == nil {
+			vm[k] = j
+		} else {
+			vm[k] = val
+		}
+	}
+	return vm, nil
 }

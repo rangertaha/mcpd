@@ -247,3 +247,36 @@ func TestOrphanAfterModuleRemoved(t *testing.T) {
 		t.Fatal("orphaned file not deleted")
 	}
 }
+
+// Import works on a resource inside a module and takes plan inputs.
+func TestImportIntoModule(t *testing.T) {
+	e, st, _ := setup(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	f := filepath.Join(dir, "existing")
+	if err := os.WriteFile(f, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	put(t, st, "block", `{
+	  "inputs": {"path": {"type": "string", "required": true}},
+	  "resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "${var.path}", "content": "old"}}}
+	}`)
+	put(t, st, "outer", `{
+	  "inputs": {"path": {"type": "string", "required": true}},
+	  "modules": {"m": {"plan": "block", "inputs": {"path": "${var.path}"}}}
+	}`)
+	if _, err := e.Import(ctx, "outer", "m/f", f, nil); err == nil || !strings.Contains(err.Error(), "path") {
+		t.Fatalf("missing required input accepted: %v", err)
+	}
+	rep, err := e.Import(ctx, "outer", "m/f", f, map[string]any{"path": f})
+	if err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	if _, err := st.GetResource(ctx, "outer", "resource.m/f"); err != nil {
+		t.Fatal(err)
+	}
+	rep, err = e.Execute(ctx, "outer", Options{Action: ActionPlan, Variables: map[string]any{"path": f}})
+	if err != nil || rep.Status != StatusOK || strings.Contains(rep.Summary, "create") {
+		t.Fatalf("imported object not managed: %v %+v", err, rep)
+	}
+}

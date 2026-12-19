@@ -109,7 +109,7 @@ func TestPreventDestroy(t *testing.T) {
 	c := filepath.Join(dir, "c")
 	os.WriteFile(c, []byte("imported"), 0o644)
 	put(t, st, "i", lcSpec(t, map[string]map[string]any{"c": file(c, "imported", nil)}))
-	if rep, err := e.Import(ctx, "i", "c", c); err != nil || rep.Status != StatusOK {
+	if rep, err := e.Import(ctx, "i", "c", c, nil); err != nil || rep.Status != StatusOK {
 		t.Fatalf("import: %v %+v", err, rep)
 	}
 	if r, _ := st.GetResource(ctx, "i", "resource.c"); !r.Protected {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/rangertaha/mcpd/internal/store"
 	"github.com/rangertaha/mcpd/internal/tfplugin"
+	"github.com/zclconf/go-cty/cty"
 )
 
 // ActionImport adopts an existing object into a plan.
@@ -21,13 +22,14 @@ type unwrapper interface{ Unwrap() tfplugin.Interface }
 // Import adopts the existing object id as resource name of plan: the
 // provider imports and reads it, and its state is recorded so the next
 // apply manages it instead of creating a new one. The resource must be
-// declared in the plan.
-func (e *Engine) Import(ctx context.Context, plan, name, id string) (*Report, error) {
+// declared in the plan; one inside a module is named MODULE/NAME. vars
+// sets the plan's inputs, as for a run.
+func (e *Engine) Import(ctx context.Context, plan, name, id string, given map[string]any) (*Report, error) {
 	p, err := e.Store.GetPlan(ctx, plan)
 	if err != nil {
 		return nil, err
 	}
-	spec, err := Parse([]byte(p.Spec))
+	spec, err := e.Prepare(ctx, []byte(p.Spec))
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +45,7 @@ func (e *Engine) Import(ctx context.Context, plan, name, id string) (*Report, er
 	if err != nil {
 		return nil, err
 	}
-	vars, err := variables(spec, nil)
+	vars, err := variables(spec, given)
 	if err != nil {
 		return nil, err
 	}
@@ -59,6 +61,7 @@ func (e *Engine) Import(ctx context.Context, plan, name, id string) (*Report, er
 	defer e.keepAlive(ctx, run)()
 	start := time.Now()
 	r := &runState{e: e, spec: spec, graph: g, plan: plan, run: run, action: ActionImport, vars: vars, par: 1,
+		values: map[string]cty.Value{}, sens: map[string]map[string]bool{}, blocks: map[string]*tfplugin.Block{},
 		provs: map[string]*provEntry{}, results: map[string]*NodeResult{}, used: map[string]any{}}
 	defer r.releaseProviders()
 	nr := &NodeResult{Address: addr, Type: n.Type, Action: ActionImport, Status: StatusOK}

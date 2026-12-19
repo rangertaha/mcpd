@@ -512,7 +512,7 @@ func (a *App) ResourceImport(ctx context.Context, r ResourceRequest, cat *catalo
 	if err := a.Store.CreatePlan(ctx, store.Plan{Name: name, Description: fmt.Sprintf("%s %s", r.Type, r.Name), Spec: string(raw)}); err != nil {
 		return nil, err
 	}
-	rep, err := a.Engine.Import(ctx, name, r.Name, r.ID)
+	rep, err := a.Engine.Import(ctx, name, r.Name, r.ID, nil)
 	if err == nil && rep.Status != engine.StatusOK {
 		err = reportErr(rep)
 	}

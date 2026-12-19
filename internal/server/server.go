@@ -77,7 +77,15 @@ var errReadOnly = errors.New("mcpd is in read-only mode (setting read_only): thi
 
 // tool registers a handler whose result is returned as JSON text. Every
 // call is isolated: a panic becomes an error, not a dead server.
+// toolNames records the tools registered on each server: registering a
+// name twice silently replaces the first tool, so it is a bug.
+var toolNames sync.Map // *mcp.Server -> *sync.Map of names
+
 func tool[In any](s *mcp.Server, name, desc string, k kind, fn func(context.Context, *mcp.CallToolRequest, In) (any, error)) {
+	names, _ := toolNames.LoadOrStore(s, &sync.Map{})
+	if _, dup := names.(*sync.Map).LoadOrStore(name, true); dup {
+		panic("mcpd: tool " + name + " registered twice")
+	}
 	ann := &mcp.ToolAnnotations{ReadOnlyHint: k == readOnly, IdempotentHint: k == readOnly, OpenWorldHint: bptr(false)}
 	if k != readOnly {
 		ann.DestructiveHint = bptr(k == destructive)
@@ -211,9 +219,10 @@ type graphIn struct {
 }
 
 type importIn struct {
-	Plan string `json:"plan" jsonschema:"plan name"`
-	Name string `json:"name" jsonschema:"resource name declared in the plan"`
-	ID   string `json:"id" jsonschema:"provider-specific id of the existing object"`
+	Plan      string         `json:"plan" jsonschema:"plan name"`
+	Name      string         `json:"name" jsonschema:"resource name declared in the plan (MODULE/NAME inside a module)"`
+	ID        string         `json:"id" jsonschema:"provider-specific id of the existing object"`
+	Variables map[string]any `json:"variables,omitempty" jsonschema:"plan inputs, as for plan_run"`
 }
 
 type pluginListIn struct {
@@ -432,9 +441,9 @@ func (h *handlers) register(s *mcp.Server) {
 			}
 			return a.Runs.Run(ctx, in.Name, o, queue)
 		})
-	tool(s, "resource_import", "Adopt an existing object into a plan, so the next apply manages it instead of creating a new one. The resource must be declared in the plan.", write,
+	tool(s, "plan_import", "Adopt an existing object as a resource already declared in a saved plan (MODULE/NAME inside a module), so the next apply manages it instead of creating a new one. To manage one object on its own, use resource_import.", write,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in importIn) (any, error) {
-			return a.Engine.Import(ctx, in.Plan, in.Name, in.ID)
+			return a.Engine.Import(ctx, in.Plan, in.Name, in.ID, in.Variables)
 		})
 
 	// --- runs ---
