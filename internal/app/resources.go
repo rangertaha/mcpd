@@ -473,10 +473,9 @@ func (a *App) ResourceChange(ctx context.Context, verb string, r ResourceRequest
 			return rep, nil
 		}
 		if rep == nil || !rep.Changed {
-			// Nothing was changed: the old spec goes back (if this run
-			// saved the new one and nobody changed it since), and a new
-			// resource's placeholder goes away.
-			_ = a.Store.SwapSpec(context.WithoutCancel(ctx), name, p.Spec, old.Spec)
+			// Nothing was changed. The engine put the old spec back if
+			// this run saved the new one; a new resource's empty
+			// placeholder goes away.
 			_ = cancel(ctx)
 		}
 		if errors.Is(err, store.ErrPlanChanged) || errors.Is(err, store.ErrPlanLocked) {

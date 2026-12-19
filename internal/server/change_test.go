@@ -116,3 +116,35 @@ func TestFailedCreateKeepsSpec(t *testing.T) {
 		t.Fatalf("partial object not tracked: %v %+v", err, r)
 	}
 }
+
+// A commit that loses the race to an identical change made meanwhile
+// leaves that change's spec alone.
+func TestLostCommitKeepsOthersSpec(t *testing.T) {
+	c, a := start(t)
+	ctx := context.Background()
+	c.ok("plugin_install", map[string]any{"source": testProvider})
+	f := filepath.Join(t.TempDir(), "f")
+	req := app.ResourceRequest{Provider: "mcpdtest", Type: "mcpdtest_file", Name: "f", Attrs: map[string]any{"filename": f, "content": "hi"}}
+	name := app.ResourcePlanName("mcpdtest", "mcpdtest_file", "f")
+	waiting, err := a.ResourceChange(ctx, catalog.VerbCreate, req) // at the prompt
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := a.ResourceChange(ctx, catalog.VerbCreate, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := waiting.Commit(ctx); err == nil {
+		t.Fatal("stale commit reported ok")
+	}
+	p, err := a.Store.GetPlan(ctx, name)
+	if err != nil || p.Spec == "{}" {
+		t.Fatalf("stale commit reverted the other change's spec: %v %q", err, p.Spec)
+	}
+	if _, err := a.Store.GetResource(ctx, name, "resource.f"); err != nil {
+		t.Fatalf("resource lost: %v", err)
+	}
+}

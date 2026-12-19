@@ -419,6 +419,16 @@ func TestSwapFromAndChanged(t *testing.T) {
 	if rep, _ := e.Execute(ctx, "s", Options{Action: ActionApply}); rep.Changed {
 		t.Fatal("no-op apply reported a change")
 	}
+	// A swapped run that fails having changed nothing puts the old spec
+	// back itself, under the lock.
+	next := strings.Replace(spec, `"content": "a"`, `"content": "b"`, 1)
+	rep, _ = e.Execute(ctx, "s", Options{Action: ActionApply, Spec: []byte(next), SwapFrom: &spec, Expect: map[string]string{"resource.f": store.ActionDelete}})
+	if rep.Status == StatusOK || rep.Changed {
+		t.Fatalf("refused run: %+v", rep)
+	}
+	if p, _ := st.GetPlan(ctx, "s"); p.Spec != spec {
+		t.Fatalf("failed swapped run kept its spec: %s", p.Spec)
+	}
 }
 
 // A destroy with a preview deletes only what the preview listed.

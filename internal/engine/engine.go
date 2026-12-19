@@ -73,7 +73,8 @@ type Options struct {
 	// SwapFrom, with Spec, saves Spec as the plan's spec once the run
 	// holds the plan's lock, if the stored spec is still SwapFrom; the
 	// run fails, changing nothing, if not. A previewed change is saved
-	// and applied as one step.
+	// and applied as one step: if the run fails having changed nothing,
+	// SwapFrom goes back, still under the lock.
 	SwapFrom *string
 	// Expect, if set, is the action previewed for each node (address ->
 	// action). An apply refuses to act on a node whose planned action
@@ -183,6 +184,15 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		} else if cur.Spec != p.Spec {
 			startErr = fmt.Errorf("%w: plan %s changed while the run was starting; run it again", store.ErrPlanChanged, name)
 		}
+	}
+	if startErr == nil && o.SwapFrom != nil {
+		// Runs before the unlock (deferred later): nobody sees the new
+		// spec of a change that did not happen.
+		defer func() {
+			if rep.Status != StatusOK && !rep.Changed {
+				_ = e.Store.SwapSpecLocked(context.WithoutCancel(ctx), name, run, string(o.Spec), *o.SwapFrom)
+			}
+		}()
 	}
 	if startErr != nil {
 		rep.Status, rep.Errors = StatusFailed, []string{startErr.Error()}
