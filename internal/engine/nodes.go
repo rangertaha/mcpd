@@ -323,6 +323,21 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 	if nr.Action == store.ActionReplace && protected {
 		return errProtected(nr.Address, "replace")
 	}
+	if r.action == ActionPlan && nr.Action == store.ActionReplace && !prior.IsNull() {
+		// Show the new object as apply will create it: planned from
+		// nothing, not against the object it replaces, so values the
+		// provider keeps from state (an id under UseStateForUnknown) show
+		// as unknown and the nodes that use them are planned to change.
+		cp, err := prov.Plan(ctx, n.Type, cty.NullVal(b.ImpliedType()), cfg, nil)
+		nr.Diagnostics = joinLines(nr.Diagnostics, cp.Diagnostics.String())
+		if err != nil {
+			return err
+		}
+		pr.Planned = cp.Planned
+		r.mu.Lock()
+		r.planned[nr.Address] = [2]cty.Value{prior, cp.Planned}
+		r.mu.Unlock()
+	}
 	if err := r.expected(nr.Address, nr.Action); err != nil {
 		return err
 	}

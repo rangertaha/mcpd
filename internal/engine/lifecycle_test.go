@@ -553,3 +553,41 @@ func TestDataDependsOnDeferred(t *testing.T) {
 		}
 	}
 }
+
+// A replacement is previewed as apply creates it: the id the provider
+// keeps from state (UseStateForUnknown) is unknown, so a node using it is
+// planned to change and an apply held to the preview does not stop
+// halfway.
+func TestReplacePreviewMatchesApply(t *testing.T) {
+	e, st, _ := setup(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	spec := func(name string) string {
+		return fmt.Sprintf(`{"resources": {
+		  "a": {"type": "mcpdtest_file", "config": {"filename": %q, "content": "x"}},
+		  "b": {"type": "mcpdtest_file", "config": {"filename": %q, "content": "${resource.a.id}"}}}}`,
+			filepath.Join(dir, name), filepath.Join(dir, "b"))
+	}
+	put(t, st, "x", spec("a1"))
+	if rep, err := e.Execute(ctx, "x", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("apply: %v %+v", err, rep)
+	}
+	put(t, st, "x", spec("a2"))
+	rep, err := e.Execute(ctx, "x", Options{Action: ActionPlan})
+	if err != nil || rep.Status != StatusOK {
+		t.Fatalf("plan: %v %+v", err, rep)
+	}
+	expect := map[string]string{}
+	for _, n := range rep.Nodes {
+		expect[n.Address] = n.Action
+	}
+	if expect["resource.a"] != store.ActionReplace || expect["resource.b"] != store.ActionUpdate {
+		t.Fatalf("preview: %v", expect)
+	}
+	if rep, err := e.Execute(ctx, "x", Options{Action: ActionApply, Expect: expect}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("apply held to the preview: %v %+v", err, rep)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "b")); string(b) != filepath.Join(dir, "a2") {
+		t.Fatalf("b has %q", b)
+	}
+}
