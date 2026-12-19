@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,6 +40,8 @@ type poolEntry struct {
 	err      error
 	users    int
 	lastUsed time.Time
+	name     string // the plugin ref it runs (NAME or NAME@VERSION)
+	stale    bool   // forgotten: stop when the last user releases it
 }
 
 // NewPool returns a pool. Providers unused for idle are stopped; zero
@@ -70,7 +73,7 @@ func poolKey(plugin string, cfg cty.Value, cfgType cty.Type) string {
 func (p *Pool) Acquire(ctx context.Context, plugin string, config func(*tfplugin.ProviderSchema) (cty.Value, error)) (tfplugin.Interface, store.Plugin, func(), error) {
 	// The config depends on the schema, which needs a started provider;
 	// a schema-only entry under the plugin name provides it.
-	schemaProv, sp, releaseSchema, err := p.get(ctx, "schema:"+plugin, func(ctx context.Context) (tfplugin.Interface, store.Plugin, error) {
+	schemaProv, sp, releaseSchema, err := p.get(ctx, plugin, "schema:"+plugin, func(ctx context.Context) (tfplugin.Interface, store.Plugin, error) {
 		return p.start(ctx, plugin)
 	})
 	if err != nil {
@@ -87,7 +90,7 @@ func (p *Pool) Acquire(ctx context.Context, plugin string, config func(*tfplugin
 	}
 	key := poolKey(plugin, cfg, schemaProv.Schema().Provider.Block.ImpliedType())
 	releaseSchema()
-	prov, pl, release, err := p.get(ctx, key, func(ctx context.Context) (tfplugin.Interface, store.Plugin, error) {
+	prov, pl, release, err := p.get(ctx, plugin, key, func(ctx context.Context) (tfplugin.Interface, store.Plugin, error) {
 		prov, pl, err := p.start(ctx, plugin)
 		if err != nil {
 			return nil, pl, err
@@ -104,16 +107,23 @@ func (p *Pool) Acquire(ctx context.Context, plugin string, config func(*tfplugin
 	return prov, pl, release, err
 }
 
-func (p *Pool) get(ctx context.Context, key string, create func(context.Context) (tfplugin.Interface, store.Plugin, error)) (tfplugin.Interface, store.Plugin, func(), error) {
+func (p *Pool) get(ctx context.Context, plugin, key string, create func(context.Context) (tfplugin.Interface, store.Plugin, error)) (tfplugin.Interface, store.Plugin, func(), error) {
 	p.mu.Lock()
 	e, ok := p.entries[key]
 	if !ok {
-		e = &poolEntry{ready: make(chan struct{})}
+		e = &poolEntry{ready: make(chan struct{}), name: plugin}
 		p.entries[key] = e
 		go func() {
 			// Started outside the caller's context: the process outlives it.
-			e.prov, e.plugin, e.err = create(context.WithoutCancel(ctx))
+			prov, pl, err := create(context.WithoutCancel(ctx))
+			p.mu.Lock()
+			e.prov, e.plugin, e.err = prov, pl, err
 			close(e.ready)
+			orphan := e.stale && e.users == 0 && prov != nil
+			p.mu.Unlock()
+			if orphan {
+				prov.Close() // forgotten while starting, and no one waited
+			}
 		}()
 	}
 	e.users++
@@ -140,9 +150,20 @@ func (p *Pool) get(ctx context.Context, key string, create func(context.Context)
 
 func (p *Pool) release(_ string, e *poolEntry) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	e.users--
 	e.lastUsed = time.Now()
+	var dead tfplugin.Interface
+	select {
+	case <-e.ready:
+		if e.stale && e.users == 0 {
+			dead, e.prov = e.prov, nil
+		}
+	default:
+	}
+	p.mu.Unlock()
+	if dead != nil {
+		dead.Close()
+	}
 }
 
 func (p *Pool) reap() {
@@ -181,10 +202,31 @@ func (p *Pool) Evict(idle time.Duration) {
 	}
 }
 
-// Forget stops every idle provider of plugin, for example after it is
-// upgraded or reconfigured. Providers in use stop when released and evicted.
+// Forget drops every provider of plugin (any version), for example after
+// it is upgraded or reconfigured: the next use starts a new one. Idle ones
+// stop now; ones in use stop when their last user releases them.
 func (p *Pool) Forget(plugin string) {
-	p.Evict(0)
+	p.mu.Lock()
+	var dead []tfplugin.Interface
+	for k, e := range p.entries {
+		if e.name != plugin && !strings.HasPrefix(e.name, plugin+"@") {
+			continue
+		}
+		delete(p.entries, k)
+		e.stale = true
+		select {
+		case <-e.ready:
+			if e.users == 0 && e.prov != nil {
+				dead = append(dead, e.prov)
+				e.prov = nil
+			}
+		default: // still starting: stopped when it is ready, if unused
+		}
+	}
+	p.mu.Unlock()
+	for _, d := range dead {
+		d.Close()
+	}
 }
 
 // ForgetAll stops every idle provider.
