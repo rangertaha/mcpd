@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"github.com/rangertaha/mcpd/internal/k8scon/k8stest"
 	"github.com/rangertaha/mcpd/internal/wincon/wintest"
-	"net"
 	"io"
+	"net"
 	"os"
 	"regexp"
 	"strings"
@@ -243,5 +243,19 @@ func TestConnectWindowsShellSIGTERM(t *testing.T) {
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("SIGTERM did not end the shell")
+	}
+}
+
+// A bare host name that exists but cannot be used gives the reason, not
+// "no host named".
+func TestConnectUnusableHostReason(t *testing.T) {
+	e := newEnv(t)
+	rdp := wintest.NewRDP(t)
+	e.ok("s3cret\n", "s", "set", "rdp/admin_pw")
+	e.ok("", "p", "rdp", "host", "create", "--ref", "win", "--host", "127.0.0.1", "--port", fmt.Sprint(rdp.Port()),
+		"--user", "admin", "--password-secret", "admin_pw", "--no-winrm")
+	_, errs, code := e.run("", "c", "win", "-c", "dir")
+	if code == 0 || strings.Contains(errs, "no host named") || !strings.Contains(errs, "WinRM") {
+		t.Fatalf("exit %d: %s", code, errs)
 	}
 }

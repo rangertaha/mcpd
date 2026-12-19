@@ -359,6 +359,22 @@ func (a *App) FindHost(ctx context.Context, ref string) (Host, error) {
 	}
 	switch len(found) {
 	case 0:
+		// A host that exists but cannot be used (WinRM off, not applied
+		// yet) is not listed: give its reason, not "no host".
+		for _, typ := range []string{SSHHost, RDPHost, K8sCluster} {
+			rs, err := a.Store.ResourcesOfType(ctx, typ)
+			if err != nil {
+				return Host{}, err
+			}
+			for _, r := range rs {
+				if strings.TrimPrefix(r.Address, "resource.") != ref {
+					continue
+				}
+				if _, err := hostFrom(r); err != nil {
+					return Host{}, err // names the host and the reason
+				}
+			}
+		}
 		return Host{}, fmt.Errorf("no host named %q (see: mcpd connect list)", ref)
 	case 1:
 		return found[0], nil
