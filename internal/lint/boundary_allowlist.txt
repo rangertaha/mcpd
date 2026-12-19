@@ -74,13 +74,8 @@ internal/server/prompts.go (*store.Store).GetPlan 1
 internal/server/prompts.go (*store.Store).SearchPlans 1
 internal/server/prompts.go engine.Parse 2
 internal/server/providers.go (*store.Store).GetResource 1
-internal/server/server.go (*engine.Engine).CheckUsers 2
 internal/server/server.go (*engine.Engine).Import 1
 internal/server/server.go (*engine.Engine).ModuleUsers 1
-internal/server/server.go (*engine.Engine).Prepare 1
-internal/server/server.go (*engine.Engine).PrepareAs 1
-internal/server/server.go (*engine.Graph).Order 1
-internal/server/server.go (*engine.Spec).Graph 1
 internal/server/server.go (*engine.Spec).Signature 2
 internal/server/server.go (*runs.Manager).Cancel 1
 internal/server/server.go (*runs.Manager).Get 1
@@ -94,14 +89,13 @@ internal/server/server.go (*runtime.ToolResult).Limit 1
 internal/server/server.go (*runtime.Vault).Delete 1
 internal/server/server.go (*runtime.Vault).List 1
 internal/server/server.go (*runtime.Vault).SetBy 1
-internal/server/server.go (*store.Store).CreatePlan 2
 internal/server/server.go (*store.Store).DeleteEntry 1
 internal/server/server.go (*store.Store).DeleteUnmanagedPlan 1
 internal/server/server.go (*store.Store).Edges 1
 internal/server/server.go (*store.Store).EntryHistory 1
 internal/server/server.go (*store.Store).FindRuns 1
 internal/server/server.go (*store.Store).GetEntry 1
-internal/server/server.go (*store.Store).GetPlan 4
+internal/server/server.go (*store.Store).GetPlan 1
 internal/server/server.go (*store.Store).GetPlugin 2
 internal/server/server.go (*store.Store).GetResource 1
 internal/server/server.go (*store.Store).GetRun 1
@@ -116,7 +110,6 @@ internal/server/server.go (*store.Store).PutPlugin 1
 internal/server/server.go (*store.Store).Runs 1
 internal/server/server.go (*store.Store).SealedSecret 1
 internal/server/server.go (*store.Store).SearchPlans 1
-internal/server/server.go (*store.Store).UpdatePlanIf 2
 internal/server/server.go (*store.Store).Views 2
 internal/server/server.go (*store.Store).Walk 1
 internal/server/server.go (installer.Source).GuessName 1
