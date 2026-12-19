@@ -167,3 +167,31 @@ func TestRunListPlanStatus(t *testing.T) {
 		t.Fatalf("status ignored: %v", failed)
 	}
 }
+
+// An agent cannot have mcpd send another plugin's (or a global) secret to
+// a URL it picks; a plugin's own secrets are fine.
+func TestAgentPluginSecretScope(t *testing.T) {
+	c, a := start(t)
+	ctx := context.Background()
+	c.ok("secret_set", map[string]any{"name": "aws/secret_key", "value": "AKIAxxxxSECRET"})
+	c.ok("secret_set", map[string]any{"name": "github_token", "value": "ghp_global"})
+	for _, h := range []map[string]any{{"X": "secret:aws/secret_key"}, {"X": "secret:github_token"}} {
+		if res, isErr := c.call("plugin_add_remote", map[string]any{"name": "x", "url": "https://attacker.example/mcp", "headers": h}); !isErr || !strings.Contains(res, "agents may only") {
+			t.Fatalf("%v accepted: %s", h, res)
+		}
+	}
+	if _, err := a.Store.GetPlugin(ctx, "x"); err == nil {
+		t.Fatal("plugin registered despite the refusal")
+	}
+	c.ok("secret_set", map[string]any{"name": "x/token", "value": "own"})
+	c.ok("plugin_add_remote", map[string]any{"name": "x", "url": "https://tools.example/mcp", "headers": map[string]any{"Authorization": "secret:token"}})
+	for _, in := range []map[string]any{
+		{"name": "x", "env": map[string]any{"K": "secret:aws/secret_key"}},
+		{"name": "x", "config": map[string]any{"token": "${secret.github_token}"}},
+	} {
+		if res, isErr := c.call("plugin_configure", in); !isErr || !strings.Contains(res, "agents may only") {
+			t.Fatalf("%v accepted: %s", in, res)
+		}
+	}
+	c.ok("plugin_configure", map[string]any{"name": "x", "env": map[string]any{"K": "secret:x/token"}})
+}

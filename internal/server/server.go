@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -619,18 +620,24 @@ func (h *handlers) register(s *mcp.Server) {
 			}
 			return pluginSummary(p), nil
 		})
-	tool(s, "plugin_add_remote", "Register a remote MCP server by URL (Streamable HTTP or SSE). Header values may be secret:NAME.", write,
+	tool(s, "plugin_add_remote", "Register a remote MCP server by URL (Streamable HTTP or SSE). Header values may be secret:NAME, naming a secret stored for this plugin (NAME/...).", write,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in pluginRemoteIn) (any, error) {
+			if err := h.ownSecretsOnly(ctx, in.Name, in.Headers, nil); err != nil {
+				return nil, err
+			}
 			p, err := a.AddRemote(ctx, in.Name, in.URL, in.Transport, in.Headers)
 			if err != nil {
 				return nil, err
 			}
 			return pluginSummary(p), nil
 		})
-	tool(s, "plugin_configure", "Change a plugin's stored provider config, env (secret:NAME values allowed), args or enabled flag.", destructive,
+	tool(s, "plugin_configure", "Change a plugin's stored provider config, env (secret:NAME values allowed, naming secrets stored for this plugin), args or enabled flag.", destructive,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in pluginConfigureIn) (any, error) {
 			p, err := a.Store.GetPlugin(ctx, in.Name)
 			if err != nil {
+				return nil, err
+			}
+			if err := h.ownSecretsOnly(ctx, in.Name, in.Env, in.Config); err != nil {
 				return nil, err
 			}
 			if in.Config != nil {
@@ -831,6 +838,54 @@ func schemaPage(provider any, resources, data []string, in schemaIn) (any, error
 		out["note"] = fmt.Sprintf("%d of %d types shown: narrow with query, or pass next_cursor for more", end-min(start, end), total)
 	}
 	return out, nil
+}
+
+// secretRefRE finds ${secret.NAME} references in config values.
+var secretRefRE = regexp.MustCompile(`\$\{\s*secret\.([^}\s]+)\s*\}`)
+
+// ownSecretsOnly refuses secret references an agent sets on a plugin
+// unless they name a secret stored for that plugin. Otherwise an agent
+// could point a plugin at a URL of its choice and have mcpd send it any
+// stored secret (another plugin's key, the GitHub token) without ever
+// reading it. People link other secrets at the CLI.
+func (h *handlers) ownSecretsOnly(ctx context.Context, plugin string, env map[string]string, config map[string]any) error {
+	var names []string
+	for _, v := range env {
+		if ref, ok := strings.CutPrefix(v, runtime.SecretPrefix); ok {
+			names = append(names, ref)
+		}
+	}
+	var walk func(any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case string:
+			for _, m := range secretRefRE.FindAllStringSubmatch(x, -1) {
+				names = append(names, m[1])
+			}
+		case map[string]any:
+			for _, e := range x {
+				walk(e)
+			}
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		}
+	}
+	walk(config)
+	for _, ref := range names {
+		scope, name, err := runtime.SplitName(ref)
+		if err != nil {
+			return err
+		}
+		if scope != "" && scope != plugin {
+			return fmt.Errorf("secret %s belongs to %s: agents may only give plugin %s its own secrets (store one as %s/NAME), or a person can link it with mcpd plugin configure", ref, scope, plugin, plugin)
+		}
+		if _, err := h.a.Store.SealedSecret(ctx, plugin, name); err != nil {
+			return fmt.Errorf("no secret %s/%s: agents may only give plugin %s secrets stored for it (secret_set %s/%s first), or a person can link another with mcpd plugin configure", plugin, name, plugin, plugin, name)
+		}
+	}
+	return nil
 }
 
 // keepDesc is the description to save: the one given, or the plan's own.
