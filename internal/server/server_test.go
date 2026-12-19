@@ -200,3 +200,60 @@ func TestAgentWorkflow(t *testing.T) {
 		t.Fatalf("secret-bearing plugin removed by an agent: %s", res)
 	}
 }
+
+// On an empty store every read-only tool that answers returns lists as
+// [] rather than null, at the top and as values of its result.
+func TestEmptyListsNotNull(t *testing.T) {
+	c, _ := start(t)
+	res, err := c.cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := 0
+	for _, tl := range res.Tools {
+		if tl.Annotations == nil || !tl.Annotations.ReadOnlyHint {
+			continue
+		}
+		text, isErr := c.call(tl.Name, map[string]any{})
+		if isErr { // needs arguments
+			continue
+		}
+		called++
+		var v any
+		if err := json.Unmarshal([]byte(text), &v); err != nil {
+			t.Errorf("%s: invalid JSON %q", tl.Name, text)
+			continue
+		}
+		if v == nil {
+			t.Errorf("%s: null result", tl.Name)
+		}
+		if m, ok := v.(map[string]any); ok {
+			for k, e := range m {
+				if e == nil && strings.HasSuffix(k, "s") {
+					t.Errorf("%s: %s is null", tl.Name, k)
+				}
+			}
+		}
+	}
+	if called < 5 {
+		t.Fatalf("only %d read-only tools answered without arguments", called)
+	}
+	if out := c.ok("connection_list", map[string]any{}); fmt.Sprint(out["hosts"]) != "[]" || out["hosts"] == nil {
+		t.Errorf("connection_list hosts: %v", out["hosts"])
+	}
+}
+
+// emptyLists leaves non-list values alone and keeps a named map type.
+func TestEmptyListsHelper(t *testing.T) {
+	type named map[string]any
+	var nilStrings []string
+	if b, _ := json.Marshal(emptyLists(nilStrings)); string(b) != "[]" {
+		t.Errorf("nil slice: %s", b)
+	}
+	if b, _ := json.Marshal(emptyLists(map[string]any{"a": nilStrings, "n": nil, "s": "x"})); string(b) != `{"a":[],"n":null,"s":"x"}` {
+		t.Errorf("map: %s", b)
+	}
+	if b, _ := json.Marshal(emptyLists(named{"a": 1})); string(b) != `{"a":1}` {
+		t.Errorf("named: %s", b)
+	}
+}

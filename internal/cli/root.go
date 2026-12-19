@@ -140,6 +140,9 @@ func groupAction(ctx context.Context, cmd *cli.Command) error {
 	}
 	target := cmd
 	for _, a := range args[1:] {
+		if a == "help" { // mcpd help help: help itself has no page; show this one
+			continue
+		}
 		next := target.Command(a)
 		if next == nil {
 			return fmt.Errorf("unknown command %q (see %s --help)", a, target.FullName())

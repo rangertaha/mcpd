@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -123,7 +124,7 @@ func tool[In any](s *mcp.Server, name, desc string, k kind, fn func(context.Cont
 			status = "error"
 			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}, nil, nil
 		}
-		b, err := json.Marshal(out)
+		b, err := json.Marshal(emptyLists(out))
 		if err != nil {
 			status = "error"
 			return nil, nil, err
@@ -1075,4 +1076,20 @@ func pluginSummary(p store.Plugin) map[string]any {
 	}
 	return map[string]any{"name": p.Name, "kind": p.Kind, "source": src, "version": p.Version, "url": url,
 		"transport": p.Transport, "enabled": p.Enabled, "env_keys": env, "has_config": len(p.Config) > 0, "updated_at": p.UpdatedAt}
+}
+
+// emptyLists turns a nil list, as a result or a value in a result map,
+// into an empty one, so agents get [] rather than null for no items.
+func emptyLists(v any) any {
+	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Slice && rv.IsNil() {
+		return reflect.MakeSlice(rv.Type(), 0, 0).Interface()
+	}
+	if m, ok := v.(map[string]any); ok {
+		for k, e := range m {
+			if ev := reflect.ValueOf(e); ev.Kind() == reflect.Slice && ev.IsNil() {
+				m[k] = reflect.MakeSlice(ev.Type(), 0, 0).Interface()
+			}
+		}
+	}
+	return v
 }
