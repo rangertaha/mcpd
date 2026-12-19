@@ -456,6 +456,22 @@ func TestInterruptedOnlyDeadRuns(t *testing.T) {
 	if err := s.Heartbeat(ctx, live); err != nil {
 		t.Fatal(err)
 	}
+	// A live local run with a stale heartbeat (suspended) is not reclaimed.
+	s.with(ctx).Model(&Run{}).Where("id = ?", live).Update("heartbeat_at", time.Now().Add(-time.Hour))
+	if n, _ := s.Interrupted(ctx); n != 0 {
+		t.Fatalf("suspended local run reclaimed")
+	}
+	// A reclaimed run learns it from its heartbeat, and finishing keeps
+	// the interrupted status.
+	if err := s.Heartbeat(ctx, stale); !errors.Is(err, ErrRunLost) {
+		t.Fatalf("heartbeat of a reclaimed run: %v", err)
+	}
+	if err := s.FinishRun(ctx, stale, "ok", "done", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := s.GetRun(ctx, stale); r.Status != "interrupted" {
+		t.Fatalf("finish overwrote interrupted: %s", r.Status)
+	}
 }
 
 // Changes outside runs (host operations) are pruned per object too.
@@ -493,8 +509,10 @@ func TestDeletePlaceholder(t *testing.T) {
 	for name, prep := range map[string]func(){
 		"locked": func() { s.LockPlan(ctx, "locked", 1) },
 		"filled": func() { s.UpdatePlan(ctx, Plan{Name: "filled", Spec: `{"resources":{}}`}) },
-		"used":   func() { s.PutResource(ctx, Resource{Plan: "used", Address: "resource.a", Plugin: "x", Type: "t", State: "{}"}) },
-		"free":   func() {},
+		"used": func() {
+			s.PutResource(ctx, Resource{Plan: "used", Address: "resource.a", Plugin: "x", Type: "t", State: "{}"})
+		},
+		"free": func() {},
 	} {
 		if err := s.CreatePlan(ctx, Plan{Name: name, Spec: "{}"}); err != nil {
 			t.Fatal(err)

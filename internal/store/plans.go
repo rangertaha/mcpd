@@ -286,9 +286,17 @@ func (s *Store) StartRun(ctx context.Context, plan, action string) (int64, error
 }
 
 // FinishRun records a run's outcome and the context it used.
+// A run already marked interrupted keeps that status, so the record shows
+// it lost its lock part way.
 func (s *Store) FinishRun(ctx context.Context, id int64, status, summary, log string, used JSON) error {
-	return affected(s.with(ctx).Model(&Run{}).Where("id = ?", id).Updates(map[string]any{
+	tx := s.with(ctx).Model(&Run{}).Where("id = ? AND status = ?", id, "running").Updates(map[string]any{
 		"status": status, "summary": summary, "log": log, "context": used, "finished_at": time.Now().UTC(),
+	})
+	if tx.Error != nil || tx.RowsAffected > 0 {
+		return tx.Error
+	}
+	return affected(s.with(ctx).Model(&Run{}).Where("id = ?", id).Updates(map[string]any{
+		"summary": summary, "log": log, "context": used, "finished_at": time.Now().UTC(),
 	}), "run", "")
 }
 
@@ -299,9 +307,21 @@ var (
 	StaleAfter     = 2 * time.Minute
 )
 
-// Heartbeat records that a run is still going.
+// ErrRunLost reports that a run was marked interrupted (its lock given
+// up) while it was still going.
+var ErrRunLost = errors.New("run was marked interrupted and lost its plan lock")
+
+// Heartbeat records that a run is still going. ErrRunLost means it no
+// longer owns its plan and must stop.
 func (s *Store) Heartbeat(ctx context.Context, run int64) error {
-	return s.with(ctx).Model(&Run{}).Where("id = ? AND status = ?", run, "running").Update("heartbeat_at", time.Now().UTC()).Error
+	tx := s.with(ctx).Model(&Run{}).Where("id = ? AND status = ?", run, "running").Update("heartbeat_at", time.Now().UTC())
+	if tx.Error != nil {
+		return tx.Error
+	}
+	if tx.RowsAffected == 0 {
+		return ErrRunLost
+	}
+	return nil
 }
 
 // Interrupted marks runs whose process is gone as interrupted and
@@ -319,9 +339,11 @@ func (s *Store) Interrupted(ctx context.Context) (int64, error) {
 		}
 		var dead []int64
 		for _, r := range running {
+			// On this host the process tells: a suspended or stopped
+			// run is still alive. Elsewhere only the heartbeat can.
 			gone := r.HeartbeatAt.Before(cutoff)
-			if r.Host == host && r.PID > 0 && !alive(r.PID) {
-				gone = true
+			if r.Host == host && r.PID > 0 {
+				gone = !alive(r.PID)
 			}
 			if gone {
 				dead = append(dead, r.ID)

@@ -162,7 +162,8 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		return rep, err
 	}
 	defer e.Store.UnlockPlan(context.WithoutCancel(ctx), name, run)
-	defer e.keepAlive(ctx, run)()
+	ctx, stopKeepAlive := e.keepAlive(ctx, run)
+	defer stopKeepAlive()
 
 	par := o.Parallelism
 	if par <= 0 {
@@ -208,7 +209,7 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 	}
 	if ctx.Err() != nil {
 		rep.Status = StatusCancelled
-		rep.Errors = append(rep.Errors, "run cancelled: "+ctx.Err().Error())
+		rep.Errors = append(rep.Errors, "run cancelled: "+context.Cause(ctx).Error())
 	}
 	rep.Summary = summarize(o.Action, rep.Nodes)
 	rep.Millis = time.Since(start).Milliseconds()
@@ -649,7 +650,11 @@ func (e *Engine) TestProvider(ctx context.Context, plan, provider string) error 
 
 // keepAlive records heartbeats for a run until the returned func is
 // called, so a daemon starting meanwhile does not take it for dead.
-func (e *Engine) keepAlive(ctx context.Context, run int64) func() {
+// keepAlive sends heartbeats for run until stopped. If the run is found
+// to have lost its plan (marked interrupted), the returned context is
+// cancelled, so the run stops instead of applying without a lock.
+func (e *Engine) keepAlive(ctx context.Context, run int64) (context.Context, func()) {
+	ctx, cancel := context.WithCancelCause(ctx)
 	done := make(chan struct{})
 	go func() {
 		t := time.NewTicker(store.HeartbeatEvery)
@@ -659,11 +664,14 @@ func (e *Engine) keepAlive(ctx context.Context, run int64) func() {
 			case <-done:
 				return
 			case <-t.C:
-				_ = e.Store.Heartbeat(context.WithoutCancel(ctx), run)
+				if err := e.Store.Heartbeat(context.WithoutCancel(ctx), run); errors.Is(err, store.ErrRunLost) {
+					cancel(err)
+					return
+				}
 			}
 		}
 	}()
-	return func() { close(done) }
+	return ctx, func() { close(done); cancel(nil) }
 }
 
 // decl is the provider declaration recorded with objects made through

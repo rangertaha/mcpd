@@ -58,7 +58,8 @@ func (e *Engine) Import(ctx context.Context, plan, name, id string, given map[st
 		return nil, err
 	}
 	defer e.Store.UnlockPlan(context.WithoutCancel(ctx), plan, run)
-	defer e.keepAlive(ctx, run)()
+	ctx, stopKeepAlive := e.keepAlive(ctx, run)
+	defer stopKeepAlive()
 	start := time.Now()
 	r := &runState{e: e, spec: spec, graph: g, plan: plan, run: run, action: ActionImport, vars: vars, par: 1,
 		values: map[string]cty.Value{}, sens: map[string]map[string]bool{}, blocks: map[string]*tfplugin.Block{},
