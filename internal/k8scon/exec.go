@@ -156,7 +156,8 @@ func (c *capped) Write(p []byte) (int, error) {
 const maxOut = 1 << 20
 
 // Run runs a shell command line (sh -c) and collects its output.
-func (m *Manager) Run(ctx context.Context, t Target, ref PodRef, line string, stdin io.Reader, timeout time.Duration) (*ExecResult, error) {
+func (m *Manager) Run(ctx context.Context, t Target, ref PodRef, line string, stdin io.Reader, timeout time.Duration) (_ *ExecResult, err error) {
+	defer func(start time.Time) { m.observe("run", start, err) }(time.Now()) // connect and resolve included
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
@@ -172,19 +173,20 @@ func (m *Manager) Run(ctx context.Context, t Target, ref PodRef, line string, st
 	}
 	var out, errb capped
 	out.n, errb.n = maxOut, maxOut
-	start := time.Now()
 	code, err := c.exec(ctx, res, ExecRequest{Command: []string{"/bin/sh", "-c", line}, Stdin: stdin, Stdout: &out, Stderr: &errb})
-	m.observe("exec", start, err)
 	r := &ExecResult{Pod: res.pod.Namespace + "/" + res.pod.Name, Container: res.container, ExitCode: code,
 		Stdout: out.b.String(), Stderr: errb.b.String(), Truncated: out.cut || errb.cut}
 	return r, err
 }
 
 // ReadFile reads a file from a pod's container (up to limit bytes).
-func (m *Manager) ReadFile(ctx context.Context, t Target, ref PodRef, path string, limit int) ([]byte, error) {
+func (m *Manager) ReadFile(ctx context.Context, t Target, ref PodRef, path string, limit int) (_ []byte, err error) {
+	defer func(start time.Time) { m.observe("read_file", start, err) }(time.Now())
 	if limit <= 0 {
 		limit = 10 << 20
 	}
+	ctx, cancel := context.WithTimeout(ctx, fileTimeout(t))
+	defer cancel()
 	c, err := m.connect(ctx, t, false)
 	if err != nil {
 		return nil, err
@@ -193,10 +195,15 @@ func (m *Manager) ReadFile(ctx context.Context, t Target, ref PodRef, path strin
 	if err != nil {
 		return nil, err
 	}
+	// head stops after limit+1 bytes, so an endless or huge file (such
+	// as /dev/zero) ends there instead of streaming to the end.
 	out := &capped{n: limit + 1}
 	var errb capped
 	errb.n = 4096
-	code, err := c.exec(ctx, res, ExecRequest{Command: []string{"cat", "--", path}, Stdout: out, Stderr: &errb})
+	code, err := c.exec(ctx, res, ExecRequest{Command: []string{"head", "-c", strconv.Itoa(limit + 1), "--", path}, Stdout: out, Stderr: &errb})
+	if out.b.Len() > limit {
+		return nil, fmt.Errorf("%s is larger than %d bytes", path, limit)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +217,10 @@ func (m *Manager) ReadFile(ctx context.Context, t Target, ref PodRef, path strin
 }
 
 // WriteFile writes a file in a pod's container, replacing it in one step.
-func (m *Manager) WriteFile(ctx context.Context, t Target, ref PodRef, path string, data []byte, mode uint32) error {
+func (m *Manager) WriteFile(ctx context.Context, t Target, ref PodRef, path string, data []byte, mode uint32) (err error) {
+	defer func(start time.Time) { m.observe("write_file", start, err) }(time.Now())
+	ctx, cancel := context.WithTimeout(ctx, fileTimeout(t))
+	defer cancel()
 	c, err := m.connect(ctx, t, false)
 	if err != nil {
 		return err
@@ -462,3 +472,7 @@ func (f *Forwarder) Close() {
 func fallback(err error) bool {
 	return httpstream.IsUpgradeFailure(err) || httpstream.IsHTTPSProxyError(err)
 }
+
+// fileTimeout bounds a file transfer: the cluster timeout, but at least
+// two minutes, since files take longer than API calls.
+func fileTimeout(t Target) time.Duration { return max(t.timeout(), 2*time.Minute) }

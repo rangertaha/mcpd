@@ -355,15 +355,37 @@ func TestCacheKeyCoversTrust(t *testing.T) {
 	_ = tgt
 }
 
-// Failed calls are reported as failures.
+// Failed calls are reported as failed (the convention every connection
+// manager shares, so the app wires them to one metric), named k8s_*.
 func TestObserveFailures(t *testing.T) {
 	m := New(func(context.Context, string) (string, error) { return "tok", nil })
-	var got []bool
-	m.Observe = func(op string, _ time.Duration, ok bool) { got = append(got, ok) }
+	type obs struct {
+		op     string
+		failed bool
+	}
+	var got []obs
+	m.Observe = func(op string, _ time.Duration, failed bool) { got = append(got, obs{op, failed}) }
 	if _, err := m.Check(context.Background(), Target{Server: "https://127.0.0.1:1", TokenSecret: "t", Insecure: true, Timeout: time.Second}); err == nil {
 		t.Fatal("check of a closed port succeeded")
 	}
-	if len(got) == 0 || got[len(got)-1] {
-		t.Fatalf("observed %v", got)
+	if len(got) == 0 || !got[len(got)-1].failed || got[len(got)-1].op != "k8s_check" {
+		t.Fatalf("observed %+v", got)
+	}
+}
+
+// Reading an endless file stops at the limit instead of streaming forever.
+func TestReadFileEndless(t *testing.T) {
+	s, m, tgt := setup(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	info, err := m.Check(ctx, tgt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tgt.CertPin = info.CertPin
+	s.AddPod("web", "api-2", nil, true, corev1.Container{Name: "app"})
+	pod, _ := ParsePodRef("api-2", "", "")
+	if _, err := m.ReadFile(ctx, tgt, pod, "/dev/zero", 1000); err == nil || !strings.Contains(err.Error(), "larger") {
+		t.Fatalf("endless file: %v", err)
 	}
 }

@@ -35,8 +35,9 @@ type Manager struct {
 	secret SecretFunc
 	mu     sync.Mutex
 	conns  map[string]*cluster
-	// Observe, if set, is told how long each operation took.
-	Observe func(op string, d time.Duration, ok bool)
+	// Observe, if set, is told how long each operation took and whether
+	// it failed. Operations are named k8s_*.
+	Observe func(op string, d time.Duration, failed bool)
 	// Probe dials the API server to read its certificate; tests replace it.
 	Probe func(ctx context.Context, addr, serverName string) ([]*x509.Certificate, error)
 }
@@ -64,7 +65,7 @@ func New(secret SecretFunc) *Manager {
 
 func (m *Manager) observe(op string, start time.Time, err error) {
 	if m.Observe != nil {
-		m.Observe(op, time.Since(start), err == nil)
+		m.Observe("k8s_"+op, time.Since(start), err != nil)
 	}
 }
 
