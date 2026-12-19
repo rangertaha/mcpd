@@ -3,6 +3,8 @@ package connect
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -280,5 +282,35 @@ func TestShellLongLine(t *testing.T) {
 	r, err = m.ShellExec(ctx, sh.ID, "echo next", 10*time.Second, 0)
 	if err != nil || strings.TrimSpace(r.Stdout) != "next" {
 		t.Fatalf("shell after long line: %v %+v", err, r)
+	}
+}
+
+// A failed upload never removes what is already at the path.
+func TestUploadFailureKeepsTarget(t *testing.T) {
+	s := sshtest.Start(t)
+	m, tgt := pinned(t, s)
+	ctx := context.Background()
+	dir := t.TempDir()
+	target := filepath.Join(dir, "d")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Upload(ctx, tgt, target, []byte("x"), 0o600); err == nil {
+		t.Fatal("upload over a directory succeeded")
+	}
+	if st, err := os.Stat(target); err != nil || !st.IsDir() {
+		t.Fatalf("directory removed: %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*.mcpd-*")); len(left) != 0 {
+		t.Fatalf("temp files left: %v", left)
+	}
+	// Replacing a file still works.
+	f := filepath.Join(dir, "f")
+	os.WriteFile(f, []byte("old"), 0o600)
+	if _, err := m.Upload(ctx, tgt, f, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(f); string(b) != "new" {
+		t.Fatalf("content %q", b)
 	}
 }

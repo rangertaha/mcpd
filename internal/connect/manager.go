@@ -644,13 +644,9 @@ func (m *Manager) upload(ctx context.Context, t Target, path string, content []b
 		_ = sc.Remove(tmp)
 		return nil, err
 	}
-	if err := sc.PosixRename(tmp, path); err != nil {
-		// Servers without posix-rename@openssh.com: remove, then rename.
-		_ = sc.Remove(path)
-		if err2 := sc.Rename(tmp, path); err2 != nil {
-			_ = sc.Remove(tmp)
-			return nil, fmt.Errorf("rename to %s:%s: %w", t, path, err)
-		}
+	if err := replaceFile(sc, tmp, path); err != nil {
+		_ = sc.Remove(tmp)
+		return nil, fmt.Errorf("rename to %s:%s: %w", t, path, err)
 	}
 	return &FileInfo{Target: t.String(), Path: path, Size: int64(len(content)), Mode: fmt.Sprintf("%04o", mode.Perm()), SHA256: Sum(content)}, nil
 }
@@ -827,4 +823,24 @@ func nonce() string {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// replaceFile renames tmp over path. Without posix-rename@openssh.com, a
+// plain rename fails if path exists, so path is removed first; any other
+// failure leaves path as it was.
+func replaceFile(sc *sftp.Client, tmp, path string) error {
+	if _, ok := sc.HasExtension("posix-rename@openssh.com"); ok {
+		return sc.PosixRename(tmp, path)
+	}
+	err := sc.Rename(tmp, path)
+	if err == nil {
+		return nil
+	}
+	if st, serr := sc.Lstat(path); serr != nil || st.IsDir() {
+		return err // not there to replace, or a directory: keep it
+	}
+	if rerr := sc.Remove(path); rerr != nil {
+		return err
+	}
+	return sc.Rename(tmp, path)
 }
