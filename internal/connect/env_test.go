@@ -30,3 +30,30 @@ func TestCheckEnv(t *testing.T) {
 		t.Fatal("injected env name ran")
 	}
 }
+
+// A hung sftp subsystem fails file operations in bounded time, and a
+// dead one is replaced on the next operation.
+func TestSFTPHangAndRestart(t *testing.T) {
+	old := sftpStart
+	sftpStart = time.Second
+	defer func() { sftpStart = old }()
+	s := sshtest.Start(t)
+	m, tgt := pinned(t, s)
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	s.SFTPHang.Store(true)
+	start := time.Now()
+	if _, err := m.Upload(ctx, tgt, dir+"/a", []byte("x"), 0o600); err == nil || time.Since(start) > 10*time.Second {
+		t.Fatalf("hung sftp: %v after %s", err, time.Since(start))
+	}
+	s.SFTPHang.Store(false)
+	if _, err := m.Upload(ctx, tgt, dir+"/a", []byte("x"), 0o600); err != nil {
+		t.Fatalf("after the hang: %v", err)
+	}
+	s.KillSFTP()
+	time.Sleep(200 * time.Millisecond)
+	if _, err := m.Upload(ctx, tgt, dir+"/b", []byte("y"), 0o600); err != nil {
+		t.Fatalf("after sftp died: %v", err)
+	}
+}

@@ -32,6 +32,8 @@ type Server struct {
 	HostKey    ssh.PublicKey
 	Logins     atomic.Int32 // successful authentications
 	NoForward  atomic.Bool  // refuse port forwarding, as AllowTcpForwarding no
+	SFTPHang   atomic.Bool  // accept the sftp subsystem but never answer
+	sftpChans  []ssh.Channel
 	ln         net.Listener
 	mu         sync.Mutex
 	ptys       []PTY
@@ -227,6 +229,13 @@ func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request) {
 				return
 			}
 			r.Reply(true, nil)
+			if s.SFTPHang.Load() {
+				io.Copy(io.Discard, ch)
+				return
+			}
+			s.mu.Lock()
+			s.sftpChans = append(s.sftpChans, ch)
+			s.mu.Unlock()
 			srv, err := sftp.NewServer(ch)
 			if err != nil {
 				return
@@ -263,5 +272,16 @@ func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request) {
 	}
 	if cmd != nil && cmd.Process != nil {
 		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+}
+
+// KillSFTP ends every running sftp subsystem, as a crashed sftp-server.
+func (s *Server) KillSFTP() {
+	s.mu.Lock()
+	chans := s.sftpChans
+	s.sftpChans = nil
+	s.mu.Unlock()
+	for _, ch := range chans {
+		ch.Close()
 	}
 }

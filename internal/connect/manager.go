@@ -404,18 +404,59 @@ func (c *conn) close() {
 	}
 }
 
+// sftpStart bounds starting the SFTP subsystem: a host whose subsystem
+// hangs must not block every file operation on the connection.
+var sftpStart = 30 * time.Second
+
 func (c *conn) sftpClient() (*sftp.Client, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.sftp != nil {
 		return c.sftp, nil
 	}
-	s, err := sftp.NewClient(c.client)
+	sess, err := c.client.NewSession()
 	if err != nil {
 		return nil, fmt.Errorf("sftp on %s: %w", c.target, err)
 	}
-	c.sftp = s
-	return s, nil
+	w, err1 := sess.StdinPipe()
+	r, err2 := sess.StdoutPipe()
+	if err := errors.Join(err1, err2, sess.RequestSubsystem("sftp")); err != nil {
+		sess.Close()
+		return nil, fmt.Errorf("sftp on %s: %w", c.target, err)
+	}
+	type result struct {
+		s   *sftp.Client
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		s, err := sftp.NewClientPipe(r, w)
+		done <- result{s, err}
+	}()
+	var res result
+	select {
+	case res = <-done:
+	case <-time.After(sftpStart):
+		sess.Close() // ends NewClientPipe
+		return nil, fmt.Errorf("sftp on %s: the server did not start it within %s", c.target, sftpStart)
+	}
+	if res.err != nil {
+		sess.Close()
+		return nil, fmt.Errorf("sftp on %s: %w", c.target, res.err)
+	}
+	c.sftp = res.s
+	go func() {
+		// When the subsystem ends, forget the client, so the next file
+		// operation starts a new one instead of failing forever.
+		_ = res.s.Wait()
+		sess.Close()
+		c.mu.Lock()
+		if c.sftp == res.s {
+			c.sftp = nil
+		}
+		c.mu.Unlock()
+	}()
+	return res.s, nil
 }
 
 // HostKeys are the keys a host (and its bastion) presented.
