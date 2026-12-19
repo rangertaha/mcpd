@@ -36,6 +36,11 @@ func TestAgentKubernetes(t *testing.T) {
 		t.Fatalf("exec: %v", res)
 	}
 	// A namespace in the pod name; svc and deploy pick a ready pod (the fake has no service, so this fails clearly).
+	// max_output_bytes is honoured on pods, past the 1 MiB default.
+	big := c.ok("shell_exec", map[string]any{"host": ref, "pod": "api-0", "command": "head -c 1500000 /dev/zero | tr '\\0' a", "max_output_bytes": 2 << 20})
+	if s, _ := big["stdout"].(string); len(s) != 1500000 || big["truncated"] == true {
+		t.Fatalf("pod output cut at %d bytes", len(s))
+	}
 	if res := c.ok("shell_exec", map[string]any{"host": ref, "pod": "web/api-0", "command": "echo ok"}); res["stdout"] != "ok\n" {
 		t.Fatalf("ns/pod: %v", res)
 	}

@@ -159,8 +159,18 @@ const maxOut = 1 << 20
 // WinRM hosts.
 const MaxFile = 64 << 20
 
-// Run runs a shell command line (sh -c) and collects its output.
-func (m *Manager) Run(ctx context.Context, t Target, ref PodRef, line string, stdin io.Reader, timeout time.Duration) (_ *ExecResult, err error) {
+// Run runs a shell command line (sh -c) and collects its output, up to
+// 1 MiB of each stream.
+func (m *Manager) Run(ctx context.Context, t Target, ref PodRef, line string, stdin io.Reader, timeout time.Duration) (*ExecResult, error) {
+	return m.RunMax(ctx, t, ref, line, stdin, timeout, 0)
+}
+
+// MaxOutput is the most output of each stream a caller may ask for.
+const MaxOutput = 16 << 20
+
+// RunMax is Run keeping up to max bytes of each stream (0: 1 MiB; at
+// most MaxOutput).
+func (m *Manager) RunMax(ctx context.Context, t Target, ref PodRef, line string, stdin io.Reader, timeout time.Duration, max int) (_ *ExecResult, err error) {
 	defer func(start time.Time) { m.observe("run", t, start, err) }(time.Now()) // connect and resolve included
 	if timeout > 0 {
 		var cancel context.CancelFunc
@@ -175,8 +185,12 @@ func (m *Manager) Run(ctx context.Context, t Target, ref PodRef, line string, st
 	if err != nil {
 		return nil, err
 	}
+	if max <= 0 {
+		max = maxOut
+	}
+	max = min(max, MaxOutput)
 	var out, errb capped
-	out.n, errb.n = maxOut, maxOut
+	out.n, errb.n = max, max
 	code, err := c.exec(ctx, res, ExecRequest{Command: []string{"/bin/sh", "-c", line}, Stdin: stdin, Stdout: &out, Stderr: &errb})
 	r := &ExecResult{Pod: res.pod.Namespace + "/" + res.pod.Name, Container: res.container, ExitCode: code,
 		Stdout: out.b.String(), Stderr: errb.b.String(), Truncated: out.cut || errb.cut}

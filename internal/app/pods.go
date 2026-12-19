@@ -41,9 +41,9 @@ func (a *App) podExec(ctx context.Context, h Host, r HostExec) (*connect.ExecRes
 	start := time.Now()
 	var res *k8scon.ExecResult
 	if stdin != nil {
-		res, err = a.K8s.Run(ctx, h.k8s, ref, pre.String()+r.Command, stdin, r.Timeout)
+		res, err = a.K8s.RunMax(ctx, h.k8s, ref, pre.String()+r.Command, stdin, r.Timeout, r.MaxOutput)
 	} else {
-		res, err = a.K8s.Run(ctx, h.k8s, ref, pre.String()+r.Command, nil, r.Timeout)
+		res, err = a.K8s.RunMax(ctx, h.k8s, ref, pre.String()+r.Command, nil, r.Timeout, r.MaxOutput)
 	}
 	if res == nil {
 		return nil, err

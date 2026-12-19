@@ -228,7 +228,8 @@ func (a *App) Exec(ctx context.Context, h Host, r HostExec) (*connect.ExecResult
 		}
 		cmd = pre.String() + cmd
 	}
-	res, err := a.Win.Exec(ctx, h.win, wincon.ExecRequest{Command: cmd, Shell: r.Shell, Stdin: r.Stdin, Timeout: r.Timeout})
+	res, err := a.Win.Exec(ctx, h.win, wincon.ExecRequest{Command: cmd, Shell: r.Shell, Stdin: r.Stdin, Timeout: r.Timeout,
+		MaxOutput: min(r.MaxOutput, connect.MaxOutput)}) // 0: the default
 	if res == nil {
 		return nil, err
 	}

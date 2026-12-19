@@ -74,6 +74,11 @@ func TestAgentWindowsHosts(t *testing.T) {
 	if ex["exit_code"].(float64) != 4 || !strings.Contains(ex["stdout"].(string), "hi") || !strings.Contains(ex["stdout"].(string), filepath.Base(dir)) {
 		t.Fatalf("exec: %v", ex)
 	}
+	// max_output_bytes is honoured on Windows hosts, past the 1 MiB default.
+	big := c.ok("shell_exec", map[string]any{"host": "dc/win", "command": "[Console]::Out.Write('a' * 1500000)", "max_output_bytes": 2 << 20})
+	if s, _ := big["stdout"].(string); len(s) < 1500000 || big["truncated"] == true {
+		t.Fatalf("Windows output cut at %d bytes", len(s))
+	}
 	if _, isErr := c.call("shell_open", map[string]any{"host": "dc/win"}); !isErr {
 		t.Fatal("persistent shell on a Windows host")
 	}
