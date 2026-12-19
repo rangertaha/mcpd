@@ -17,6 +17,7 @@ import (
 
 	"github.com/rangertaha/mcpd/internal"
 	"github.com/rangertaha/mcpd/internal/app"
+	"github.com/rangertaha/mcpd/internal/connect"
 	"github.com/rangertaha/mcpd/internal/engine"
 	"github.com/rangertaha/mcpd/internal/metrics"
 	"github.com/rangertaha/mcpd/internal/runtime"
@@ -125,7 +126,13 @@ func tool[In any](s *mcp.Server, name, desc string, k kind, fn func(context.Cont
 			status = "error"
 			return nil, nil, err
 		}
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}, nil, nil
+		// A downstream tool's own error stays an error for the agent.
+		te, _ := out.(interface{ ToolError() bool })
+		isErr := te != nil && te.ToolError()
+		if isErr {
+			status = "error"
+		}
+		return &mcp.CallToolResult{IsError: isErr, Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}, nil, nil
 	})
 }
 
@@ -275,6 +282,7 @@ type serverCallIn struct {
 	Server    string         `json:"server"`
 	Tool      string         `json:"tool"`
 	Arguments map[string]any `json:"arguments,omitempty"`
+	MaxOutput int            `json:"max_output,omitempty" jsonschema:"bytes of output to return (default 1 MiB, at most 16 MiB); longer output is cut and marked truncated"`
 }
 
 type secretListIn struct {
@@ -687,6 +695,11 @@ func (h *handlers) register(s *mcp.Server) {
 			if err != nil {
 				return nil, err
 			}
+			n := in.MaxOutput
+			if n <= 0 {
+				n = connect.DefaultOutput
+			}
+			res.Limit(min(n, connect.MaxOutput))
 			return res, nil
 		})
 

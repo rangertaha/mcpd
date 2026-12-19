@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -23,6 +24,47 @@ type ToolResult struct {
 	Text       string `json:"text,omitempty"`
 	Structured any    `json:"structured,omitempty"`
 	IsError    bool   `json:"is_error,omitempty"`
+	// Truncated says the output was cut to the caller's limit.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// ToolError reports whether the tool itself reported an error.
+func (r *ToolResult) ToolError() bool { return r != nil && r.IsError }
+
+// Limit keeps at most n bytes of output. Text that only repeats the
+// structured result (as servers are asked to send it) is dropped; a
+// structured result over n is dropped in favour of the cut text.
+func (r *ToolResult) Limit(n int) {
+	if r.Structured != nil {
+		b, err := json.Marshal(r.Structured)
+		if err == nil && sameJSON(b, r.Text) {
+			r.Text = ""
+		}
+		if err != nil || len(b) > n {
+			if r.Text == "" {
+				r.Text = string(b)
+			}
+			r.Structured, r.Truncated = nil, true
+		}
+	}
+	if len(r.Text) > n {
+		cut := n
+		for cut > 0 && !utf8.RuneStart(r.Text[cut]) {
+			cut--
+		}
+		r.Text, r.Truncated = r.Text[:cut], true
+	}
+}
+
+// sameJSON reports whether text is a JSON encoding of the same value as b.
+func sameJSON(b []byte, text string) bool {
+	var x, y any
+	if json.Unmarshal(b, &x) != nil || json.Unmarshal([]byte(text), &y) != nil {
+		return false
+	}
+	bx, _ := json.Marshal(x)
+	by, _ := json.Marshal(y)
+	return string(bx) == string(by)
 }
 
 // Sessions keeps one MCP client session per managed server, opened on
@@ -349,7 +391,10 @@ func (s *Sessions) Tools(ctx context.Context, server string) (_ []*mcp.Tool, err
 	var out []*mcp.Tool
 	for t, err := range cs.Tools(ctx, nil) {
 		if err != nil {
-			if broken(err) {
+			// Only a closed connection is the session's fault: a server
+			// without tools answers "method not found", and the session
+			// may be serving another caller's long call.
+			if errors.Is(err, mcp.ErrConnectionClosed) {
 				s.drop(server, cs)
 			}
 			return nil, err
@@ -411,12 +456,6 @@ func (s *Sessions) drop(server string, cs *mcp.ClientSession) {
 	delete(s.sessions, server)
 	s.mu.Unlock()
 	cur.Close()
-}
-
-// broken reports whether err means the session itself is unusable, as
-// opposed to the caller giving up.
-func broken(err error) bool {
-	return err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
 }
 
 // Reset closes a server's session so the next call reconnects, for

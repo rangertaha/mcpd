@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -259,5 +260,35 @@ func TestSessionErrorsRedactURL(t *testing.T) {
 	}
 	if RedactURL("https://u:p@h/x?a=1") != "https://redacted@h/x?a=redacted" {
 		t.Fatal(RedactURL("https://u:p@h/x?a=1"))
+	}
+}
+
+// A server without tools answers tools/list with an error; that is no
+// reason to close the session another caller may be using.
+func TestSessionsToolsErrorKeepsSession(t *testing.T) {
+	v, st := vault(t)
+	ctx := context.Background()
+	srv := mcp.NewServer(&mcp.Implementation{Name: "docs"}, nil)
+	mcp.AddTool(srv, &mcp.Tool{Name: "t"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+		return &mcp.CallToolResult{}, nil, nil
+	})
+	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/list" {
+				return nil, errors.New("method not found")
+			}
+			return next(ctx, method, req)
+		}
+	})
+	hs := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
+	defer func() { hs.CloseClientConnections(); hs.Close() }()
+	st.PutPlugin(ctx, store.Plugin{Name: "docs", Kind: store.KindMCP, URL: hs.URL, Enabled: true})
+	s := NewSessions(v, st.GetPlugin)
+	defer s.Close()
+	if _, err := s.Tools(ctx, "docs"); err == nil {
+		t.Fatal("tools/list error not reported")
+	}
+	if len(s.Open()) != 1 {
+		t.Fatal("tools/list error closed the session")
 	}
 }
