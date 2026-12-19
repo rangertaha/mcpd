@@ -428,3 +428,19 @@ func TestRefreshHistoryBeforeAfter(t *testing.T) {
 		t.Fatalf("before %s after %s", read.Before, read.After)
 	}
 }
+
+// Output types are checked after apply.
+func TestOutputType(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	f := filepath.Join(t.TempDir(), "f")
+	put(t, st, "o", `{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "`+f+`", "content": "12"}}},
+	  "outputs": {"n": {"value": "${resource.f.content}", "type": "number"}, "bad": {"value": "${resource.f.id}", "type": "number"}}}`)
+	rep, err := e.Execute(ctx, "o", Options{Action: ActionApply})
+	if err != nil || rep.Status == StatusOK || !strings.Contains(strings.Join(rep.Errors, " "), "output bad") {
+		t.Fatalf("bad output type accepted: %v %+v", err, rep)
+	}
+	if n, ok := rep.Outputs["n"].(int64); !ok || n != 12 {
+		t.Fatalf("number output not converted: %#v", rep.Outputs["n"])
+	}
+}

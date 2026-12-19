@@ -646,6 +646,15 @@ func (r *runState) outputs(ctx context.Context) map[string]any {
 			continue
 		}
 		uv, pvm := v.UnmarkDeepWithPaths()
+		if o.Type != "" {
+			// Checked as an input is: converted to the declared type.
+			cv, err := (&Input{Type: o.Type}).Convert(uv)
+			if err != nil {
+				r.errorf("output %s: %v", name, err)
+				continue
+			}
+			uv = cv
+		}
 		if o.Sensitive || len(pvm) > 0 {
 			out[name] = tfplugin.Sensitive
 			continue
