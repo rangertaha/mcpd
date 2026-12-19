@@ -11,6 +11,7 @@ package k8scon
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -60,8 +61,13 @@ func (t Target) Validate() error {
 }
 
 // Key identifies a connection.
+// Key identifies a cached client. Every field is part of it, so a client
+// built with one trust setting (insecure, exec plugins, pin, CA) or
+// default namespace is never reused for a target with another.
 func (t Target) Key() string {
-	return strings.Join([]string{t.Kubeconfig, t.Context, t.Server, t.TokenSecret, t.ClientCertSecret, t.CertPin}, "\x00")
+	b, _ := json.Marshal(t)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:12])
 }
 
 func (t Target) String() string {

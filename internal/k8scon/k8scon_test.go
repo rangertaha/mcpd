@@ -310,3 +310,38 @@ func TestExecFallsBackToSPDY(t *testing.T) {
 		t.Fatalf("no SPDY fallback: %v", s.UpgradeLog())
 	}
 }
+
+// A cached client is never reused across different trust settings.
+func TestCacheKeyCoversTrust(t *testing.T) {
+	base := Target{Server: "https://k", TokenSecret: "t", CertPin: "sha256:aa"}
+	variants := []func(*Target){
+		func(t *Target) { t.Insecure = true },
+		func(t *Target) { t.AllowExecPlugin = true },
+		func(t *Target) { t.Namespace = "other" },
+		func(t *Target) { t.CACertSecret = "ca" },
+		func(t *Target) { t.ClientKeySecret = "k" },
+		func(t *Target) { t.CertPin = "" },
+		func(t *Target) { t.Timeout = time.Second },
+	}
+	for i, f := range variants {
+		v := base
+		f(&v)
+		if v.Key() == base.Key() {
+			t.Errorf("variant %d shares the cache key", i)
+		}
+	}
+	// The trust bypass itself: an insecure client must not serve a pinned target.
+	s, m, tgt := setup(t)
+	other := k8stest.Start(t, "tok")
+	ctx := context.Background()
+	ins := Target{Server: other.URL, TokenSecret: "tok", Insecure: true}
+	if _, err := m.Pods(ctx, ins, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	pinned := ins
+	pinned.Insecure, pinned.CertPin = false, Fingerprint(s.Cert().Raw)
+	if _, err := m.Pods(ctx, pinned, "", ""); err == nil || !strings.Contains(err.Error(), "is pinned") {
+		t.Fatalf("pinned target reused an insecure client: %v", err)
+	}
+	_ = tgt
+}
