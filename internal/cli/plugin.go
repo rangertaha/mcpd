@@ -92,7 +92,12 @@ Release checksums are verified; --insecure allows releases without them.`,
 				if err != nil {
 					return err
 				}
-				rows := [][]string{{"mcp", "terraform", "builtin", "-", "yes"}}
+				var rows [][]string
+				if kind == "" || kind == store.KindTerraform {
+					for _, n := range app.Builtins() {
+						rows = append(rows, []string{n, store.KindTerraform, "builtin", "-", "yes"})
+					}
+				}
 				for _, p := range ps {
 					src := p.Source
 					if p.URL != "" {
