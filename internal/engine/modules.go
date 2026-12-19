@@ -34,7 +34,7 @@ func expandAs(ctx context.Context, name string, s *Spec, load Loader) (*Spec, er
 	if name != "" {
 		stack = []string{name}
 	}
-	out, err := expand(ctx, s, load, stack)
+	out, err := expand(ctx, s, load, stack, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -46,11 +46,14 @@ func expandAs(ctx context.Context, name string, s *Spec, load Loader) (*Spec, er
 	return out, nil
 }
 
-func expand(ctx context.Context, s *Spec, load Loader, stack []string) (*Spec, error) {
+// expand inlines s's modules. stack holds the plans above s, for cycle
+// checks (it may start with s's own name); depth is how many module
+// levels s is below the plan being expanded, whatever the stack holds.
+func expand(ctx context.Context, s *Spec, load Loader, stack []string, depth int) (*Spec, error) {
 	if len(s.Modules) == 0 {
 		return s, nil
 	}
-	if len(stack) >= MaxModuleDepth {
+	if depth >= MaxModuleDepth {
 		return nil, fmt.Errorf("modules nested more than %d deep: %s", MaxModuleDepth, strings.Join(stack, " > "))
 	}
 	out := s.shallowCopy()
@@ -73,7 +76,7 @@ func expand(ctx context.Context, s *Spec, load Loader, stack []string) (*Spec, e
 		if err != nil {
 			return nil, fmt.Errorf("module %s: %w", name, err)
 		}
-		if child, err = expand(ctx, child, load, append(stack, m.Plan)); err != nil {
+		if child, err = expand(ctx, child, load, append(stack, m.Plan), depth+1); err != nil {
 			return nil, fmt.Errorf("module %s: %w", name, err)
 		}
 		// Inputs may use outputs of modules already expanded.

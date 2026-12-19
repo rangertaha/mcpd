@@ -142,7 +142,7 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		return nil, err
 	}
 	var fallback string
-	if expanded, err := Expand(ctx, spec, e.loader()); err == nil {
+	if expanded, err := e.expandPlan(ctx, name, spec); err == nil {
 		spec = expanded
 	} else if o.Action == ActionDestroy {
 		// Destroy needs only state (each object's provider declaration is
@@ -362,7 +362,14 @@ func (e *Engine) PrepareAs(ctx context.Context, name string, raw []byte) (*Spec,
 	if err != nil {
 		return nil, err
 	}
-	return expandAs(ctx, name, s, e.loaderWith(name, s))
+	return e.expandPlan(ctx, name, s)
+}
+
+// expandPlan expands spec as plan name: the one entry point that saves,
+// previews and runs all use, so they count depth, find cycles and read
+// modules the same way (name itself is read as spec).
+func (e *Engine) expandPlan(ctx context.Context, name string, spec *Spec) (*Spec, error) {
+	return expandAs(ctx, name, spec, e.loaderWith(name, spec))
 }
 
 // loaderWith is loader, with plan name read as s.

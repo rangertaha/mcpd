@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -415,5 +416,38 @@ func TestModuleSaveChecks(t *testing.T) {
 	res, isErr = c.call("plan_run", map[string]any{"name": "nevermade", "action": "apply", "if_version": 1, "spec": empty})
 	if !isErr || !strings.Contains(res, `plan "nevermade" does not exist (expected version 1)`) || !strings.Contains(res, "conflict") {
 		t.Fatalf("nevermade: %s", res)
+	}
+}
+
+// Saving and running count module depth the same way: a chain 16 deep
+// saves, re-saves, runs and lets its leaf change without force; 17 deep
+// is refused by save and run alike.
+func TestModuleDepthSameForSaveAndRun(t *testing.T) {
+	c, a := start(t)
+	ctx := context.Background()
+	link := func(i int) map[string]any {
+		return map[string]any{"modules": map[string]any{"m": map[string]any{"plan": fmt.Sprintf("l%d", i-1)}}}
+	}
+	c.ok("plan_create", map[string]any{"name": "l0", "spec": map[string]any{}})
+	for i := 1; i <= 16; i++ {
+		c.ok("plan_create", map[string]any{"name": fmt.Sprintf("l%d", i), "spec": link(i)})
+	}
+	c.ok("plan_run", map[string]any{"name": "l16", "action": "plan"})
+	c.ok("plan_update", map[string]any{"name": "l16", "spec": link(16)})
+	c.ok("plan_update", map[string]any{"name": "l0", "spec": map[string]any{"description": "leaf"}})
+
+	res, isErr := c.call("plan_create", map[string]any{"name": "l17", "spec": link(17)})
+	if !isErr || !strings.Contains(res, "nested more than 16 deep") {
+		t.Fatalf("17 deep saved: %s", res)
+	}
+	saveMsg := res[strings.Index(res, "modules nested"):]
+	// Saved behind the check's back, it fails to run with the same message.
+	b, _ := json.Marshal(link(17))
+	if err := a.Store.CreatePlan(ctx, store.Plan{Name: "l17", Spec: string(b)}); err != nil {
+		t.Fatal(err)
+	}
+	res, isErr = c.call("plan_run", map[string]any{"name": "l17", "action": "plan"})
+	if !isErr || !strings.Contains(res, saveMsg) {
+		t.Fatalf("run of 17 deep: %s (save said %s)", res, saveMsg)
 	}
 }
