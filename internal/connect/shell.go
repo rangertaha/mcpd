@@ -91,7 +91,14 @@ func (m *Manager) OpenShell(ctx context.Context, t Target) (*ShellInfo, error) {
 		defer wg.Done()
 		br := bufio.NewReaderSize(r, 64<<10)
 		for {
-			text, err := br.ReadString('\n')
+			// A line longer than the buffer comes in pieces, so output
+			// without newlines cannot grow memory without bound. Markers
+			// start a fresh short line, so they always arrive whole.
+			b, err := br.ReadSlice('\n')
+			if errors.Is(err, bufio.ErrBufferFull) {
+				err = nil
+			}
+			text := string(b)
 			if text != "" {
 				select {
 				case s.out <- line{stream: stream, text: text}:

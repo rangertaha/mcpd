@@ -262,3 +262,23 @@ func TestShellRobustness(t *testing.T) {
 		t.Fatalf("cancel: %v", err)
 	}
 }
+
+// Output without newlines comes through in pieces, capped, and the
+// command's end is still found.
+func TestShellLongLine(t *testing.T) {
+	s := sshtest.Start(t)
+	m, tgt := pinned(t, s)
+	ctx := context.Background()
+	sh, err := m.OpenShell(ctx, tgt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := m.ShellExec(ctx, sh.ID, "head -c 3000000 /dev/zero | tr '\\0' x; echo; echo after", 30*time.Second, 1000)
+	if err != nil || r.ExitCode != 0 || !r.Truncated || len(r.Stdout) > 1100 {
+		t.Fatalf("%v code=%d truncated=%v len=%d", err, r.ExitCode, r.Truncated, len(r.Stdout))
+	}
+	r, err = m.ShellExec(ctx, sh.ID, "echo next", 10*time.Second, 0)
+	if err != nil || strings.TrimSpace(r.Stdout) != "next" {
+		t.Fatalf("shell after long line: %v %+v", err, r)
+	}
+}
