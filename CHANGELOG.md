@@ -5,3 +5,35 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+First release.
+
+### Added
+
+- Plan engine: plans with typed inputs and outputs, modules, prompts and
+  context references, executed as a dependency graph with parallel nodes,
+  create-before-destroy, refresh, import, taint and protection from deletion.
+  An apply only makes the changes its preview showed.
+- Terraform providers over plugin protocol 5 and 6, installed from the
+  Terraform or OpenTofu Registry, GitHub releases or a local path, with
+  checksums verified and versions locked per plan.
+- MCP servers, local (stdio) or remote (HTTP), installed and called through
+  the built-in `mcp` provider.
+- Built-in `ssh`, `rdp` (WinRM) and `k8s` providers: hosts and clusters as
+  resources, with pooled connections, shells, commands, file copies, port
+  forwards and pinned host keys and certificates.
+- MCP server for agents over stdio, a Unix socket and HTTP with a bearer
+  token: plans, runs, resources, state, context, plugins, secrets, shells and
+  files.
+- Concurrent runs with cancellation, locks and crash recovery.
+- State in SQLite through GORM: resources, outputs, change history, a graph of
+  dependencies, and versioned context entries agents keep per plugin or plan.
+- Secrets encrypted at rest, given to providers by name and scrubbed from all
+  output; agents see names only and cannot change a person's secrets.
+- `read_only` mode, a plugin and secret policy for agents, and Prometheus
+  metrics.
+- CLI for people, with readable output: every provider resource type as a
+  command, `connect` and `forward` for hosts and pods, and commands for
+  plugins, secrets, context, plans, runs, state and settings.
+- deb and rpm packages with a hardened systemd service and an `mcpd` service
+  account; archives for Linux and macOS.
