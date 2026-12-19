@@ -387,6 +387,9 @@ func TestPruneAndViews(t *testing.T) {
 		if _, err := s.AddChange(ctx, Change{Run: id, Plan: "p", Address: "resource.a", Action: ActionCreate, Status: "ok"}); err != nil {
 			t.Fatal(err)
 		}
+		if err := s.FinishRun(ctx, id, "ok", "", "", ""); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := s.PutEntry(ctx, Entry{Key: "k", Value: JSON(fmt.Sprint(i))}, PutOptions{}); err != nil {
 			t.Fatal(err)
 		}
@@ -969,5 +972,50 @@ func TestOldEntryNamesStayUsable(t *testing.T) {
 	}
 	if _, err := s.PutEntry(ctx, Entry{Scope: "_", Key: "new key", Value: JSON(`"v"`)}, PutOptions{Human: true}); err == nil {
 		t.Fatal("new entry with a space in its key accepted")
+	}
+}
+
+// Prune never removes a run in progress or the one holding its plan's
+// lock, however many newer runs (attempts the lock turned away) there
+// are: the long run keeps its record, changes and heartbeat.
+func TestPruneSparesLiveRun(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	if err := s.CreatePlan(ctx, Plan{Name: "p", Spec: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	long, err := s.StartRun(ctx, "p", "apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LockPlan(ctx, "p", long); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddChange(ctx, Change{Run: long, Plan: "p", Address: "resource.a", Action: ActionCreate, Status: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ { // retries the lock turns away
+		id, err := s.StartRun(ctx, "p", "apply")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishRun(ctx, id, "failed", "locked", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Prune(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetRun(ctx, long); err != nil {
+		t.Fatalf("live run pruned: %v", err)
+	}
+	if cs, err := s.Changes(ctx, ChangeFilter{Run: long}); err != nil || len(cs) != 1 {
+		t.Fatalf("live run's changes: %d %v", len(cs), err)
+	}
+	if err := s.Heartbeat(ctx, long); err != nil {
+		t.Fatalf("heartbeat after prune: %v", err)
+	}
+	if rs, _ := s.Runs(ctx, "p", 100); len(rs) != 3 { // the live one and the 2 newest finished
+		t.Fatalf("runs kept: %d", len(rs))
 	}
 }

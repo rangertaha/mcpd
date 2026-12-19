@@ -49,7 +49,7 @@ func TestProviderCommands(t *testing.T) {
 	if _, errs, code := e.run("", "p", "mcpdtest", "--prefix", "plain", "file", "list"); code == 0 || !strings.Contains(errs, "secret://") {
 		t.Fatalf("plain sensitive flag: %d %s", code, errs)
 	}
-	e.ok("> \n", "secret", "set", "mcpdtest/pfx")
+	e.ok("pre: \n", "secret", "set", "mcpdtest/pfx")
 
 	// Create with a provider setting from a secret; dry run first.
 	args := []string{"p", "mcpdtest", "--prefix", "secret://pfx", "file", "create", "--ref", "a", "--filename", f, "--content", "hi", "--tags", "Env=dev,Team=core"}
@@ -68,7 +68,7 @@ func TestProviderCommands(t *testing.T) {
 	if out := e.ok("", args...); !strings.Contains(out, "1 create") {
 		t.Fatalf("create: %s", out)
 	}
-	if b, _ := os.ReadFile(f); string(b) != "> hi" {
+	if b, _ := os.ReadFile(f); string(b) != "pre: hi" {
 		t.Fatalf("file: %q", b)
 	}
 	if _, errs, code := e.run("", args...); code == 0 || !strings.Contains(errs, "already exists") {
@@ -80,7 +80,7 @@ func TestProviderCommands(t *testing.T) {
 		t.Fatalf("list: %s", out)
 	}
 	get := e.ok("", "p", "mcpdtest", "file", "get", "--ref", "a")
-	if !strings.Contains(get, "written") || !strings.Contains(get, "> hi") || strings.Contains(get, "{") {
+	if !strings.Contains(get, "written") || !strings.Contains(get, "pre: hi") || strings.Contains(get, "{") {
 		t.Fatalf("get: %s", get)
 	}
 	if out := e.ok("", "p", "mcpdtest", "file", "get", "--ref", "a", "--query", "tags.Env"); out != "dev\n" {
@@ -98,7 +98,7 @@ func TestProviderCommands(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "content: hi -> bye") || !strings.Contains(errs, "nothing was changed") {
 		t.Fatalf("declined update: exit %d: %s %s", code, out, errs)
 	}
-	if b, _ := os.ReadFile(f); string(b) != "> hi" {
+	if b, _ := os.ReadFile(f); string(b) != "pre: hi" {
 		t.Fatalf("declined update changed the file: %q", b)
 	}
 	// The confirmation shows a cleared attribute.
@@ -106,7 +106,7 @@ func TestProviderCommands(t *testing.T) {
 		t.Fatalf("unset not shown: %s", out)
 	}
 	e.ok("", "p", "mcpdtest", "file", "update", "--ref", "a", "--content", "bye", "--unset", "tags", "--yes")
-	if b, _ := os.ReadFile(f); string(b) != "> bye" {
+	if b, _ := os.ReadFile(f); string(b) != "pre: bye" {
 		t.Fatalf("update: %q", b)
 	}
 	if out := e.ok("", "p", "mcpdtest", "file", "get", "--ref", "a", "--query", "tags"); out != "\n" {
@@ -125,7 +125,7 @@ func TestProviderCommands(t *testing.T) {
 	e.ok("", "plugin", "configure", "mcpdtest", "--profile", "loud", "--config", "prefix=secret://pfx")
 	g := filepath.Join(dir, "g.txt")
 	e.ok("", "p", "mcpdtest", "--profile", "loud", "file", "create", "--ref", "g", "--filename", g, "--content", "x")
-	if b, _ := os.ReadFile(g); string(b) != "> x" {
+	if b, _ := os.ReadFile(g); string(b) != "pre: x" {
 		t.Fatalf("profile: %q", b)
 	}
 	if _, errs, code := e.run("", "p", "mcpdtest", "--profile", "nope", "file", "create", "--ref", "h", "--filename", g, "--content", "x"); code == 0 || !strings.Contains(errs, "no profile") {

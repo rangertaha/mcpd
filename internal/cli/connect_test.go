@@ -159,8 +159,8 @@ func TestConnectAndForward(t *testing.T) {
 	e.ok("", "f", "u", "dev", fmt.Sprintf("0:localhost:%d", echo), "--target", "web")
 	// A new target must be able to run the set: port forwards cannot
 	// move to a cluster, and the set is left as it was.
-	k := k8stest.Start(t, "tok")
-	e.ok("tok\n", "s", "set", "k8s/tok")
+	k := k8stest.Start(t, "tok-value")
+	e.ok("tok-value\n", "s", "set", "k8s/tok")
 	e.ok("", "p", "k8s", "cluster", "create", "--ref", "prod", "--server", k.URL, "--token-secret", "tok")
 	if _, errs, code := e.run("", "f", "u", "dev", "--target", "prod"); code == 0 || !strings.Contains(errs, "Kubernetes cluster") {
 		t.Fatalf("set moved to a cluster: exit %d: %s", code, errs)
@@ -179,7 +179,7 @@ func TestConnectAndForward(t *testing.T) {
 		t.Fatalf("no exposure warning: %s", errs)
 	}
 
-	e.ok("", "f", "d", "dev")
+	e.ok("", "f", "d", "dev", "--yes")
 	if out := e.ok("", "f", "list"); strings.Contains(out, "dev") {
 		t.Fatalf("delete: %s", out)
 	}

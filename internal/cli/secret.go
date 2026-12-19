@@ -32,6 +32,9 @@ as secret:NAME in env or headers and ${secret.NAME} in plans and provider config
 			if err != nil {
 				return err
 			}
+			if err := runtime.CheckValue(v); err != nil {
+				return err
+			}
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
 				if err := a.Vault.Set(ctx, scope, name, v, desc); err != nil {
 					return err
@@ -91,16 +94,24 @@ as secret:NAME in env or headers and ${secret.NAME} in plans and provider config
 		}),
 	}
 
+	var delYes bool
 	del := &cli.Command{
 		Name:      "delete",
 		ArgsUsage: "NAME",
 		Usage:     "Delete a secret",
+		Flags:     []cli.Flag{yesFlag(&delYes)},
 		Action: run(exact(1), func(ctx context.Context, cmd *cli.Command, args []string) error {
 			scope, name, err := runtime.SplitName(args[0])
 			if err != nil {
 				return err
 			}
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
+				if _, err := a.Store.SealedSecret(ctx, scope, name); err != nil {
+					return err
+				}
+				if err := g.sure(delYes, fmt.Sprintf("Delete secret %s? Plugins using it lose it.", args[0])); err != nil {
+					return err
+				}
 				if err := a.Vault.Delete(ctx, scope, name); err != nil {
 					return err
 				}

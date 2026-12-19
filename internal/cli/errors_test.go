@@ -30,6 +30,7 @@ func TestMissingThingsReported(t *testing.T) {
 		{[]string{"plugin", "remove", "mcp"}, "built-in provider"},
 		{[]string{"context", "set", "_", "", "x"}, "context key is empty"},
 		{[]string{"context", "set", "_", "two words", "x"}, "no spaces"},
+		{[]string{"secret", "set", "pin", "--value", "123"}, "can't be scrubbed"},
 	} {
 		code, out := mcpd(c.args...)
 		if code == 0 || !strings.Contains(out, c.want) {
@@ -38,5 +39,73 @@ func TestMissingThingsReported(t *testing.T) {
 	}
 	if code, out := mcpd("context", "set", "_", "oncall", "ops"); code != 0 {
 		t.Fatalf("plain key refused: %s", out)
+	}
+}
+
+// Destructive commands ask first and refuse without a terminal unless
+// --yes is given; destroy of a missing plan fails; context values read
+// as plain text; listen and metrics_listen cannot share an address.
+func TestCLIConsistency(t *testing.T) {
+	base := t.TempDir()
+	for k, v := range map[string]string{"MCPD_CONFIG_DIR": base + "/c", "MCPD_STATE_DIR": base + "/s", "MCPD_CACHE_DIR": base + "/k",
+		"MCPD_RUNTIME_DIR": base + "/r", "MCPD_SECRET_KEY": "", "CREDENTIALS_DIRECTORY": ""} {
+		t.Setenv(k, v)
+	}
+	mcpd := func(stdin string, args ...string) (int, string) {
+		var out, errb bytes.Buffer
+		code := runCLIContext(context.Background(), append([]string{"mcpd"}, args...), strings.NewReader(stdin), &out, &errb)
+		return code, out.String() + errb.String()
+	}
+	must := func(args ...string) string {
+		t.Helper()
+		code, out := mcpd("", args...)
+		if code != 0 {
+			t.Fatalf("mcpd %s: %s", strings.Join(args, " "), out)
+		}
+		return out
+	}
+	if code, out := mcpd("", "plan", "destroy", "nope"); code == 0 || !strings.Contains(out, `plan "nope": not found`) {
+		t.Errorf("destroy of a missing plan: %d %s", code, out)
+	}
+
+	must("secret", "set", "tok", "--value", "s3cret-value")
+	if code, out := mcpd("", "secret", "delete", "tok"); code == 0 || !strings.Contains(out, "not confirmed") {
+		t.Errorf("secret delete without --yes and no terminal: %d %s", code, out)
+	}
+	must("secret", "get", "tok")
+	if code, out := mcpd("y\n", "secret", "delete", "tok"); code != 0 || !strings.Contains(out, "deleted tok") {
+		t.Errorf("secret delete answered yes: %d %s", code, out)
+	}
+
+	must("context", "set", "_", "region", "us-east-1")
+	must("context", "set", "_", "conf", `{"a":1,"b":[1,2]}`)
+	must("context", "set", "_", "z", "null")
+	list := must("context", "list")
+	if strings.Contains(list, `"`) || strings.Contains(list, "{") || !strings.Contains(list, "a=1, b=[1, 2]") || !strings.Contains(list, "us-east-1") {
+		t.Errorf("context list shows raw values:\n%s", list)
+	}
+	if get := must("context", "get", "_", "z"); !strings.Contains(get, "(null)") {
+		t.Errorf("null value hidden:\n%s", get)
+	}
+	if out := must("context", "delete", "_", "region", "--yes"); !strings.Contains(out, "deleted _.region") {
+		t.Errorf("context delete: %s", out)
+	}
+	if h := must("context", "history", "_", "region"); !strings.Contains(h, "(deleted)") || strings.Contains(h, `"us-east-1"`) {
+		t.Errorf("context history:\n%s", h)
+	}
+
+	must("config", "set", "listen", "127.0.0.1:18999")
+	if code, out := mcpd("", "config", "set", "metrics_listen", "127.0.0.1:18999"); code == 0 || !strings.Contains(out, "already listen") {
+		t.Errorf("metrics_listen on listen's address: %d %s", code, out)
+	}
+	if code, _ := mcpd("", "config", "set", "metrics_listen", "0.0.0.0:18999"); code == 0 {
+		t.Error("metrics_listen on all interfaces at listen's port accepted")
+	}
+	must("config", "set", "metrics_listen", "127.0.0.1:19000")
+	if code, _ := mcpd("", "config", "set", "listen", "127.0.0.1:19000"); code == 0 {
+		t.Error("listen on metrics_listen's address accepted")
+	}
+	if out := must("config", "unset", "listen"); !strings.Contains(out, "(none)") {
+		t.Errorf("unset: %s", out)
 	}
 }
