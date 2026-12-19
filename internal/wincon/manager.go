@@ -398,9 +398,14 @@ func (m *Manager) Upload(ctx context.Context, t Target, path string, content []b
 	if len(content) > MaxFile {
 		return nil, fmt.Errorf("file is %d bytes; the limit is %d", len(content), MaxFile)
 	}
-	script := fmt.Sprintf(`$ErrorActionPreference='Stop'; $p=%s; $t=$p+'.mcpd-tmp'; `+
-		`[IO.File]::WriteAllBytes($t,[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())); `+
-		`Move-Item -Force -LiteralPath $t -Destination $p; (Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash`, psQuote(path))
+	// A temp name of its own, so concurrent uploads to one path do not
+	// write each other's temp file; removed if anything fails. The hash
+	// is of what this upload wrote, read before another can replace it.
+	script := fmt.Sprintf(`$ErrorActionPreference='Stop'; $p=%s; $t=$p+'.mcpd-'+%s; `+
+		`if (Test-Path -LiteralPath $p -PathType Container) { throw "$p is a directory" }; `+
+		`try { [IO.File]::WriteAllBytes($t,[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())); `+
+		`$h=(Get-FileHash -Algorithm SHA256 -LiteralPath $t).Hash; `+
+		`Move-Item -Force -LiteralPath $t -Destination $p } finally { if (Test-Path -LiteralPath $t) { Remove-Item -Force -LiteralPath $t } }; $h`, psQuote(path), psQuote(nonce()))
 	res, err := m.Exec(ctx, t, ExecRequest{Command: script, Stdin: base64.StdEncoding.EncodeToString(content) + "\r\n"})
 	if err != nil {
 		return nil, err

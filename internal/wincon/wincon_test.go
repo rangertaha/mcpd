@@ -1,9 +1,12 @@
 package wincon
 
 import (
+	"bytes"
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -151,6 +154,32 @@ func TestWinRM(t *testing.T) {
 	got, info, err := m.Download(ctx, tg, path, 0)
 	if err != nil || string(got) != string(data) || info.SHA256 != Sum(data) {
 		t.Fatalf("download: %q %v", got, err)
+	}
+	// Concurrent uploads to one path each write their own temp file, and
+	// a failed upload leaves none behind.
+	var wg sync.WaitGroup
+	errs := make([]error, 4)
+	for i := range errs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, errs[i] = m.Upload(ctx, tg, dir+"/same.txt", bytes.Repeat([]byte{byte('a' + i)}, 200000))
+		}(i)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent upload %d: %v", i, err)
+		}
+	}
+	if err := os.Mkdir(dir+"/adir", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Upload(ctx, tg, dir+"/adir", data); err == nil {
+		t.Fatal("upload over a directory succeeded")
+	}
+	if left, _ := filepath.Glob(dir + "/*.mcpd-*"); len(left) != 0 || func() bool { e, _ := os.ReadDir(dir + "/adir"); return len(e) > 0 }() {
+		t.Fatalf("temp files left: %v", left)
 	}
 	// Output past the cap is cut, and says so.
 	if res, err := m.Exec(ctx, tg, ExecRequest{Command: "'x' * 3000000", MaxOutput: 1000}); err != nil || len(res.Stdout) != 1000 || !res.Truncated {
