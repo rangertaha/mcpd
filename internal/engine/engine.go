@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zclconf/go-cty/cty"
 
@@ -260,6 +261,13 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		rep.Status = StatusCancelled
 		rep.Errors = append(rep.Errors, "run cancelled: "+context.Cause(ctx).Error())
 	}
+	for i := range rep.Nodes {
+		nr := &rep.Nodes[i]
+		nr.Error, nr.Diagnostics = r.scrub(nr.Error), r.scrub(nr.Diagnostics)
+	}
+	for i := range rep.Errors {
+		rep.Errors[i] = r.scrub(rep.Errors[i])
+	}
 	rep.Summary = summarize(o.Action, rep.Nodes)
 	rep.Changed = r.changed.Load()
 	rep.Millis = time.Since(start).Milliseconds()
@@ -271,13 +279,13 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		_ = e.Store.SetPlanStatus(dbctx, name, store.StatusDestroyed)
 		// Nothing is left: outputs of the destroyed objects are stale.
 		if err := e.Store.SetPlanOutputs(dbctx, name, map[string]any{}); err != nil {
-			rep.Errors = append(rep.Errors, "clear outputs: "+err.Error()) // the report is built already
+			rep.Errors = append(rep.Errors, r.scrub("clear outputs: "+err.Error())) // the report is built already
 		}
 	case (o.Action == ActionApply || o.Action == ActionDestroy) && rep.Status != StatusOK:
 		_ = e.Store.SetPlanStatus(dbctx, name, store.StatusFailed)
 	}
 	used, _ := json.Marshal(r.used)
-	if err := e.Store.FinishRun(context.WithoutCancel(ctx), run, rep.Status, rep.Summary, r.logText(), store.JSON(used)); err != nil {
+	if err := e.Store.FinishRun(context.WithoutCancel(ctx), run, rep.Status, rep.Summary, r.scrub(r.logText()), store.JSON(used)); err != nil {
 		return rep, err
 	}
 	if e.HistoryRuns > 0 {
@@ -397,6 +405,7 @@ type runState struct {
 	refreshFirst bool           // read resources before planning
 	errs         []string
 	log          []string
+	secrets      map[string]struct{} // sensitive values resolved, scrubbed from recorded text
 }
 
 type provEntry struct {
@@ -531,7 +540,81 @@ func (r *runState) releaseProviders() {
 }
 
 // resolver resolves references for a node using plugin's secret scope.
+// Every sensitive value it hands out is remembered, so provider errors
+// and output that echo it back are scrubbed before they are recorded.
 func (r *runState) resolver(ctx context.Context, plugin string) Resolver {
+	inner := r.resolve(ctx, plugin)
+	return func(ref Ref) (cty.Value, error) {
+		v, err := inner(ref)
+		if err == nil {
+			r.remember(v)
+		}
+		return v, err
+	}
+}
+
+// remember records the strings of a sensitive value.
+func (r *runState) remember(v cty.Value) {
+	if !v.IsMarked() && !v.ContainsMarked() {
+		return
+	}
+	plain, _ := v.UnmarkDeep()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_ = cty.Walk(plain, func(_ cty.Path, x cty.Value) (bool, error) {
+		if x.IsKnown() && !x.IsNull() && x.Type() == cty.String {
+			if s := x.AsString(); len(s) >= minSecret {
+				if r.secrets == nil {
+					r.secrets = map[string]struct{}{}
+				}
+				r.secrets[s] = struct{}{}
+			}
+		}
+		return true, nil
+	})
+}
+
+// minSecret is the shortest value scrubbed: shorter ones would blank out
+// ordinary words.
+const minSecret = 4
+
+// maxRecorded caps one error or output text kept in history and reports.
+const maxRecorded = 64 << 10
+
+// scrub hides the run's sensitive values in text bound for history or a
+// report, and caps its length.
+func (r *runState) scrub(s string) string {
+	if s == "" {
+		return s
+	}
+	r.mu.Lock()
+	vals := make([]string, 0, len(r.secrets))
+	for v := range r.secrets {
+		vals = append(vals, v)
+	}
+	r.mu.Unlock()
+	sort.Slice(vals, func(i, j int) bool { return len(vals[i]) > len(vals[j]) })
+	for _, v := range vals {
+		s = strings.ReplaceAll(s, v, "(sensitive)")
+	}
+	if len(s) > maxRecorded {
+		cut := maxRecorded
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = s[:cut] + "\n... (truncated)"
+	}
+	return s
+}
+
+// addChange records a change with its error and output scrubbed.
+func (r *runState) addChange(ctx context.Context, c store.Change) (int64, error) {
+	c.Error, c.Output = r.scrub(c.Error), r.scrub(c.Output)
+	return r.e.Store.AddChange(context.WithoutCancel(ctx), c)
+}
+
+// resolve resolves one reference; see resolver.
+func (r *runState) resolve(ctx context.Context, plugin string) Resolver {
 	return func(ref Ref) (cty.Value, error) {
 		switch ref.Kind {
 		case "var":

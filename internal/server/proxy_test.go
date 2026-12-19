@@ -51,3 +51,37 @@ func TestServerCallOutput(t *testing.T) {
 		t.Fatalf("downstream error: error=%v %s", isErr, res)
 	}
 }
+
+// A tool that echoes a secret argument in its error: the secret reaches
+// neither the run report nor the change history.
+func TestToolErrorSecretScrubbed(t *testing.T) {
+	c, a := start(t)
+	ctx := context.Background()
+	srv := mcp.NewServer(&mcp.Implementation{Name: "keys"}, nil)
+	type in struct {
+		Key string `json:"api_key"`
+	}
+	mcp.AddTool(srv, &mcp.Tool{Name: "auth"}, func(_ context.Context, _ *mcp.CallToolRequest, i in) (*mcp.CallToolResult, any, error) {
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "invalid key " + i.Key}}}, nil, nil
+	})
+	hs := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
+	defer func() { a.Sessions.Close(); hs.CloseClientConnections(); hs.Close() }()
+	if err := a.Store.PutPlugin(ctx, store.Plugin{Name: "keys", Kind: store.KindMCP, URL: hs.URL, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	c.ok("secret_set", map[string]any{"name": "mcp/k", "value": "sk-live-0123456789"})
+	spec := map[string]any{"resources": map[string]any{"login": map[string]any{"type": "mcp_call", "config": map[string]any{
+		"server": "keys", "tool": "auth", "arguments": map[string]any{"api_key": "${secret.k}"}}}}}
+	rep, _ := c.call("plan_run", map[string]any{"name": "k", "spec": spec, "action": "apply"})
+	hist, _ := c.call("state_history", map[string]any{"plan": "k"})
+	runs, _ := c.call("run_list", map[string]any{"plan": "k"})
+	for _, w := range []struct{ what, text string }{{"history", hist}, {"runs", runs}, {"report", rep}} {
+		what, text := w.what, w.text
+		if strings.Contains(text, "sk-live-0123456789") {
+			t.Fatalf("secret in %s: %s", what, text)
+		}
+	}
+	if !strings.Contains(rep, "invalid key (sensitive)") {
+		t.Fatalf("error lost: %s", rep)
+	}
+}

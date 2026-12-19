@@ -213,7 +213,7 @@ func (r *runState) readData(ctx context.Context, nr *NodeResult, prov tfplugin.I
 	nr.After = v
 	c := store.Change{Run: r.run, Plan: r.plan, Address: nr.Address, Action: store.ActionRead, Status: StatusOK, After: jsonOf(v), Output: nr.Diagnostics}
 	if r.action != ActionApply {
-		_, err := r.e.Store.AddChange(context.WithoutCancel(ctx), c)
+		_, err := r.addChange(ctx, c)
 		return err
 	}
 	state, err := tfplugin.StateJSON(b, res.State)
@@ -361,7 +361,7 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 		}
 		nr.Status = StatusPlanned
 		r.setValue(nr.Address, pr.Planned)
-		_, err := r.e.Store.AddChange(context.WithoutCancel(ctx), store.Change{Run: r.run, Plan: r.plan, Address: nr.Address, Action: nr.Action,
+		_, err := r.addChange(ctx, store.Change{Run: r.run, Plan: r.plan, Address: nr.Address, Action: nr.Action,
 			Status: StatusPlanned, Before: jsonOf(nr.Before), After: jsonOf(nr.After), Output: nr.Diagnostics})
 		return err
 	}
@@ -412,7 +412,7 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 		prior = cty.NullVal(b.ImpliedType())
 		cp, err := prov.Plan(ctx, n.Type, prior, cfg, nil)
 		if err != nil {
-			_, _ = r.e.Store.AddChange(context.WithoutCancel(ctx), store.Change{Run: r.run, Plan: r.plan, Address: nr.Address, Action: nr.Action,
+			_, _ = r.addChange(ctx, store.Change{Run: r.run, Plan: r.plan, Address: nr.Address, Action: nr.Action,
 				Status: StatusFailed, Before: jsonOf(nr.Before), Output: nr.Diagnostics, Error: err.Error()})
 			return err
 		}
@@ -423,7 +423,7 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 		nr.Diagnostics = joinLines(nr.Diagnostics, d)
 	}
 	if applyErr != nil && (res.State == cty.NilVal || res.State.IsNull()) {
-		_, _ = r.e.Store.AddChange(context.WithoutCancel(ctx), store.Change{Run: r.run, Plan: r.plan, Address: nr.Address, Action: nr.Action,
+		_, _ = r.addChange(ctx, store.Change{Run: r.run, Plan: r.plan, Address: nr.Address, Action: nr.Action,
 			Status: StatusFailed, Before: jsonOf(nr.Before), Output: nr.Diagnostics, Error: applyErr.Error()})
 		return applyErr
 	}
@@ -454,7 +454,7 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 			// differ from the old one's after a type change.
 			partial := replaceCtx{prov: prov, typ: n.Type, prior: res.State, private: res.Private, b: b, sens: sens, nr: nr}
 			if derr := r.destroyWith(ctx, store.Resource{}, &partial); derr == nil {
-				_, _ = r.e.Store.AddChange(context.WithoutCancel(ctx), store.Change{Run: r.run, Plan: r.plan, Address: nr.Address, Action: nr.Action,
+				_, _ = r.addChange(ctx, store.Change{Run: r.run, Plan: r.plan, Address: nr.Address, Action: nr.Action,
 					Status: StatusFailed, Before: jsonOf(nr.Before), Output: nr.Diagnostics, Error: applyErr.Error()})
 				return applyErr
 			} else {
@@ -573,7 +573,7 @@ func (r *runState) destroy(ctx context.Context, s store.Resource) (err error) {
 			if r.action == ActionPlan {
 				nr.Status = StatusPlanned
 				nr.Diagnostics = "already deleted outside mcpd; it will be removed from state"
-				_, err := r.e.Store.AddChange(context.WithoutCancel(ctx), store.Change{Run: r.run, Plan: r.plan, Address: s.Address, Action: store.ActionForget,
+				_, err := r.addChange(ctx, store.Change{Run: r.run, Plan: r.plan, Address: s.Address, Action: store.ActionForget,
 					Status: StatusPlanned, Before: store.JSON(s.View), Output: nr.Diagnostics})
 				return err
 			}
@@ -589,7 +589,7 @@ func (r *runState) destroy(ctx context.Context, s store.Resource) (err error) {
 	}
 	if r.action == ActionPlan {
 		nr.Status = StatusPlanned
-		_, err := r.e.Store.AddChange(context.WithoutCancel(ctx), store.Change{Run: r.run, Plan: r.plan, Address: s.Address, Action: store.ActionDelete,
+		_, err := r.addChange(ctx, store.Change{Run: r.run, Plan: r.plan, Address: s.Address, Action: store.ActionDelete,
 			Status: StatusPlanned, Before: store.JSON(s.View)})
 		return err
 	}
@@ -634,7 +634,7 @@ func (r *runState) destroyWith(ctx context.Context, s store.Resource, rc *replac
 	}
 	if err != nil {
 		if s.Address != "" {
-			_, _ = r.e.Store.AddChange(context.WithoutCancel(ctx), store.Change{Run: r.run, Plan: r.plan, Address: s.Address, Action: store.ActionDelete,
+			_, _ = r.addChange(ctx, store.Change{Run: r.run, Plan: r.plan, Address: s.Address, Action: store.ActionDelete,
 				Status: StatusFailed, Before: store.JSON(s.View), Output: res.Diagnostics.String(), Error: err.Error()})
 		}
 		return err
