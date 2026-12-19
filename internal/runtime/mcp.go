@@ -30,11 +30,13 @@ type Sessions struct {
 	vault *Vault
 	get   func(context.Context, string) (store.Plugin, error)
 
-	mu       sync.Mutex
-	sessions map[string]*mcp.ClientSession
-	used     map[string]time.Time
-	inflight map[string]int
-	stop     chan struct{}
+	mu         sync.Mutex
+	sessions   map[string]*mcp.ClientSession
+	connecting map[string]chan struct{} // closed when the connect attempt ends
+	used       map[string]time.Time
+	inflight   map[string]int
+	stop       chan struct{}
+	closed     bool
 
 	// Observe, if set, is told about every tool call.
 	Observe func(server string, d time.Duration, failed bool)
@@ -42,7 +44,8 @@ type Sessions struct {
 
 // NewSessions returns a session pool. get looks up an installed plugin.
 func NewSessions(v *Vault, get func(context.Context, string) (store.Plugin, error)) *Sessions {
-	return &Sessions{vault: v, get: get, sessions: map[string]*mcp.ClientSession{}, used: map[string]time.Time{}, inflight: map[string]int{}}
+	return &Sessions{vault: v, get: get, sessions: map[string]*mcp.ClientSession{}, connecting: map[string]chan struct{}{},
+		used: map[string]time.Time{}, inflight: map[string]int{}}
 }
 
 // acquire returns a session and marks it in use until release.
@@ -120,12 +123,54 @@ func (s *Sessions) Open() []string {
 	return out
 }
 
+// HandshakeTimeout bounds connecting to an MCP server.
+var HandshakeTimeout = time.Minute
+
+// session returns the server's session, connecting if needed. Connecting
+// happens outside the lock, so one slow server does not hold up calls to
+// others; concurrent callers for the same server wait for one attempt.
 func (s *Sessions) session(ctx context.Context, server string) (*mcp.ClientSession, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if cs, ok := s.sessions[server]; ok {
-		return cs, nil
+	for {
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return nil, errors.New("MCP sessions are closed")
+		}
+		if cs, ok := s.sessions[server]; ok {
+			s.mu.Unlock()
+			return cs, nil
+		}
+		if ch, ok := s.connecting[server]; ok {
+			s.mu.Unlock()
+			select {
+			case <-ch:
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		ch := make(chan struct{})
+		s.connecting[server] = ch
+		s.mu.Unlock()
+		cs, err := s.connect(ctx, server)
+		s.mu.Lock()
+		delete(s.connecting, server)
+		if err == nil {
+			if s.closed {
+				cs.Close()
+				cs, err = nil, errors.New("MCP sessions are closed")
+			} else {
+				s.sessions[server] = cs
+				s.used[server] = time.Now()
+			}
+		}
+		s.mu.Unlock()
+		close(ch)
+		return cs, err
 	}
+}
+
+func (s *Sessions) connect(ctx context.Context, server string) (*mcp.ClientSession, error) {
 	p, err := s.get(ctx, server)
 	if err != nil {
 		return nil, err
@@ -164,13 +209,38 @@ func (s *Sessions) session(ctx context.Context, server string) (*mcp.ClientSessi
 		return nil, fmt.Errorf("MCP server %s has neither a path nor a URL", server)
 	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "mcpd", Version: internal.VERSION}, nil)
-	cs, err := client.Connect(context.WithoutCancel(ctx), t, nil)
-	if err != nil {
-		return nil, fmt.Errorf("connect to MCP server %s: %w", server, err)
+	type result struct {
+		cs  *mcp.ClientSession
+		err error
 	}
-	s.sessions[server] = cs
-	s.used[server] = time.Now()
-	return cs, nil
+	done := make(chan result, 1)
+	go func() {
+		// Not tied to ctx: the session outlives the request that opened it.
+		cs, err := client.Connect(context.WithoutCancel(ctx), t, nil)
+		done <- result{cs, err}
+	}()
+	abandon := func() {
+		go func() {
+			if r := <-done; r.cs != nil {
+				r.cs.Close()
+			}
+		}()
+	}
+	timer := time.NewTimer(HandshakeTimeout)
+	defer timer.Stop()
+	select {
+	case r := <-done:
+		if r.err != nil {
+			return nil, fmt.Errorf("connect to MCP server %s: %w", server, r.err)
+		}
+		return r.cs, nil
+	case <-timer.C:
+		abandon()
+		return nil, fmt.Errorf("connect to MCP server %s: no answer within %s", server, HandshakeTimeout)
+	case <-ctx.Done():
+		abandon()
+		return nil, ctx.Err()
+	}
 }
 
 type headerRT struct{ h http.Header }
@@ -193,7 +263,9 @@ func (s *Sessions) Tools(ctx context.Context, server string) ([]*mcp.Tool, error
 	var out []*mcp.Tool
 	for t, err := range cs.Tools(ctx, nil) {
 		if err != nil {
-			s.drop(server)
+			if broken(err) {
+				s.drop(server, cs)
+			}
 			return nil, err
 		}
 		out = append(out, t)
@@ -215,7 +287,7 @@ func (s *Sessions) Call(ctx context.Context, server, tool string, args map[strin
 	}
 	if err != nil {
 		if errors.Is(err, mcp.ErrConnectionClosed) {
-			s.drop(server)
+			s.drop(server, cs)
 		}
 		return nil, fmt.Errorf("%s.%s: %w", server, tool, err)
 	}
@@ -240,23 +312,35 @@ func Result(res *mcp.CallToolResult) *ToolResult {
 	return out
 }
 
-func (s *Sessions) drop(server string) {
+// drop closes a server's session if it is still cs (nil: whatever it is),
+// so a failed call does not close a session another caller just opened.
+func (s *Sessions) drop(server string, cs *mcp.ClientSession) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if cs, ok := s.sessions[server]; ok {
-		cs.Close()
-		delete(s.sessions, server)
+	cur, ok := s.sessions[server]
+	if !ok || (cs != nil && cur != cs) {
+		s.mu.Unlock()
+		return
 	}
+	delete(s.sessions, server)
+	s.mu.Unlock()
+	cur.Close()
+}
+
+// broken reports whether err means the session itself is unusable, as
+// opposed to the caller giving up.
+func broken(err error) bool {
+	return err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
 }
 
 // Reset closes a server's session so the next call reconnects, for
 // example after its plugin settings change.
-func (s *Sessions) Reset(server string) { s.drop(server) }
+func (s *Sessions) Reset(server string) { s.drop(server, nil) }
 
 // Close closes every session.
 func (s *Sessions) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.closed = true
 	if s.stop != nil {
 		close(s.stop)
 		s.stop = nil

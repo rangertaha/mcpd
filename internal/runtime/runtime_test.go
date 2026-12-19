@@ -128,3 +128,70 @@ func TestSessionsRemote(t *testing.T) {
 		t.Fatal("reaper did not close the idle session")
 	}
 }
+
+// One MCP server that never answers must not hold up calls to others,
+// and its connect attempt times out.
+func TestSessionsHungServer(t *testing.T) {
+	v, st := vault(t)
+	ctx := context.Background()
+	srv := mcp.NewServer(&mcp.Implementation{Name: "echo"}, nil)
+	mcp.AddTool(srv, &mcp.Tool{Name: "echo"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil, nil
+	})
+	ok := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
+	release := make(chan struct{})
+	hung := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+	defer func() { close(release); hung.CloseClientConnections(); hung.Close() }()
+	st.PutPlugin(ctx, store.Plugin{Name: "ok", Kind: store.KindMCP, URL: ok.URL, Enabled: true})
+	st.PutPlugin(ctx, store.Plugin{Name: "hung", Kind: store.KindMCP, URL: hung.URL, Enabled: true})
+
+	old := HandshakeTimeout
+	HandshakeTimeout = 700 * time.Millisecond
+	defer func() { HandshakeTimeout = old }()
+	s := NewSessions(v, st.GetPlugin)
+	defer func() { s.Close(); ok.CloseClientConnections(); ok.Close() }()
+
+	hungErr := make(chan error, 1)
+	go func() {
+		_, err := s.Call(ctx, "hung", "x", nil)
+		hungErr <- err
+	}()
+	time.Sleep(100 * time.Millisecond)
+	start := time.Now()
+	if res, err := s.Call(ctx, "ok", "echo", nil); err != nil || res.Text != "ok" {
+		t.Fatalf("ok server: %v", err)
+	}
+	if d := time.Since(start); d > 500*time.Millisecond {
+		t.Fatalf("a hung server held up another for %s", d)
+	}
+	select {
+	case err := <-hungErr:
+		if err == nil || !strings.Contains(err.Error(), "no answer") {
+			t.Fatalf("hung: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the hung connect never timed out")
+	}
+
+	// Dropping a stale session leaves the current one alone.
+	s.mu.Lock()
+	cur := s.sessions["ok"]
+	s.mu.Unlock()
+	s.drop("ok", &mcp.ClientSession{})
+	s.mu.Lock()
+	same := s.sessions["ok"] == cur
+	s.mu.Unlock()
+	if !same {
+		t.Fatal("dropped another caller's session")
+	}
+	// A cancelled call does not drop a healthy session.
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	_, _ = s.Tools(cctx, "ok")
+	s.mu.Lock()
+	same = s.sessions["ok"] == cur
+	s.mu.Unlock()
+	if !same {
+		t.Fatal("a cancelled call dropped the session")
+	}
+}
