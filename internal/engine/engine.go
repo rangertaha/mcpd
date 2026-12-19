@@ -246,7 +246,9 @@ func variables(spec *Spec, given map[string]any) (map[string]cty.Value, error) {
 		in := spec.Inputs[k]
 		v, ok := given[k]
 		if !ok {
-			v = in.Default
+			// A default is spec text: its escapes resolve, as they do when
+			// the plan is used as a module. Given values are data.
+			v = unescapeDeep(in.Default)
 		}
 		if v == nil && in.Required {
 			errs = append(errs, fmt.Sprintf("input %s is required", k))

@@ -374,11 +374,13 @@ func substString(s string, f func(Ref) (any, bool, error)) (any, error) {
 		return v, nil
 	}
 	var b strings.Builder
+	var want []token // the meaning the joined text must keep
 	last := 0
 	secret := false
 	var checks []inputCheck
 	for _, m := range ms {
 		b.WriteString(s[last:m[0]])
+		want = append(want, tokens(s[last:m[0]])...)
 		last = m[1]
 		r, err := parseRef(s[m[2]:m[3]])
 		if err != nil {
@@ -390,6 +392,7 @@ func substString(s string, f func(Ref) (any, bool, error)) (any, error) {
 		}
 		if !ok {
 			b.WriteString(s[m[0]:m[1]])
+			want = append(want, tokens(s[m[0]:m[1]])...)
 			continue
 		}
 		if r.Kind == "var" {
@@ -407,8 +410,16 @@ func substString(s string, f func(Ref) (any, bool, error)) (any, error) {
 			return nil, fmt.Errorf("${%s}: %w", r, err)
 		}
 		b.WriteString(t)
+		want = append(want, tokens(t)...)
 	}
 	b.WriteString(s[last:])
+	want = append(want, tokens(s[last:])...)
+	// Joining raw text can make or break references and escapes: a "$"
+	// from one part and "{secret.x}" from the next would make a live
+	// reference. Refuse a join whose meaning differs from its parts'.
+	if !sameTokens(tokens(b.String()), want) {
+		return nil, fmt.Errorf("%q: the values put in here would join into a different expression (a $ next to a reference); separate them", s)
+	}
 	if secret || len(checks) > 0 {
 		return moduleExpr{V: b.String(), Sensitive: secret, Checks: checks}, nil
 	}
@@ -507,4 +518,50 @@ func (s *Spec) Addresses() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// token is a piece of evaluated text: a reference or literal text (with
+// escapes already resolved).
+type token struct {
+	ref  bool
+	text string
+}
+
+// tokens splits text as evaluation reads it.
+func tokens(s string) []token {
+	var out []token
+	last := 0
+	for _, m := range findRefs(s) {
+		out = append(out, token{text: unescape(s[last:m[0]])}, token{ref: true, text: strings.TrimSpace(s[m[2]:m[3]])})
+		last = m[1]
+	}
+	return append(out, token{text: unescape(s[last:])})
+}
+
+// sameTokens compares token lists, merging adjacent literal text.
+func sameTokens(a, b []token) bool {
+	norm := func(ts []token) []token {
+		var out []token
+		for _, t := range ts {
+			if !t.ref && t.text == "" {
+				continue
+			}
+			if n := len(out); n > 0 && !t.ref && !out[n-1].ref {
+				out[n-1].text += t.text
+				continue
+			}
+			out = append(out, t)
+		}
+		return out
+	}
+	x, y := norm(a), norm(b)
+	if len(x) != len(y) {
+		return false
+	}
+	for i := range x {
+		if x[i] != y[i] {
+			return false
+		}
+	}
+	return true
 }

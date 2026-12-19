@@ -48,6 +48,27 @@ func findRefs(s string) [][]int {
 // unescape turns $${ into a literal ${ in evaluated text.
 func unescape(s string) string { return strings.ReplaceAll(s, "$${", "${") }
 
+// unescapeDeep unescapes every string in a literal value.
+func unescapeDeep(v any) any {
+	switch x := v.(type) {
+	case string:
+		return unescape(x)
+	case map[string]any:
+		m := make(map[string]any, len(x))
+		for k, e := range x {
+			m[k] = unescapeDeep(e)
+		}
+		return m
+	case []any:
+		l := make([]any, len(x))
+		for i, e := range x {
+			l[i] = unescapeDeep(e)
+		}
+		return l
+	}
+	return v
+}
+
 func parseRef(s string) (Ref, error) {
 	parts := strings.Split(s, ".")
 	if len(parts) < 2 || parts[1] == "" {
