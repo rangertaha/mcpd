@@ -8,6 +8,7 @@ import (
 	"github.com/rangertaha/mcpd/internal/k8scon/k8stest"
 	"github.com/rangertaha/mcpd/internal/wincon/wintest"
 	"net"
+	"io"
 	"os"
 	"regexp"
 	"strings"
@@ -208,5 +209,39 @@ func TestConnectWindowsInterrupted(t *testing.T) {
 	code := runCLIContext(ctx, []string{"mcpd", "c", "win", "-c", "Start-Sleep -Seconds 30"}, strings.NewReader(""), &out, &errb)
 	if code != 130 || !strings.Contains(errb.String(), "Interrupted") {
 		t.Fatalf("exit %d: %s%s", code, out.String(), errb.String())
+	}
+}
+
+// SIGTERM ends an interactive WinRM shell; only Ctrl-C is kept from
+// ending it (it interrupts the running line).
+func TestConnectWindowsShellSIGTERM(t *testing.T) {
+	if wintest.PwshPath() == "" {
+		t.Skip("pwsh not installed")
+	}
+	e := newEnv(t)
+	wr := wintest.NewWinRM(t, "admin", "s3cret")
+	rdp := wintest.NewRDP(t)
+	host, port := wr.Addr()
+	e.ok("s3cret\n", "s", "set", "rdp/admin_pw")
+	e.ok("", "p", "rdp", "host", "create", "--ref", "win", "--host", host, "--port", fmt.Sprint(rdp.Port()),
+		"--user", "admin", "--password-secret", "admin_pw", "--winrm-port", fmt.Sprint(port), "--winrm-auth", "basic")
+	stdin, w := io.Pipe() // never closed: the shell waits for input
+	defer w.Close()
+	done := make(chan int, 1)
+	var out, errb bytes.Buffer
+	go func() {
+		done <- runCLIContext(context.Background(), []string{"mcpd", "c", "win"}, stdin, &out, &errb)
+	}()
+	time.Sleep(2 * time.Second) // the shell is open and waiting
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-done:
+		if code == 0 {
+			t.Fatalf("SIGTERM reported success: %s%s", out.String(), errb.String())
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("SIGTERM did not end the shell")
 	}
 }

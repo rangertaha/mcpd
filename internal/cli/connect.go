@@ -186,7 +186,11 @@ func (g *globals) session(ctx context.Context, a *app.App, h app.Host, cmd *cli.
 			}
 		}()
 		req.Interrupt = intr
-		sctx = context.WithoutCancel(ctx)
+		// Ctrl-C must not end the session, but SIGTERM (kill, a
+		// supervisor's timeout) must.
+		var stopTerm context.CancelFunc
+		sctx, stopTerm = signal.NotifyContext(context.WithoutCancel(ctx), syscall.SIGTERM)
+		defer stopTerm()
 	}
 	if (h.Kind == app.KindSSH || h.Kind == app.KindK8s) && req.Command == "" && !cmd.Bool("no-tty") {
 		restore, err := g.rawTerminal(&req.Term)
