@@ -395,10 +395,19 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 				applyErr = fmt.Errorf("created the replacement, but deleting the old object failed (delete it by hand): %w", err)
 			}
 		} else {
-			// The create failed: the old object stays and so does its state.
-			_, _ = r.e.Store.AddChange(context.WithoutCancel(ctx), store.Change{Run: r.run, Plan: r.plan, Address: nr.Address, Action: nr.Action,
-				Status: StatusFailed, Before: jsonOf(nr.Before), Output: nr.Diagnostics, Error: applyErr.Error()})
-			return applyErr
+			// The create failed part way and left a new object. Delete
+			// it, so the old object and its state stay as they were.
+			partial := *deposed
+			partial.prior, partial.private = res.State, res.Private
+			if derr := r.destroyWith(ctx, store.Resource{}, &partial); derr == nil {
+				_, _ = r.e.Store.AddChange(context.WithoutCancel(ctx), store.Change{Run: r.run, Plan: r.plan, Address: nr.Address, Action: nr.Action,
+					Status: StatusFailed, Before: jsonOf(nr.Before), Output: nr.Diagnostics, Error: applyErr.Error()})
+				return applyErr
+			} else {
+				// It could not be deleted: track it, tainted, so the next
+				// apply replaces it; the old object is named for cleanup.
+				applyErr = fmt.Errorf("%w; the partly created replacement could not be deleted (%v), so it is now recorded, tainted; the old object (%s) still exists: delete it by hand", applyErr, derr, idOf(deposed.prior))
+			}
 		}
 	}
 	c := store.Change{Run: r.run, Plan: r.plan, Address: nr.Address, Action: nr.Action, Status: StatusOK,
@@ -684,4 +693,17 @@ func (r *runState) expected(addr, action string) error {
 		return fmt.Errorf("now planned to %s, but the preview showed %s; nothing was changed: run the command again", action, want)
 	}
 	return nil
+}
+
+// idOf returns an object's id attribute, for messages.
+func idOf(v cty.Value) string {
+	v, _ = v.UnmarkDeep()
+	if v.IsNull() || !v.IsKnown() || !v.Type().IsObjectType() || !v.Type().HasAttribute("id") {
+		return "id unknown"
+	}
+	id := v.GetAttr("id")
+	if id.IsNull() || !id.IsKnown() || id.Type() != cty.String {
+		return "id unknown"
+	}
+	return id.AsString()
 }

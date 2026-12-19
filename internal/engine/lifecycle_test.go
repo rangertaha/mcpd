@@ -285,3 +285,54 @@ func TestApplyExpect(t *testing.T) {
 		t.Fatalf("expected create refused: %+v", rep)
 	}
 }
+
+// A create-before-destroy replacement that fails part way is cleaned up,
+// or, if it cannot be, recorded tainted: no object goes untracked.
+func TestCreateBeforeDestroyPartialFailure(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	dir := t.TempDir()
+	spec := func(name, content string) string {
+		return `{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "` + dir + `/` + name + `", "content": "` + content + `"},
+		  "lifecycle": {"create_before_destroy": true}}}}`
+	}
+	put(t, st, "c", spec("old", "v1"))
+	if rep, err := e.Execute(ctx, "c", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	// The replacement fails part way and can be deleted: the old object
+	// stays recorded and the partial one is gone.
+	put(t, st, "c", spec("new", "partial-fail"))
+	if rep, _ := e.Execute(ctx, "c", Options{Action: ActionApply}); rep.Status == StatusOK {
+		t.Fatal("failed create reported ok")
+	}
+	if r, _ := st.GetResource(ctx, "c", "resource.f"); !strings.Contains(r.State, dir+"/old") {
+		t.Fatalf("old object not kept: %s", r.State)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "new")); err == nil {
+		t.Fatal("partial replacement left behind")
+	}
+	// It cannot be deleted: it is recorded, tainted.
+	put(t, st, "c", spec("new2", "partial-fail sticky"))
+	rep, _ := e.Execute(ctx, "c", Options{Action: ActionApply})
+	if rep.Status == StatusOK || !strings.Contains(node(rep, "resource.f").Error, "old object") {
+		t.Fatalf("%+v", node(rep, "resource.f"))
+	}
+	if r, _ := st.GetResource(ctx, "c", "resource.f"); !r.Tainted || !strings.Contains(r.State, dir+"/new2") {
+		t.Fatalf("partial replacement not tracked: tainted=%v %s", r.Tainted, r.State)
+	}
+}
+
+// A create that fails part way keeps the object it made, tainted.
+func TestPartialCreateTracked(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	f := filepath.Join(t.TempDir(), "f")
+	put(t, st, "p", `{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "`+f+`", "content": "partial-fail"}}}}`)
+	if rep, _ := e.Execute(ctx, "p", Options{Action: ActionApply}); rep.Status == StatusOK {
+		t.Fatal("failed create reported ok")
+	}
+	if r, err := st.GetResource(ctx, "p", "resource.f"); err != nil || !r.Tainted {
+		t.Fatalf("partly created object untracked: %v %+v", err, r)
+	}
+}

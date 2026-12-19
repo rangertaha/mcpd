@@ -142,6 +142,10 @@ func (f *fileRes) Create(ctx context.Context, req resource.CreateRequest, r *res
 		return
 	}
 	r.Diagnostics.Append(r.State.Set(ctx, &m)...)
+	// Test hook: fail after creating, returning the partial object.
+	if strings.HasPrefix(m.Content.ValueString(), "partial-fail") {
+		r.Diagnostics.AddError("create failed part way", "test hook")
+	}
 }
 
 // ImportState adopts an existing file by path.
@@ -186,6 +190,10 @@ func (f *fileRes) Update(ctx context.Context, req resource.UpdateRequest, r *res
 func (f *fileRes) Delete(ctx context.Context, req resource.DeleteRequest, r *resource.DeleteResponse) {
 	var m fileModel
 	r.Diagnostics.Append(req.State.Get(ctx, &m)...)
+	if strings.Contains(m.Content.ValueString(), "sticky") { // test hook
+		r.Diagnostics.AddError("delete failed", "test hook")
+		return
+	}
 	if err := os.Remove(m.Filename.ValueString()); err != nil && !os.IsNotExist(err) {
 		r.Diagnostics.AddError("delete failed", err.Error())
 	}

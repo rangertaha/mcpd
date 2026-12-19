@@ -324,10 +324,15 @@ func (p *Provider) Import(ctx context.Context, typ, id string) ([]Imported, Diag
 
 func (p *Provider) state(s *Schema, r stateResp) (StateResult, error) {
 	out := StateResult{Private: r.private, Diagnostics: r.diags}
-	if err := r.diags.Err(); err != nil {
-		return out, err
-	}
+	// State comes back with errors too: a create that failed part way
+	// returns the object it made, which must be tracked, as Terraform does.
 	v, err := decode(s.Block, r.state)
+	if derr := r.diags.Err(); derr != nil {
+		if err == nil {
+			out.State = StripWriteOnly(s.Block, v)
+		}
+		return out, derr
+	}
 	if err != nil {
 		return out, fmt.Errorf("decode state: %w", err)
 	}
