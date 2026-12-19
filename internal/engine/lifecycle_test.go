@@ -267,3 +267,21 @@ func TestReplaceTriggeredBySensitive(t *testing.T) {
 		t.Fatalf("%v a=%s b=%s", err, node(rep, "resource.a").Action, node(rep, "resource.b").Action)
 	}
 }
+
+// An apply with a preview refuses an action the preview did not show.
+func TestApplyExpect(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	f := filepath.Join(t.TempDir(), "f")
+	put(t, st, "x", `{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "`+f+`", "content": "a"}}}}`)
+	rep, _ := e.Execute(ctx, "x", Options{Action: ActionApply, Expect: map[string]string{"resource.f": store.ActionUpdate}})
+	if rep == nil || rep.Status == StatusOK || !strings.Contains(node(rep, "resource.f").Error, "preview showed update") {
+		t.Fatalf("unexpected create ran: %+v", rep)
+	}
+	if _, err := os.Stat(f); err == nil {
+		t.Fatal("file created")
+	}
+	if rep, _ := e.Execute(ctx, "x", Options{Action: ActionApply, Expect: map[string]string{"resource.f": store.ActionCreate}}); rep.Status != StatusOK {
+		t.Fatalf("expected create refused: %+v", rep)
+	}
+}

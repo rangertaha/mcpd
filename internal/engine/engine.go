@@ -69,6 +69,10 @@ type Options struct {
 	// Spec, if set, is planned or applied instead of the stored spec (the
 	// plan must exist): previewing a change before it is saved.
 	Spec []byte
+	// Expect, if set, is the action previewed for each node (address ->
+	// action). An apply refuses to act on a node whose planned action
+	// differs, so nothing runs that the caller did not see.
+	Expect map[string]string
 	// ReadOnly runs for a read-only caller, as if ctx were marked with
 	// ReadOnly (for runs started on another context, like queued jobs).
 	ReadOnly bool
@@ -171,7 +175,7 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		e: e, spec: spec, graph: g, plan: name, run: run, action: o.Action, vars: vars, par: par,
 		values: map[string]cty.Value{}, sens: map[string]map[string]bool{}, blocks: map[string]*tfplugin.Block{},
 		results: map[string]*NodeResult{}, provs: map[string]*provEntry{}, used: map[string]any{}, slots: o.Slots,
-		refreshFirst: !o.NoRefresh,
+		refreshFirst: !o.NoRefresh, expect: o.Expect,
 	}
 	defer r.releaseProviders()
 
@@ -327,6 +331,7 @@ type runState struct {
 	sens         map[string]map[string]bool // sensitive top-level attributes per node
 	blocks       map[string]*tfplugin.Block // schema per node
 	results      map[string]*NodeResult
+	expect       map[string]string
 	planned      map[string][2]cty.Value // prior and planned values of each resource, for replace_triggered_by
 	provs        map[string]*provEntry
 	used         map[string]any // context entries read, for the run record

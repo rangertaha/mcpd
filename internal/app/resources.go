@@ -456,22 +456,36 @@ func (a *App) ResourceChange(ctx context.Context, verb string, r ResourceRequest
 		}
 		return &Change{Report: rep}, err
 	}
+	preview := map[string]string{}
+	for _, n := range rep.Nodes {
+		if n.Action != store.ActionNoop && n.Action != store.ActionRead {
+			preview[n.Address] = n.Action
+		}
+	}
 	commit := func(ctx context.Context) (*engine.Report, error) {
-		cur, err := a.Store.GetPlan(ctx, name)
-		if err != nil {
+		// Save the new spec only if the plan is still what was previewed
+		// and no run holds it; then apply only what the preview showed.
+		if err := a.Store.SwapSpec(ctx, name, old.Spec, p.Spec); err != nil {
+			if errors.Is(err, store.ErrPlanChanged) {
+				return nil, fmt.Errorf("%s %q changed or is being changed since this plan was made; run the command again", r.Type, r.Name)
+			}
 			return nil, err
 		}
-		if cur.Spec != old.Spec {
-			return nil, fmt.Errorf("%s %q changed since this plan was made; run the command again", r.Type, r.Name)
-		}
-		if err := a.Store.UpdatePlan(ctx, p); err != nil {
-			return nil, err
-		}
-		rep, err := a.Engine.Execute(ctx, name, engine.Options{Action: engine.ActionApply})
+		rep, err := a.Engine.Execute(ctx, name, engine.Options{Action: engine.ActionApply, Expect: preview})
 		if err != nil {
+			// Not started (the plan was locked in between): put the old
+			// spec back, unless someone changed it since.
+			if rep == nil {
+				_ = a.Store.SwapSpec(context.WithoutCancel(ctx), name, p.Spec, old.Spec)
+			}
 			return rep, err
 		}
 		if rep.Status != engine.StatusOK {
+			if unchanged(rep) {
+				// Refused before acting (say, the plan now differs from
+				// the preview): the spec goes back too.
+				_ = a.Store.SwapSpec(context.WithoutCancel(ctx), name, p.Spec, old.Spec)
+			}
 			return rep, reportErr(rep)
 		}
 		if verb == catalog.VerbDelete {
@@ -655,4 +669,15 @@ func (a *App) ResourceProtect(ctx context.Context, r ResourceRequest, on bool) e
 		}
 	}
 	return a.Engine.Protect(ctx, plan, "resource."+r.Name, on)
+}
+
+// unchanged reports whether a failed run changed nothing: no node
+// finished an action.
+func unchanged(rep *engine.Report) bool {
+	for _, n := range rep.Nodes {
+		if n.Status == engine.StatusOK && n.Action != store.ActionNoop && n.Action != store.ActionRead {
+			return false
+		}
+	}
+	return true
 }

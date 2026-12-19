@@ -304,6 +304,9 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 	if nr.Action == store.ActionReplace && protected {
 		return errProtected(nr.Address, "replace")
 	}
+	if err := r.expected(nr.Address, nr.Action); err != nil {
+		return err
+	}
 	before := view(b, prior, sens)
 	if !prior.IsNull() {
 		nr.Before = before
@@ -482,6 +485,9 @@ func (r *runState) destroy(ctx context.Context, s store.Resource) (err error) {
 	}()
 	if r.protected(s) {
 		return errProtected(s.Address, "delete")
+	}
+	if err := r.expected(s.Address, store.ActionDelete); err != nil {
+		return err
 	}
 	if r.action == ActionPlan {
 		nr.Status = StatusPlanned
@@ -662,4 +668,20 @@ func (r *runState) outputs(ctx context.Context) map[string]any {
 		out[name] = tfplugin.ToGo(uv)
 	}
 	return out
+}
+
+// expected refuses, in an apply with a preview, an action the preview
+// did not show.
+func (r *runState) expected(addr, action string) error {
+	if r.expect == nil || r.action != ActionApply {
+		return nil
+	}
+	want, ok := r.expect[addr]
+	if !ok {
+		want = store.ActionNoop
+	}
+	if want != action {
+		return fmt.Errorf("now planned to %s, but the preview showed %s; nothing was changed: run the command again", action, want)
+	}
+	return nil
 }

@@ -375,3 +375,22 @@ func (s *Store) ResourcesOfType(ctx context.Context, typ string) ([]Resource, er
 func (s *Store) SetProtected(ctx context.Context, plan, address string, on bool) error {
 	return affected(s.with(ctx).Model(&Resource{}).Where("plan = ? AND address = ?", plan, address).Update("protected", on), "resource", plan+"/"+address)
 }
+
+// ErrPlanChanged reports that a plan's spec changed, or that a run holds
+// it, since a caller read it.
+var ErrPlanChanged = errors.New("the plan changed or is running")
+
+// SwapSpec replaces a plan's spec with spec only if it is still old and
+// no run holds the plan: compare-and-swap, so two confirmed changes
+// cannot both pass.
+func (s *Store) SwapSpec(ctx context.Context, name, old, spec string) error {
+	tx := s.with(ctx).Model(&Plan{}).Where("name = ? AND spec = ? AND locked_by = 0", name, old).
+		Updates(map[string]any{"spec": spec, "updated_at": time.Now()})
+	if tx.Error != nil {
+		return tx.Error
+	}
+	if tx.RowsAffected == 0 {
+		return ErrPlanChanged
+	}
+	return nil
+}

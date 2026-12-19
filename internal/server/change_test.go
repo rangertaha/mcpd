@@ -53,10 +53,41 @@ func TestChangeSavedOnlyOnCommit(t *testing.T) {
 	if _, err := other.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ch.Commit(ctx); err == nil || !strings.Contains(err.Error(), "changed since") {
+	if _, err := ch.Commit(ctx); err == nil || !strings.Contains(err.Error(), "since this plan was made") {
 		t.Fatalf("stale commit: %v", err)
 	}
 	if b, _ := os.ReadFile(f); string(b) != "three" {
 		t.Fatalf("content %q", b)
+	}
+}
+
+// A commit is refused while a run holds the plan, and leaves the spec as
+// it was.
+func TestChangeRefusedWhileLocked(t *testing.T) {
+	c, a := start(t)
+	ctx := context.Background()
+	c.ok("plugin_install", map[string]any{"source": testProvider})
+	f := filepath.Join(t.TempDir(), "f")
+	req := func(content string) app.ResourceRequest {
+		return app.ResourceRequest{Provider: "mcpdtest", Type: "mcpdtest_file", Name: "f", Attrs: map[string]any{"filename": f, "content": content}}
+	}
+	name := app.ResourcePlanName("mcpdtest", "mcpdtest_file", "f")
+	ch, _ := a.ResourceChange(ctx, catalog.VerbCreate, req("one"))
+	if _, err := ch.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := a.Store.GetPlan(ctx, name)
+	ch, err := a.ResourceChange(ctx, catalog.VerbUpdate, req("two"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Store.LockPlan(ctx, name, 999); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ch.Commit(ctx); err == nil {
+		t.Fatal("commit while locked succeeded")
+	}
+	if cur, _ := a.Store.GetPlan(ctx, name); cur.Spec != saved.Spec {
+		t.Fatal("spec saved although the commit was refused")
 	}
 }
