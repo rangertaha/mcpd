@@ -285,3 +285,15 @@ func TestRemoveUnderLock(t *testing.T) {
 		t.Fatalf("versions left: %v", entries)
 	}
 }
+
+// A provider installed from another registry stands in for that address
+// on later runs (the recorded source parses back to it).
+func TestStandsInOtherRegistry(t *testing.T) {
+	p := store.Plugin{Name: "foo", Kind: store.KindTerraform, Source: "registry.example.com/acme/foo"}
+	if err := standsIn(p, "registry.example.com/acme/foo"); err != nil {
+		t.Fatal(err)
+	}
+	if err := standsIn(p, "registry.terraform.io/acme/foo"); err == nil {
+		t.Fatal("another registry's provider accepted")
+	}
+}

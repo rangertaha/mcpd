@@ -350,3 +350,21 @@ func TestSumsFile(t *testing.T) {
 		}
 	}
 }
+
+// A source on another registry, as recorded after installing it, parses
+// back to that registry: the next run must recognise the install.
+func TestParseSourceOtherRegistry(t *testing.T) {
+	src, err := ParseSource("Registry.Example.com/acme/foo")
+	if err != nil || src.Kind != FromRegistry || src.Host != "registry.example.com" || src.Owner != "acme" || src.Repo != "foo" {
+		t.Fatalf("%+v %v", src, err)
+	}
+	if src, err := ParseSource("registry.example.com/acme/foo@1.2.3"); err != nil || src.Version != "1.2.3" {
+		t.Fatalf("%+v %v", src, err)
+	}
+	// Still GitHub: owner/repo, and github.com/owner/repo.
+	for _, s := range []string{"acme/foo", "github.com/acme/foo"} {
+		if src, err := ParseSource(s); err != nil || src.Kind != FromGitHub {
+			t.Fatalf("%s: %+v %v", s, src, err)
+		}
+	}
+}

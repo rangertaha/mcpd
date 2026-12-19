@@ -98,6 +98,12 @@ func ParseSource(s string) (Source, error) {
 		src.Kind, spec = FromGitHub, strings.TrimPrefix(spec, "github.com/")
 	case strings.HasPrefix(spec, "https://github.com/"):
 		src.Kind, spec = FromGitHub, strings.TrimSuffix(strings.TrimPrefix(spec, "https://github.com/"), ".git")
+	case strings.Count(spec, "/") == 2 && strings.Contains(spec[:strings.Index(spec, "/")], "."):
+		// HOSTNAME/NAMESPACE/TYPE on another registry, as plans may give
+		// it (and as it is recorded once installed).
+		var host string
+		host, spec, _ = strings.Cut(spec, "/")
+		src.Kind, src.Host = FromRegistry, strings.ToLower(host)
 	default:
 		src.Kind = FromGitHub
 	}
