@@ -205,7 +205,7 @@ func (r *runState) readData(ctx context.Context, nr *NodeResult, prov tfplugin.I
 		return err
 	}
 	return r.e.Store.Commit(context.WithoutCancel(ctx), r.plan, nr.Address, &store.Resource{
-		Plan: r.plan, Address: nr.Address, Kind: store.NodeData, Plugin: key, Type: n.Type,
+		Plan: r.plan, Address: nr.Address, Kind: store.NodeData, Plugin: key, ProviderDecl: r.decl(key), Type: n.Type,
 		State: string(state), View: string(jsonOf(v)), DependsOn: r.graph.Deps[nr.Address],
 	}, c)
 }
@@ -397,7 +397,7 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 		c.Status, c.Error = StatusFailed, applyErr.Error()
 	}
 	err = r.e.Store.Commit(context.WithoutCancel(ctx), r.plan, nr.Address, &store.Resource{
-		Plan: r.plan, Address: nr.Address, Kind: store.NodeResource, Plugin: key, Type: n.Type, SchemaVersion: schema.Version,
+		Plan: r.plan, Address: nr.Address, Kind: store.NodeResource, Plugin: key, ProviderDecl: r.decl(key), Type: n.Type, SchemaVersion: schema.Version,
 		State: string(state), View: string(jsonOf(after)), Private: res.Private, DependsOn: r.graph.Deps[nr.Address], Tainted: tainted,
 		Protected: protected,
 	}, c)

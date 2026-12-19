@@ -45,10 +45,14 @@ const (
 // sensitive attributes redacted, safe to hand to agents without asking
 // the provider again.
 type Resource struct {
-	Plan          string   `json:"plan" gorm:"primaryKey"`
-	Address       string   `json:"address" gorm:"primaryKey"` // resource.NAME or data.NAME
-	Kind          string   `json:"kind" gorm:"not null;default:resource"`
-	Plugin        string   `json:"plugin" gorm:"not null"`
+	Plan    string `json:"plan" gorm:"primaryKey"`
+	Address string `json:"address" gorm:"primaryKey"` // resource.NAME or data.NAME
+	Kind    string `json:"kind" gorm:"not null;default:resource"`
+	Plugin  string `json:"plugin" gorm:"not null"` // the plan's provider key (a plugin name, alias or MODULE/KEY)
+	// ProviderDecl is the provider declaration the object was made with
+	// (JSON), so it can still be deleted after the plan drops that
+	// provider, alias or module.
+	ProviderDecl  string   `json:"-" gorm:"column:provider_decl"`
 	Type          string   `json:"type" gorm:"not null;index:resources_type"` // resource or data source type
 	SchemaVersion int64    `json:"schema_version"`
 	State         string   `json:"-" gorm:"not null"`
@@ -161,6 +165,17 @@ func (s *Store) Commit(ctx context.Context, plan, address string, put *Resource,
 		}
 		return tx.Create(&c).Error
 	})
+}
+
+// ProviderDecl returns the provider declaration recorded for a provider
+// key in a plan's state, or "".
+func (s *Store) ProviderDecl(ctx context.Context, plan, key string) (string, error) {
+	var decls []string
+	err := s.with(ctx).Model(&Resource{}).Where("plan = ? AND plugin = ? AND provider_decl <> ''", plan, key).Limit(1).Pluck("provider_decl", &decls).Error
+	if err != nil || len(decls) == 0 {
+		return "", err
+	}
+	return decls[0], nil
 }
 
 // GetResource returns one recorded node.

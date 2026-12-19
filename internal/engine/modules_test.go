@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -217,5 +218,32 @@ func TestModuleSensitivityAndTypes(t *testing.T) {
 	rep, _ = e.Execute(ctx, "typed", Options{Action: ActionApply})
 	if rep == nil || rep.Status == StatusOK || !strings.Contains(fmt.Sprint(rep), "input m.n") {
 		t.Fatalf("bad reference type accepted: %+v", rep)
+	}
+}
+
+// Objects made through a module's own provider can still be deleted
+// after the module is removed from the plan.
+func TestOrphanAfterModuleRemoved(t *testing.T) {
+	e, st, _ := setup(t)
+	ctx := context.Background()
+	f := filepath.Join(t.TempDir(), "f")
+	put(t, st, "block", fmt.Sprintf(`{
+	  "providers": {"alt": {"plugin": "mcpdtest"}},
+	  "resources": {"f": {"type": "mcpdtest_file", "provider": "alt", "config": {"filename": %q, "content": "x"}}}
+	}`, f))
+	put(t, st, "outer", `{"modules": {"m": {"plan": "block"}}}`)
+	if rep, err := e.Execute(ctx, "outer", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	if r, _ := st.GetResource(ctx, "outer", "resource.m/f"); r.Plugin != "m/alt" {
+		t.Fatalf("plugin key %q", r.Plugin)
+	}
+	put(t, st, "outer", `{}`)
+	rep, err := e.Execute(ctx, "outer", Options{Action: ActionApply})
+	if err != nil || rep.Status != StatusOK {
+		t.Fatalf("orphan delete: %v %+v", err, rep)
+	}
+	if _, err := os.Stat(f); err == nil {
+		t.Fatal("orphaned file not deleted")
 	}
 }

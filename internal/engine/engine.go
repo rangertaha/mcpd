@@ -413,7 +413,18 @@ func (r *runState) provider(ctx context.Context, key string) (tfplugin.Interface
 		plugin := key
 		var cfg map[string]any
 		hasCfg := false
-		if p, ok := r.spec.Providers[key]; ok {
+		decl, declared := r.spec.Providers[key]
+		if !declared {
+			// Gone from the plan (an alias or module removed): use the
+			// declaration its objects were made with, to delete them.
+			if raw, err := r.e.Store.ProviderDecl(ctx, r.plan, key); err == nil && raw != "" {
+				var p Provider
+				if json.Unmarshal([]byte(raw), &p) == nil {
+					decl, declared = &p, true
+				}
+			}
+		}
+		if p, ok := decl, declared; ok {
 			if p.Plugin != "" {
 				plugin = p.Plugin
 			}
@@ -429,7 +440,7 @@ func (r *runState) provider(ctx context.Context, key string) (tfplugin.Interface
 		pe.plugin = plugin
 		ref := plugin
 		if r.e.Resolve != nil {
-			if ref, pe.err = r.e.Resolve(ctx, r.plan, plugin, r.spec.Providers[key]); pe.err != nil {
+			if ref, pe.err = r.e.Resolve(ctx, r.plan, plugin, decl); pe.err != nil {
 				pe.err = fmt.Errorf("provider %s: %w", key, pe.err)
 				return
 			}
@@ -647,4 +658,18 @@ func (e *Engine) keepAlive(ctx context.Context, run int64) func() {
 		}
 	}()
 	return func() { close(done) }
+}
+
+// decl is the provider declaration recorded with objects made through
+// key: the plan's own, with the plugin name filled in.
+func (r *runState) decl(key string) string {
+	p := Provider{Plugin: key}
+	if d, ok := r.spec.Providers[key]; ok && d != nil {
+		p = *d
+		if p.Plugin == "" {
+			p.Plugin = key
+		}
+	}
+	b, _ := json.Marshal(p)
+	return string(b)
 }
