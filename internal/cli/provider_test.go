@@ -194,3 +194,15 @@ func TestProviderCommands(t *testing.T) {
 		t.Fatalf("import twice: %s", errs)
 	}
 }
+
+// An --output the CLI cannot give is refused, not printed as a table.
+func TestOutputFormatChecked(t *testing.T) {
+	e := newEnv(t)
+	e.ok("", "plugin", "install", buildTestProvider(t), "--name", "mcpdtest")
+	for _, o := range []string{"json", "yaml", "txt"} {
+		if out, errs, code := e.run("", "p", "mcpdtest", "file", "list", "-o", o); code == 0 || !strings.Contains(errs, "want table or text") {
+			t.Fatalf("-o %s: exit %d: %s%s", o, code, out, errs)
+		}
+	}
+	e.ok("", "p", "mcpdtest", "file", "list", "-o", "text")
+}

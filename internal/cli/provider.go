@@ -60,7 +60,7 @@ value from a file; secret://NAME refers to a stored secret, and is the
 only way to give a sensitive attribute.`,
 		DisableSliceFlagSeparator: true,
 		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "output", Aliases: []string{"o"}, Value: "table", Usage: "table or text"},
+			&cli.StringFlag{Name: "output", Aliases: []string{"o"}, Value: "table", Usage: "table or text", Validator: outputFormat},
 			&cli.StringFlag{Name: "query", Usage: "show only these attributes: a.b, list[0].c, comma separated"},
 		},
 	}
@@ -817,6 +817,15 @@ func fileValue(v any) any {
 		}
 	}
 	return v
+}
+
+// outputFormat refuses an --output the CLI cannot give, rather than
+// printing a table for it.
+func outputFormat(s string) error {
+	if s != "table" && s != "text" {
+		return fmt.Errorf("--output %q: want table or text", s)
+	}
+	return nil
 }
 
 // secretName reports whether s can name a secret.
