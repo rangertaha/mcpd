@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -465,9 +466,27 @@ func (m *Manager) Exists(ctx context.Context, t Target, path string) (string, bo
 	if err != nil {
 		return "", false, err
 	}
+	if res.TimedOut {
+		return "", false, fmt.Errorf("check %s:%s: timed out", t, path)
+	}
 	out := strings.TrimSpace(res.Stdout)
+	if res.ExitCode != 0 {
+		return "", false, fmt.Errorf("check %s:%s: %s", t, path, strings.TrimSpace(res.Stderr))
+	}
 	if out == "MISSING" {
 		return "", false, nil
 	}
-	return strings.ToLower(out), true, nil
+	sum := strings.ToLower(out)
+	if !sha256Hex.MatchString(sum) {
+		// A file it cannot read (locked, denied) gives no hash: say so,
+		// rather than report a file with an empty hash.
+		msg := strings.TrimSpace(res.Stderr)
+		if msg == "" {
+			msg = "no hash read"
+		}
+		return "", false, fmt.Errorf("check %s:%s: %s", t, path, msg)
+	}
+	return sum, true, nil
 }
+
+var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)

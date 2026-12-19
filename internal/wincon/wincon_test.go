@@ -210,6 +210,14 @@ func TestWinRM(t *testing.T) {
 	if _, ok, err := m.Exists(ctx, tg, path); err != nil || ok {
 		t.Fatalf("removed: %v %v", ok, err)
 	}
+	// A file it cannot read is an error, not a file with no hash.
+	locked := dir + "/locked.bin"
+	if err := os.WriteFile(locked, data, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if sum, ok, err := m.Exists(ctx, tg, locked); err == nil {
+		t.Fatalf("unreadable file: sum %q, exists %v", sum, ok)
+	}
 	if err := m.Remove(ctx, tg, path); err != nil {
 		t.Fatalf("remove missing: %v", err)
 	}
