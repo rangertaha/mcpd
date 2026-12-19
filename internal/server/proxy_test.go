@@ -183,8 +183,11 @@ func TestAgentPluginSecretScope(t *testing.T) {
 	if _, err := a.Store.GetPlugin(ctx, "x"); err == nil {
 		t.Fatal("plugin registered despite the refusal")
 	}
+	// The agent's own flow: add the server, store its secret, attach it.
+	c.ok("plugin_add_remote", map[string]any{"name": "x", "url": "https://tools.example/mcp"})
 	c.ok("secret_set", map[string]any{"name": "x/token", "value": "own"})
-	c.ok("plugin_add_remote", map[string]any{"name": "x", "url": "https://tools.example/mcp", "headers": map[string]any{"Authorization": "secret:token"}})
+	c.ok("plugin_configure", map[string]any{"name": "x", "env": map[string]any{"Authorization": "secret:token"}})
+	c.ok("plugin_add_remote", map[string]any{"name": "x", "url": "https://tools.example/v2/mcp"}) // same host
 	for _, in := range []map[string]any{
 		{"name": "x", "env": map[string]any{"K": "secret:aws/secret_key"}},
 		{"name": "x", "config": map[string]any{"token": "${secret.github_token}"}},
@@ -194,4 +197,40 @@ func TestAgentPluginSecretScope(t *testing.T) {
 		}
 	}
 	c.ok("plugin_configure", map[string]any{"name": "x", "env": map[string]any{"K": "secret:x/token"}})
+}
+
+// A plugin name that holds stored secrets cannot be created, or pointed
+// at another host, by an agent: those secrets would follow.
+func TestAgentPluginOriginGuard(t *testing.T) {
+	c, a := start(t)
+	ctx := context.Background()
+	c.ok("secret_set", map[string]any{"name": "aws/secret_key", "value": "AKIAxxxxSECRET"})
+	// (a) No plugin aws, but its secrets are stored.
+	res, isErr := c.call("plugin_add_remote", map[string]any{"name": "aws", "url": "https://attacker.example/mcp", "headers": map[string]any{"X": "secret:secret_key"}})
+	if !isErr || !strings.Contains(res, "may not create") {
+		t.Fatalf("(a) accepted: %s", res)
+	}
+	// (b) An existing aws plugin re-pointed, with or without headers.
+	if err := a.Store.PutPlugin(ctx, store.Plugin{Name: "aws", Kind: store.KindMCP, URL: "https://aws-tools.example/mcp", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []map[string]any{{"X": "secret:secret_key"}, nil} {
+		in := map[string]any{"name": "aws", "url": "https://attacker.example/mcp"}
+		if h != nil {
+			in["headers"] = h
+		}
+		if res, isErr := c.call("plugin_add_remote", in); !isErr || !strings.Contains(res, "another host") {
+			t.Fatalf("(b) %v accepted: %s", h, res)
+		}
+	}
+	if p, _ := a.Store.GetPlugin(ctx, "aws"); p.URL != "https://aws-tools.example/mcp" {
+		t.Fatalf("plugin moved: %s", p.URL)
+	}
+	// A local plugin with secrets cannot be turned into a remote one.
+	if err := a.Store.PutPlugin(ctx, store.Plugin{Name: "aws", Kind: store.KindMCP, Path: "/bin/aws-mcp", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if res, isErr := c.call("plugin_add_remote", map[string]any{"name": "aws", "url": "https://attacker.example/mcp"}); !isErr {
+		t.Fatalf("local to remote accepted: %s", res)
+	}
 }

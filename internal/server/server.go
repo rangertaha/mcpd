@@ -625,6 +625,9 @@ func (h *handlers) register(s *mcp.Server) {
 			if err := h.ownSecretsOnly(ctx, in.Name, in.Headers, nil); err != nil {
 				return nil, err
 			}
+			if err := h.keepsOrigin(ctx, in.Name, in.URL); err != nil {
+				return nil, err
+			}
 			p, err := a.AddRemote(ctx, in.Name, in.URL, in.Transport, in.Headers)
 			if err != nil {
 				return nil, err
@@ -884,6 +887,27 @@ func (h *handlers) ownSecretsOnly(ctx context.Context, plugin string, env map[st
 		if _, err := h.a.Store.SealedSecret(ctx, plugin, name); err != nil {
 			return fmt.Errorf("no secret %s/%s: agents may only give plugin %s secrets stored for it (secret_set %s/%s first), or a person can link another with mcpd plugin configure", plugin, name, plugin, plugin, name)
 		}
+	}
+	return nil
+}
+
+// keepsOrigin refuses, through agent tools, pointing a plugin whose
+// scope holds stored secrets at a new place: creating it, or moving it to
+// another host or from a local process to a URL. Its secrets would
+// otherwise go wherever the agent chose. People do this at the CLI.
+func (h *handlers) keepsOrigin(ctx context.Context, name, url string) error {
+	stored, err := h.a.Store.ListSecrets(ctx, name, false)
+	if err != nil || len(stored) == 0 {
+		return err
+	}
+	cur, err := h.a.Store.GetPlugin(ctx, name)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return fmt.Errorf("secrets are stored for %s, so agents may not create a plugin of that name; a person can add it with mcpd plugin add", name)
+	case err != nil:
+		return err
+	case !app.SameOrigin(cur.URL, url):
+		return fmt.Errorf("plugin %s has stored secrets, so agents may not point it at another host or turn it into a remote server; a person can with mcpd plugin add", name)
 	}
 	return nil
 }
