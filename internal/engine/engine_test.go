@@ -374,3 +374,28 @@ func TestNeedsReplace(t *testing.T) {
 		t.Fatal("unknownAsNull")
 	}
 }
+
+// When an object deleted outside mcpd cannot be created again, its
+// record (and protection) is kept.
+func TestRecreateFailureKeepsProtection(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	dir := filepath.Join(t.TempDir(), "d")
+	put(t, st, "r", `{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "`+dir+`/f", "content": "x"}}}}`)
+	if rep, err := e.Execute(ctx, "r", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	if err := st.SetProtected(ctx, "r", "resource.f", true); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(dir, "f"))
+	os.Chmod(dir, 0o500) // the create will fail
+	defer os.Chmod(dir, 0o700)
+	if rep, _ := e.Execute(ctx, "r", Options{Action: ActionApply}); rep == nil || rep.Status == StatusOK {
+		t.Fatalf("create into a read-only directory succeeded: %+v", rep)
+	}
+	r, err := st.GetResource(ctx, "r", "resource.f")
+	if err != nil || !r.Protected {
+		t.Fatalf("record or protection lost: %v %+v", err, r)
+	}
+}

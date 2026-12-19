@@ -262,9 +262,8 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 		}
 		if rr.State.IsNull() {
 			nr.Diagnostics = "the object no longer exists; it will be created"
-			if r.action == ActionApply {
-				_ = r.e.Store.DeleteResource(context.WithoutCancel(ctx), r.plan, nr.Address)
-			}
+			// The row stays until the new object is committed: if the
+			// create fails, its protection and settings are not lost.
 			stored = store.Resource{}
 		}
 		refreshed = !rr.State.RawEquals(prior)
