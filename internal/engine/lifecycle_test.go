@@ -610,7 +610,7 @@ func TestRefreshOrphanAndTainted(t *testing.T) {
 	_ = os.Remove(b)
 	put(t, st, "o", fmt.Sprintf(`{"resources": {"a": {"type": "mcpdtest_file", "config": {"filename": %q, "content": "x"}}}}`, a))
 	rep, err := e.Execute(ctx, "o", Options{Action: ActionPlan})
-	if err != nil || rep.Status != StatusOK || node(rep, "resource.b").Action != store.ActionNoop {
+	if err != nil || rep.Status != StatusOK || node(rep, "resource.b").Action != store.ActionForget {
 		t.Fatalf("plan for a gone orphan: %v %+v", err, node(rep, "resource.b"))
 	}
 	expect := map[string]string{}

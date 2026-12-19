@@ -815,7 +815,7 @@ func noChange(rep *engine.Report) bool {
 	return true
 }
 
-var symbols = map[string]string{"create": "+", "update": "~", "replace": "-/+", "delete": "-", "no-op": " ", "read": "<="}
+var symbols = map[string]string{"create": "+", "update": "~", "replace": "-/+", "delete": "-", "forget": "-", "no-op": " ", "read": "<="}
 
 // printChange shows planned or applied changes, attribute by attribute.
 func (g *globals) printChange(rep *engine.Report) {

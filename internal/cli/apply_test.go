@@ -120,3 +120,18 @@ func TestPlanCreateRefusesClearSecret(t *testing.T) {
 		t.Fatalf("plan create: exit %d: %s", code, errs)
 	}
 }
+
+// Deleting a resource already gone outside mcpd forgets it.
+func TestDeleteGoneResource(t *testing.T) {
+	e := newEnv(t)
+	e.ok("", "plugin", "install", buildTestProvider(t), "--name", "mcpdtest")
+	f := filepath.Join(t.TempDir(), "f")
+	e.ok("", "p", "mcpdtest", "file", "create", "--name", "g", "--filename", f, "--content", "x", "--yes")
+	_ = os.Remove(f)
+	if out := e.ok("", "p", "mcpdtest", "file", "delete", "--name", "g", "--yes"); strings.Contains(out, "No changes") {
+		t.Fatalf("delete said: %s", out)
+	}
+	if _, _, code := e.run("", "p", "mcpdtest", "file", "get", "--name", "g"); code == 0 {
+		t.Fatal("still recorded")
+	}
+}

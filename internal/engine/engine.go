@@ -646,7 +646,7 @@ func summarize(action string, nodes []NodeResult) string {
 		}
 	}
 	var parts []string
-	for _, k := range []string{store.ActionCreate, store.ActionUpdate, store.ActionReplace, store.ActionDelete, store.ActionRead, store.ActionNoop, StatusFailed, StatusSkipped} {
+	for _, k := range []string{store.ActionCreate, store.ActionUpdate, store.ActionReplace, store.ActionDelete, store.ActionForget, store.ActionRead, store.ActionNoop, StatusFailed, StatusSkipped} {
 		if counts[k] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", counts[k], k))
 		}

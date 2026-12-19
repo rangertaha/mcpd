@@ -266,3 +266,22 @@ func TestAgentEmptyDefaultAccepted(t *testing.T) {
 		t.Fatalf("literal default: %s", res)
 	}
 }
+
+// Deleting a resource already deleted outside mcpd removes it from
+// state; it does not report "no changes" and stay recorded.
+func TestAgentDeleteGoneResource(t *testing.T) {
+	c, a := start(t)
+	ctx := context.Background()
+	c.ok("plugin_install", map[string]any{"source": testProvider, "name": "mcpdtest"})
+	f := filepath.Join(t.TempDir(), "x.txt")
+	args := map[string]any{"provider": "mcpdtest", "type": "file", "name": "g"}
+	c.ok("resource_create", map[string]any{"provider": "mcpdtest", "type": "file", "name": "g", "attributes": map[string]any{"filename": f, "content": "a"}})
+	_ = os.Remove(f)
+	c.ok("resource_delete", args)
+	if _, err := a.Store.GetPlan(ctx, "p.mcpdtest.mcpdtest_file.g"); err == nil {
+		t.Fatal("gone resource still recorded")
+	}
+	if res, isErr := c.call("resource_delete", args); !isErr || !strings.Contains(res, "no ") {
+		t.Fatalf("second delete: %s", res)
+	}
+}

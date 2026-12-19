@@ -14,6 +14,9 @@ const (
 	ActionReplace = "replace"
 	ActionDelete  = "delete"
 	ActionNoop    = "no-op"
+	// ActionForget removes from state an object already deleted outside
+	// mcpd: nothing is sent to the provider.
+	ActionForget = "forget"
 )
 
 // Change records one operation within a run: the state before and after

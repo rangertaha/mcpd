@@ -564,14 +564,23 @@ func (r *runState) destroy(ctx context.Context, s store.Resource) (err error) {
 			return fmt.Errorf("refresh: %w", err)
 		}
 		if rr.State.IsNull() {
-			nr.Action = store.ActionNoop
+			// A change of its own (state loses a row), so front ends that
+			// skip no-op plans still commit it.
+			nr.Action = store.ActionForget
+			if err := r.expected(s.Address, store.ActionForget); err != nil {
+				return err
+			}
 			if r.action == ActionPlan {
+				nr.Status = StatusPlanned
 				nr.Diagnostics = "already deleted outside mcpd; it will be removed from state"
-				return nil
+				_, err := r.e.Store.AddChange(context.WithoutCancel(ctx), store.Change{Run: r.run, Plan: r.plan, Address: s.Address, Action: store.ActionForget,
+					Status: StatusPlanned, Before: store.JSON(s.View), Output: nr.Diagnostics})
+				return err
 			}
 			nr.Diagnostics = "already deleted outside mcpd; removed from state"
 			r.changed.Store(true)
-			return r.e.Store.DeleteResource(context.WithoutCancel(ctx), r.plan, s.Address)
+			return r.e.Store.Commit(context.WithoutCancel(ctx), r.plan, s.Address, nil, store.Change{Run: r.run, Plan: r.plan, Address: s.Address,
+				Action: store.ActionForget, Status: StatusOK, Before: store.JSON(s.View), Output: nr.Diagnostics})
 		}
 		rc.prior, rc.private = rr.State, rr.Private
 	}
@@ -777,6 +786,9 @@ func (r *runState) expected(addr, action string) error {
 	want, ok := r.expect[addr]
 	if !ok {
 		want = store.ActionNoop
+	}
+	if action == store.ActionForget && want == store.ActionDelete {
+		return nil // deleted outside mcpd since the preview: only forgotten
 	}
 	if want != action {
 		return fmt.Errorf("now planned to %s, but the preview showed %s; nothing was changed: run the command again", action, want)
