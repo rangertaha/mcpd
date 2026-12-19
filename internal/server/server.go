@@ -390,20 +390,10 @@ func (h *handlers) register(s *mcp.Server) {
 		})
 	tool(s, "plan_delete", "Delete a plan and its history. Refuses while it manages resources unless force is set; run action destroy first to remove them.", destructive,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in planDeleteIn) (any, error) {
-			views, err := a.Store.Views(ctx, in.Name)
-			if err != nil {
-				return nil, err
-			}
-			managed := 0
-			for _, v := range views {
-				if v.Kind == store.NodeResource {
-					managed++
-				}
-			}
-			if managed > 0 && !in.Force {
+			managed, err := a.Store.DeleteUnmanagedPlan(ctx, in.Name, in.Force)
+			if errors.Is(err, store.ErrPlanManages) {
 				return nil, fmt.Errorf("plan %s still manages %d resources; run plan_run with action destroy first, or set force to forget them", in.Name, managed)
-			}
-			if err := a.Store.DeletePlan(ctx, in.Name); err != nil {
+			} else if err != nil {
 				return nil, err
 			}
 			h.syncPrompts(ctx)

@@ -787,3 +787,42 @@ func TestSettingsEpoch(t *testing.T) {
 		t.Fatal("failed delete bumped the counter")
 	}
 }
+
+// A plan being run cannot be deleted, and state is never recorded for a
+// plan that is gone; the managed count and the delete are one step.
+func TestDeletePlanRespectsLock(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	if err := s.CreatePlan(ctx, Plan{Name: "p", Spec: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LockPlan(ctx, "p", 7); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeletePlan(ctx, "p"); !errors.Is(err, ErrPlanLocked) {
+		t.Fatalf("deleted a locked plan: %v", err)
+	}
+	if _, err := s.DeleteUnmanagedPlan(ctx, "p", true); !errors.Is(err, ErrPlanLocked) {
+		t.Fatalf("force-deleted a locked plan: %v", err)
+	}
+	put := &Resource{Plan: "p", Address: "resource.a", Kind: NodeResource, Type: "t", State: "{}"}
+	if err := s.Commit(ctx, "p", "resource.a", put, Change{Plan: "p", Address: "resource.a", Action: ActionCreate}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UnlockPlan(ctx, "p", 7); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.DeleteUnmanagedPlan(ctx, "p", false); !errors.Is(err, ErrPlanManages) || n != 1 {
+		t.Fatalf("deleted a plan managing resources: %d %v", n, err)
+	}
+	if n, err := s.DeleteUnmanagedPlan(ctx, "p", true); err != nil || n != 1 {
+		t.Fatalf("force delete: %d %v", n, err)
+	}
+	if err := s.Commit(ctx, "p", "resource.b", &Resource{Plan: "p", Address: "resource.b", Kind: NodeResource, Type: "t", State: "{}"},
+		Change{Plan: "p", Address: "resource.b", Action: ActionCreate}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("committed state for a deleted plan: %v", err)
+	}
+	if res, _ := s.Resources(ctx, "p"); len(res) != 0 {
+		t.Fatal("stray rows")
+	}
+}

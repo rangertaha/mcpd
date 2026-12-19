@@ -136,10 +136,43 @@ func (s *Store) SearchPlans(ctx context.Context, query, status string) ([]Plan, 
 }
 
 // DeletePlan removes a plan with its resource state, runs and changes.
+// It refuses while a run holds the plan: the run would go on creating
+// objects with nowhere to record them.
 func (s *Store) DeletePlan(ctx context.Context, name string) error {
-	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := affected(tx.Where("name = ?", name).Delete(&Plan{}), "plan", name); err != nil {
+	_, err := s.deletePlan(ctx, name, true)
+	return err
+}
+
+// DeleteUnmanagedPlan deletes a plan only if it manages no resources,
+// unless force; it returns how many it managed. The count and the delete
+// are one transaction, so a run cannot add resources in between.
+func (s *Store) DeleteUnmanagedPlan(ctx context.Context, name string, force bool) (int, error) {
+	return s.deletePlan(ctx, name, force)
+}
+
+// ErrPlanManages is returned by DeleteUnmanagedPlan for a plan that still
+// manages resources.
+var ErrPlanManages = errors.New("plan still manages resources")
+
+func (s *Store) deletePlan(ctx context.Context, name string, force bool) (int, error) {
+	var managed int64
+	err := s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&Resource{}).Where("plan = ? AND kind = ?", name, NodeResource).Count(&managed).Error; err != nil {
 			return err
+		}
+		if managed > 0 && !force {
+			return fmt.Errorf("plan %q: %w (%d)", name, ErrPlanManages, managed)
+		}
+		del := tx.Where("name = ? AND locked_by = 0", name).Delete(&Plan{})
+		if del.Error != nil {
+			return del.Error
+		}
+		if del.RowsAffected == 0 {
+			var p Plan
+			if err := tx.Where("name = ?", name).Take(&p).Error; err != nil {
+				return notFound(err, "plan", name)
+			}
+			return lockedError{fmt.Sprintf("plan %q is being run by run %d; delete it when the run ends (mcpd plan unlock %s, if that run is dead)", name, p.LockedBy, name)}
 		}
 		for _, m := range []any{&Resource{}, &Change{}, &Run{}, &Edge{}, &ProviderLock{}} {
 			if err := tx.Where("plan = ?", name).Delete(m).Error; err != nil {
@@ -148,6 +181,7 @@ func (s *Store) DeletePlan(ctx context.Context, name string) error {
 		}
 		return nil
 	})
+	return int(managed), err
 }
 
 // DeletePlaceholder deletes a plan only while it is still an empty
@@ -177,6 +211,14 @@ func (s *Store) PutResource(ctx context.Context, r Resource) error {
 // written (or deleted when put is nil) together with its change record.
 func (s *Store) Commit(ctx context.Context, plan, address string, put *Resource, c Change) error {
 	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		// Never record state for a plan that no longer exists.
+		var n int64
+		if err := tx.Model(&Plan{}).Where("name = ?", plan).Count(&n).Error; err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("plan %q: %w", plan, ErrNotFound)
+		}
 		if put != nil {
 			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(put).Error; err != nil {
 				return err

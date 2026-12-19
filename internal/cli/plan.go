@@ -171,20 +171,10 @@ func planCmd(g *globals) *cli.Command {
 		Usage:     "Delete a plan (destroy its resources first, or --force to forget them)",
 		Action: run(exact(1), func(ctx context.Context, cmd *cli.Command, args []string) error {
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
-				views, err := a.Store.Views(ctx, args[0])
-				if err != nil {
-					return err
-				}
-				n := 0
-				for _, v := range views {
-					if v.Kind == store.NodeResource {
-						n++
-					}
-				}
-				if n > 0 && !force {
+				n, err := a.Store.DeleteUnmanagedPlan(ctx, args[0], force)
+				if errors.Is(err, store.ErrPlanManages) {
 					return fmt.Errorf("plan %s still manages %d resources: run 'mcpd plan destroy %s' first, or --force", args[0], n, args[0])
-				}
-				if err := a.Store.DeletePlan(ctx, args[0]); err != nil {
+				} else if err != nil {
 					return err
 				}
 				fmt.Fprintf(g.stdout, "deleted plan %s\n", args[0])
