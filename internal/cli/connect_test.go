@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"github.com/rangertaha/mcpd/internal/k8scon/k8stest"
 	"net"
 	"os"
 	"regexp"
@@ -153,6 +154,17 @@ func TestConnectAndForward(t *testing.T) {
 		t.Fatalf("emptied: %s", errs)
 	}
 	e.ok("", "f", "u", "dev", fmt.Sprintf("0:localhost:%d", echo), "--target", "web")
+	// A new target must be able to run the set: port forwards cannot
+	// move to a cluster, and the set is left as it was.
+	k := k8stest.Start(t, "tok")
+	e.ok("tok\n", "s", "set", "k8s/tok")
+	e.ok("", "p", "k8s", "cluster", "create", "--ref", "prod", "--server", k.URL, "--token-secret", "tok")
+	if _, errs, code := e.run("", "f", "u", "dev", "--target", "prod"); code == 0 || !strings.Contains(errs, "Kubernetes cluster") {
+		t.Fatalf("set moved to a cluster: exit %d: %s", code, errs)
+	}
+	if out := e.ok("", "f", "list"); !strings.Contains(out, "web") {
+		t.Fatalf("refused update changed the set: %s", out)
+	}
 
 	// A word that is neither saved nor followed by forwards.
 	if _, errs, code := e.run("", "f", "web"); code == 0 || !strings.Contains(errs, "not a saved forward") {

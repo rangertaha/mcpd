@@ -357,6 +357,20 @@ func savedRuns(ctx context.Context, a *app.App, names []string) ([]forwardRun, e
 	return runs, nil
 }
 
+// fitsHost says whether a host can run a set: pod forwards need a
+// cluster, port forwards an SSH host.
+func fitsHost(h app.Host, pods bool) error {
+	switch {
+	case h.Kind == app.KindWindows:
+		return fmt.Errorf("%s is a Windows host reached over WinRM, which cannot forward ports", h.Name())
+	case h.Kind == app.KindK8s && !pods:
+		return fmt.Errorf("%s is a Kubernetes cluster; these forwards need an SSH host", h.Name())
+	case h.Kind != app.KindK8s && pods:
+		return fmt.Errorf("these forwards go to a pod; %s is not a Kubernetes cluster", h.Name())
+	}
+	return nil
+}
+
 // checkRun validates a set's specs for its kind of host.
 func checkRun(r forwardRun) error {
 	if len(r.raw) == 0 {
@@ -507,13 +521,17 @@ forces the host.`,
 						if err != nil {
 							return err
 						}
+						h, err := a.FindHost(ctx, fs.Target)
 						if t := cmd.String("target"); t != "" {
-							h, err := a.FindHost(ctx, t)
-							if err != nil {
-								return err
-							}
-							fs.Target = h.Ref
+							h, err = a.FindHost(ctx, t)
 						}
+						if err != nil {
+							return err
+						}
+						if err := fitsHost(h, fs.Resource != ""); err != nil {
+							return fmt.Errorf("%s: %w", fs.Name, err)
+						}
+						fs.Target = h.Ref
 						if len(args) > 1 {
 							fs.Specs = append([]string{}, args[1:]...)
 						}
