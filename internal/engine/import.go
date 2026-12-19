@@ -82,7 +82,7 @@ func (e *Engine) Import(ctx context.Context, plan, name, id string, given map[st
 		provs: map[string]*provEntry{}, results: map[string]*NodeResult{}, used: map[string]any{}}
 	defer r.releaseProviders()
 	nr := &NodeResult{Address: addr, Type: n.Type, Action: ActionImport, Status: StatusOK}
-	rep := &Report{Run: run, Plan: plan, Action: ActionImport, Status: StatusOK}
+	rep := &Report{Run: run, Plan: plan, Action: ActionImport, Status: StatusOK, Nodes: []NodeResult{}}
 	err = r.importNode(ctx, n, nr, id)
 	if err != nil {
 		err = r.scrubErr(err) // provider errors may echo a credential

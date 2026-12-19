@@ -52,6 +52,16 @@ func configCmd(g *globals) *cli.Command {
 			if err != nil {
 				return err
 			}
+			if g.json {
+				out := map[string]any{"key": s.Key, "value": nil, "default": nil}
+				if v := s.Value(cfg); v != "" {
+					out["value"] = v
+				}
+				if s.Default != "" {
+					out["default"] = s.Default
+				}
+				return g.printJSON(out)
+			}
 			fmt.Fprintln(g.stdout, s.Value(cfg))
 			return nil
 		}),
