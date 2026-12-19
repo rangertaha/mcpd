@@ -51,6 +51,7 @@ type conn struct {
 	client     *ssh.Client
 	jump       *ssh.Client // bastion, if any
 	sftp       *sftp.Client
+	sftpSess   *ssh.Session // the channel under sftp; closing it ends stuck calls
 	hostKey    string
 	bastionKey string
 	opened     time.Time
@@ -393,8 +394,12 @@ func (m *Manager) dial(ctx context.Context, t Target, tofu bool) (*conn, error) 
 }
 
 func (c *conn) close() {
-	if c.sftp != nil {
-		c.sftp.Close()
+	c.mu.Lock()
+	sc, sess := c.sftp, c.sftpSess
+	c.sftp, c.sftpSess = nil, nil
+	c.mu.Unlock()
+	if sess != nil {
+		sess.Close()
 	}
 	if c.client != nil {
 		c.client.Close()
@@ -402,61 +407,139 @@ func (c *conn) close() {
 	if c.jump != nil {
 		c.jump.Close()
 	}
+	if sc != nil {
+		sc.Close() // returns once its calls have ended, which closing did
+	}
 }
 
 // sftpStart bounds starting the SFTP subsystem: a host whose subsystem
 // hangs must not block every file operation on the connection.
 var sftpStart = 30 * time.Second
 
-func (c *conn) sftpClient() (*sftp.Client, error) {
+func (c *conn) sftpClient(ctx context.Context) (*sftp.Client, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.sftp != nil {
 		return c.sftp, nil
 	}
-	sess, err := c.client.NewSession()
-	if err != nil {
-		return nil, fmt.Errorf("sftp on %s: %w", c.target, err)
-	}
-	w, err1 := sess.StdinPipe()
-	r, err2 := sess.StdoutPipe()
-	if err := errors.Join(err1, err2, sess.RequestSubsystem("sftp")); err != nil {
-		sess.Close()
-		return nil, fmt.Errorf("sftp on %s: %w", c.target, err)
-	}
 	type result struct {
-		s   *sftp.Client
-		err error
+		s    *sftp.Client
+		sess *ssh.Session
+		err  error
 	}
 	done := make(chan result, 1)
+	abandoned := make(chan struct{})
 	go func() {
+		// Opening the session and requesting the subsystem can hang on a
+		// half-open peer too, so the whole start runs here, bounded.
+		sess, err := c.client.NewSession()
+		if err != nil {
+			done <- result{err: err}
+			return
+		}
+		w, err1 := sess.StdinPipe()
+		r, err2 := sess.StdoutPipe()
+		if err := errors.Join(err1, err2, sess.RequestSubsystem("sftp")); err != nil {
+			sess.Close()
+			done <- result{err: err}
+			return
+		}
+		go func() { <-abandoned; sess.Close() }() // ends a hung handshake
 		s, err := sftp.NewClientPipe(r, w)
-		done <- result{s, err}
+		if err != nil {
+			sess.Close()
+		}
+		done <- result{s, sess, err}
 	}()
+	timer := time.NewTimer(sftpStart)
+	defer timer.Stop()
 	var res result
 	select {
 	case res = <-done:
-	case <-time.After(sftpStart):
-		sess.Close() // ends NewClientPipe
+	case <-timer.C:
+		close(abandoned)
+		go func() { // close a client that arrives late
+			if r := <-done; r.s != nil {
+				r.s.Close()
+			}
+		}()
 		return nil, fmt.Errorf("sftp on %s: the server did not start it within %s", c.target, sftpStart)
+	case <-ctx.Done():
+		close(abandoned)
+		go func() {
+			if r := <-done; r.s != nil {
+				r.s.Close()
+			}
+		}()
+		return nil, ctx.Err()
 	}
 	if res.err != nil {
-		sess.Close()
 		return nil, fmt.Errorf("sftp on %s: %w", c.target, res.err)
 	}
-	c.sftp = res.s
+	c.sftp, c.sftpSess = res.s, res.sess
 	go func() {
 		// When the subsystem ends, forget the client, so the next file
 		// operation starts a new one instead of failing forever.
 		_ = res.s.Wait()
-		sess.Close()
-		c.mu.Lock()
-		if c.sftp == res.s {
-			c.sftp = nil
-		}
-		c.mu.Unlock()
+		res.sess.Close()
+		c.dropSFTP(res.s)
 	}()
 	return res.s, nil
+}
+
+// dropSFTP forgets sc if it is still the connection's client and closes
+// it. The session goes first: Client.Close waits for calls in flight,
+// and only closing the channel under them ends calls that are stuck.
+func (c *conn) dropSFTP(sc *sftp.Client) {
+	c.mu.Lock()
+	var sess *ssh.Session
+	if c.sftp == sc {
+		sess = c.sftpSess
+		c.sftp, c.sftpSess = nil, nil
+	}
+	c.mu.Unlock()
+	if sess != nil {
+		sess.Close()
+	}
+	go sc.Close()
+}
+
+// sftpOp bounds one file operation: a hung server or half-open peer
+// must not hold the tool call (and the connection) forever.
+var sftpOp = 10 * time.Minute
+
+type downloaded struct {
+	b  []byte
+	fi *FileInfo
+}
+
+// sftpDo runs fn with the connection's SFTP client. If ctx ends or the
+// operation outlasts sftpOp, the client is closed and dropped, which ends
+// fn's blocked calls; the next operation starts a new client.
+func sftpDo[T any](ctx context.Context, c *conn, fn func(*sftp.Client) (T, error)) (T, error) {
+	var zero T
+	sc, err := c.sftpClient(ctx)
+	if err != nil {
+		return zero, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, sftpOp)
+	defer cancel()
+	type result struct {
+		v   T
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		v, err := fn(sc)
+		done <- result{v, err}
+	}()
+	select {
+	case r := <-done:
+		return r.v, r.err
+	case <-ctx.Done():
+		c.dropSFTP(sc)
+		return zero, fmt.Errorf("file operation on %s: %w", c.target, ctx.Err())
+	}
 }
 
 // HostKeys are the keys a host (and its bastion) presented.
@@ -663,36 +746,34 @@ func (m *Manager) upload(ctx context.Context, t Target, path string, content []b
 		return nil, err
 	}
 	defer release()
-	sc, err := c.sftpClient()
-	if err != nil {
-		return nil, err
-	}
-	tmp := fmt.Sprintf("%s.mcpd-%s", path, nonce())
-	f, err := sc.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
-	if err != nil {
-		return nil, fmt.Errorf("%s:%s: %w", t, tmp, err)
-	}
-	// Set the mode before any content is written, so a private file is
-	// never readable by others, even briefly.
-	if err := f.Chmod(mode); err != nil {
-		f.Close()
-		_ = sc.Remove(tmp)
-		return nil, fmt.Errorf("chmod %s:%s: %w", t, path, err)
-	}
-	if _, err := f.Write(content); err != nil {
-		f.Close()
-		_ = sc.Remove(tmp)
-		return nil, fmt.Errorf("write %s:%s: %w", t, path, err)
-	}
-	if err := f.Close(); err != nil {
-		_ = sc.Remove(tmp)
-		return nil, err
-	}
-	if err := replaceFile(sc, tmp, path); err != nil {
-		_ = sc.Remove(tmp)
-		return nil, fmt.Errorf("rename to %s:%s: %w", t, path, err)
-	}
-	return &FileInfo{Target: t.String(), Path: path, Size: int64(len(content)), Mode: fmt.Sprintf("%04o", mode.Perm()), SHA256: Sum(content)}, nil
+	return sftpDo(ctx, c, func(sc *sftp.Client) (*FileInfo, error) {
+		tmp := fmt.Sprintf("%s.mcpd-%s", path, nonce())
+		f, err := sc.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
+		if err != nil {
+			return nil, fmt.Errorf("%s:%s: %w", t, tmp, err)
+		}
+		// Set the mode before any content is written, so a private file is
+		// never readable by others, even briefly.
+		if err := f.Chmod(mode); err != nil {
+			f.Close()
+			_ = sc.Remove(tmp)
+			return nil, fmt.Errorf("chmod %s:%s: %w", t, path, err)
+		}
+		if _, err := f.Write(content); err != nil {
+			f.Close()
+			_ = sc.Remove(tmp)
+			return nil, fmt.Errorf("write %s:%s: %w", t, path, err)
+		}
+		if err := f.Close(); err != nil {
+			_ = sc.Remove(tmp)
+			return nil, err
+		}
+		if err := replaceFile(sc, tmp, path); err != nil {
+			_ = sc.Remove(tmp)
+			return nil, fmt.Errorf("rename to %s:%s: %w", t, path, err)
+		}
+		return &FileInfo{Target: t.String(), Path: path, Size: int64(len(content)), Mode: fmt.Sprintf("%04o", mode.Perm()), SHA256: Sum(content)}, nil
+	})
 }
 
 // Download reads up to max bytes of path (0: MaxFile). It fails if the
@@ -713,33 +794,32 @@ func (m *Manager) download(ctx context.Context, t Target, path string, max int64
 		return nil, nil, err
 	}
 	defer release()
-	sc, err := c.sftpClient()
-	if err != nil {
-		return nil, nil, err
-	}
-	st, err := sc.Stat(path)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%s:%s: %w", t, path, err)
-	}
-	if st.IsDir() {
-		return nil, nil, fmt.Errorf("%s:%s is a directory", t, path)
-	}
-	if st.Size() > max {
-		return nil, nil, fmt.Errorf("%s:%s is %d bytes; the limit is %d", t, path, st.Size(), max)
-	}
-	f, err := sc.Open(path)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%s:%s: %w", t, path, err)
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, max+1))
-	if err != nil {
-		return nil, nil, err
-	}
-	if int64(len(b)) > max {
-		return nil, nil, fmt.Errorf("%s:%s grew past %d bytes while reading", t, path, max)
-	}
-	return b, &FileInfo{Target: t.String(), Path: path, Size: int64(len(b)), Mode: fmt.Sprintf("%04o", st.Mode().Perm()), SHA256: Sum(b)}, nil
+	r, err := sftpDo(ctx, c, func(sc *sftp.Client) (downloaded, error) {
+		st, err := sc.Stat(path)
+		if err != nil {
+			return downloaded{}, fmt.Errorf("%s:%s: %w", t, path, err)
+		}
+		if st.IsDir() {
+			return downloaded{}, fmt.Errorf("%s:%s is a directory", t, path)
+		}
+		if st.Size() > max {
+			return downloaded{}, fmt.Errorf("%s:%s is %d bytes; the limit is %d", t, path, st.Size(), max)
+		}
+		f, err := sc.Open(path)
+		if err != nil {
+			return downloaded{}, fmt.Errorf("%s:%s: %w", t, path, err)
+		}
+		defer f.Close()
+		b, err := io.ReadAll(io.LimitReader(f, max+1))
+		if err != nil {
+			return downloaded{}, err
+		}
+		if int64(len(b)) > max {
+			return downloaded{}, fmt.Errorf("%s:%s grew past %d bytes while reading", t, path, max)
+		}
+		return downloaded{b, &FileInfo{Target: t.String(), Path: path, Size: int64(len(b)), Mode: fmt.Sprintf("%04o", st.Mode().Perm()), SHA256: Sum(b)}}, nil
+	})
+	return r.b, r.fi, err
 }
 
 // Stat describes path, or returns nil if it does not exist.
@@ -749,18 +829,16 @@ func (m *Manager) Stat(ctx context.Context, t Target, path string) (*FileInfo, e
 		return nil, err
 	}
 	defer release()
-	sc, err := c.sftpClient()
-	if err != nil {
-		return nil, err
-	}
-	st, err := sc.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("%s:%s: %w", t, path, err)
-	}
-	return &FileInfo{Target: t.String(), Path: path, Size: st.Size(), Mode: fmt.Sprintf("%04o", st.Mode().Perm())}, nil
+	return sftpDo(ctx, c, func(sc *sftp.Client) (*FileInfo, error) {
+		st, err := sc.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s:%s: %w", t, path, err)
+		}
+		return &FileInfo{Target: t.String(), Path: path, Size: st.Size(), Mode: fmt.Sprintf("%04o", st.Mode().Perm())}, nil
+	})
 }
 
 // Remove deletes path; a missing file is not an error.
@@ -770,14 +848,13 @@ func (m *Manager) Remove(ctx context.Context, t Target, path string) error {
 		return err
 	}
 	defer release()
-	sc, err := c.sftpClient()
-	if err != nil {
-		return err
-	}
-	if err := sc.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%s:%s: %w", t, path, err)
-	}
-	return nil
+	_, err = sftpDo(ctx, c, func(sc *sftp.Client) (struct{}, error) {
+		if err := sc.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return struct{}{}, fmt.Errorf("%s:%s: %w", t, path, err)
+		}
+		return struct{}{}, nil
+	})
+	return err
 }
 
 // Copy copies a file between two targets through mcpd.

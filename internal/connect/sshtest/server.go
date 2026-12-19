@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
@@ -33,6 +34,7 @@ type Server struct {
 	Logins     atomic.Int32 // successful authentications
 	NoForward  atomic.Bool  // refuse port forwarding, as AllowTcpForwarding no
 	SFTPHang   atomic.Bool  // accept the sftp subsystem but never answer
+	SFTPStall  atomic.Bool  // stop answering sftp requests (after the handshake)
 	sftpChans  []ssh.Channel
 	ln         net.Listener
 	mu         sync.Mutex
@@ -236,7 +238,7 @@ func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request) {
 			s.mu.Lock()
 			s.sftpChans = append(s.sftpChans, ch)
 			s.mu.Unlock()
-			srv, err := sftp.NewServer(ch)
+			srv, err := sftp.NewServer(stallRW{ch, &s.SFTPStall})
 			if err != nil {
 				return
 			}
@@ -284,4 +286,17 @@ func (s *Server) KillSFTP() {
 	for _, ch := range chans {
 		ch.Close()
 	}
+}
+
+// stallRW stops reading requests while stall is set, as a hung server.
+type stallRW struct {
+	ssh.Channel
+	stall *atomic.Bool
+}
+
+func (r stallRW) Read(p []byte) (int, error) {
+	for r.stall.Load() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	return r.Channel.Read(p)
 }

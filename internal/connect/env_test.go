@@ -57,3 +57,26 @@ func TestSFTPHangAndRestart(t *testing.T) {
 		t.Fatalf("after sftp died: %v", err)
 	}
 }
+
+// A file operation on a server that stops answering ends with its
+// context, and the next operation gets a fresh SFTP client.
+func TestSFTPOpBounded(t *testing.T) {
+	s := sshtest.Start(t)
+	m, tgt := pinned(t, s)
+	dir := t.TempDir()
+	if _, err := m.Upload(context.Background(), tgt, dir+"/a", []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.SFTPStall.Store(true)
+	defer s.SFTPStall.Store(false)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, _, err := m.Download(ctx, tgt, dir+"/a", 0); err == nil || time.Since(start) > 5*time.Second {
+		t.Fatalf("stalled download: %v after %s", err, time.Since(start))
+	}
+	s.SFTPStall.Store(false)
+	if b, _, err := m.Download(context.Background(), tgt, dir+"/a", 0); err != nil || string(b) != "x" {
+		t.Fatalf("after the stall: %q %v", b, err)
+	}
+}
