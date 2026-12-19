@@ -429,6 +429,7 @@ func (c *conn) sftpClient(ctx context.Context) (*sftp.Client, error) {
 	}
 	done := make(chan result, 1)
 	abandoned := make(chan struct{})
+	started := make(chan struct{})
 	go func() {
 		// Opening the session and requesting the subsystem can hang on a
 		// half-open peer too, so the whole start runs here, bounded.
@@ -444,8 +445,15 @@ func (c *conn) sftpClient(ctx context.Context) (*sftp.Client, error) {
 			done <- result{err: err}
 			return
 		}
-		go func() { <-abandoned; sess.Close() }() // ends a hung handshake
+		go func() { // ends a hung handshake; gone once it is over
+			select {
+			case <-abandoned:
+				sess.Close()
+			case <-started:
+			}
+		}()
 		s, err := sftp.NewClientPipe(r, w)
+		close(started)
 		if err != nil {
 			sess.Close()
 		}
@@ -513,17 +521,29 @@ type downloaded struct {
 	fi *FileInfo
 }
 
-// sftpDo runs fn with the connection's SFTP client. If ctx ends or the
-// operation outlasts sftpOp, the client is closed and dropped, which ends
-// fn's blocked calls; the next operation starts a new client.
+// errAbandoned: the caller stopped waiting for a file operation, which
+// may still finish on the server.
+var errAbandoned = errors.New("stopped waiting; the operation may still finish on the host")
+
+// errUnresponsive: the server stopped answering mid-operation, so the
+// client was dropped and the operation's own cleanup could not run.
+var errUnresponsive = errors.New("the server stopped answering")
+
+// sftpProbe bounds the check that a server still answers.
+var sftpProbe = 15 * time.Second
+
+// sftpDo runs fn with the connection's SFTP client, which other calls
+// share. If ctx ends, only this call stops waiting: fn runs on, so its
+// own cleanup still happens. If fn outlasts sftpOp and the server no
+// longer answers a quick request, the client is closed and dropped,
+// which ends fn's blocked calls; the next operation starts a new one. A
+// server that still answers is only slow, and is left to finish.
 func sftpDo[T any](ctx context.Context, c *conn, fn func(*sftp.Client) (T, error)) (T, error) {
 	var zero T
 	sc, err := c.sftpClient(ctx)
 	if err != nil {
 		return zero, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, sftpOp)
-	defer cancel()
 	type result struct {
 		v   T
 		err error
@@ -533,12 +553,47 @@ func sftpDo[T any](ctx context.Context, c *conn, fn func(*sftp.Client) (T, error
 		v, err := fn(sc)
 		done <- result{v, err}
 	}()
+	out := make(chan result, 1)
+	limit, probe := sftpOp, sftpProbe
+	go func() {
+		timer := time.NewTimer(limit)
+		defer timer.Stop()
+		for {
+			select {
+			case r := <-done:
+				out <- r
+				return
+			case <-timer.C:
+				if c.answers(sc, probe) {
+					timer.Reset(limit)
+					continue
+				}
+				c.dropSFTP(sc)
+				out <- result{err: fmt.Errorf("file operation on %s: %w", c.target, errUnresponsive)}
+				return
+			}
+		}
+	}()
 	select {
-	case r := <-done:
+	case r := <-out:
 		return r.v, r.err
 	case <-ctx.Done():
-		c.dropSFTP(sc)
-		return zero, fmt.Errorf("file operation on %s: %w", c.target, ctx.Err())
+		return zero, fmt.Errorf("file operation on %s: %w: %w", c.target, ctx.Err(), errAbandoned)
+	}
+}
+
+// answers says whether the server replies to a cheap request in time.
+func (c *conn) answers(sc *sftp.Client, within time.Duration) bool {
+	done := make(chan error, 1)
+	go func() {
+		_, err := sc.Getwd()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		return err == nil
+	case <-time.After(within):
+		return false
 	}
 }
 
@@ -746,8 +801,8 @@ func (m *Manager) upload(ctx context.Context, t Target, path string, content []b
 		return nil, err
 	}
 	defer release()
-	return sftpDo(ctx, c, func(sc *sftp.Client) (*FileInfo, error) {
-		tmp := fmt.Sprintf("%s.mcpd-%s", path, nonce())
+	tmp := fmt.Sprintf("%s.mcpd-%s", path, nonce())
+	fi, err := sftpDo(ctx, c, func(sc *sftp.Client) (*FileInfo, error) {
 		f, err := sc.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 		if err != nil {
 			return nil, fmt.Errorf("%s:%s: %w", t, tmp, err)
@@ -774,6 +829,11 @@ func (m *Manager) upload(ctx context.Context, t Target, path string, content []b
 		}
 		return &FileInfo{Target: t.String(), Path: path, Size: int64(len(content)), Mode: fmt.Sprintf("%04o", mode.Perm()), SHA256: Sum(content)}, nil
 	})
+	if errors.Is(err, errUnresponsive) {
+		// Its cleanup could not run: say what may be left.
+		err = fmt.Errorf("%w; a partial copy may be left at %s, and the original at %s.old", err, tmp, tmp)
+	}
+	return fi, err
 }
 
 // Download reads up to max bytes of path (0: MaxFile). It fails if the
