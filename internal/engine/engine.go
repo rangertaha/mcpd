@@ -82,6 +82,9 @@ type Options struct {
 	// action). An apply refuses to act on a node whose planned action
 	// differs, so nothing runs that the caller did not see.
 	Expect map[string]string
+	// Version, if set, runs the plan only at this version: the run is
+	// refused if the stored plan has moved on, when read or once locked.
+	Version int64
 	// ReadOnly runs for a read-only caller, as if ctx were marked with
 	// ReadOnly (for runs started on another context, like queued jobs).
 	ReadOnly bool
@@ -132,6 +135,9 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 	p, err := e.Store.GetPlan(ctx, name)
 	if err != nil {
 		return nil, err
+	}
+	if o.Version != 0 && p.Version != o.Version {
+		return nil, fmt.Errorf("%w: plan %s is at version %d, not %d", store.ErrPlanChanged, name, p.Version, o.Version)
 	}
 	raw := []byte(p.Spec)
 	if o.Spec != nil {
@@ -192,7 +198,7 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 	case o.Spec == nil:
 		if cur, err := e.Store.GetPlan(ctx, name); err != nil {
 			startErr = err
-		} else if cur.Spec != p.Spec {
+		} else if cur.Spec != p.Spec || (o.Version != 0 && cur.Version != o.Version) {
 			startErr = fmt.Errorf("%w: plan %s changed while the run was starting; run it again", store.ErrPlanChanged, name)
 		}
 	}
@@ -376,6 +382,17 @@ func (e *Engine) loaderWith(name string, s *Spec, rs *ReadSet) Loader {
 	}
 }
 
+// ErrWouldBreak marks a CheckUsers error as real breakage: a plan using
+// this one would no longer expand. Other errors (the store, a cancelled
+// context) are returned as they are.
+var ErrWouldBreak = errors.New("would break a plan using it")
+
+type wouldBreak struct{ err error }
+
+func (e wouldBreak) Error() string        { return e.err.Error() }
+func (e wouldBreak) Unwrap() error        { return e.err }
+func (e wouldBreak) Is(target error) bool { return target == ErrWouldBreak }
+
 // CheckUsers checks that every saved plan using plan name as a module,
 // directly or through others, and expanding now, still expands with raw
 // as name's spec.
@@ -416,7 +433,7 @@ func (e *Engine) CheckUsersRead(ctx context.Context, name string, raw []byte, rs
 				continue // already broken (a deleted module, an old cycle)
 			}
 			if _, err := expandAs(ctx, u, us, load); err != nil {
-				return fmt.Errorf("would break plan %s: %w", u, err)
+				return fmt.Errorf("would break plan %s: %w", u, wouldBreak{err})
 			}
 		}
 	}
@@ -1014,25 +1031,5 @@ func (e *Engine) ModuleUsers(ctx context.Context, name string) ([]string, error)
 }
 
 func moduleUsers(ctx context.Context, st *store.Store, name string) ([]string, error) {
-	plans, err := st.SearchPlans(ctx, "", "")
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, p := range plans {
-		if p.Name == name {
-			continue
-		}
-		spec, err := Parse([]byte(p.Spec))
-		if err != nil {
-			continue
-		}
-		for _, m := range spec.Modules {
-			if m != nil && m.Plan == name {
-				out = append(out, p.Name)
-				break
-			}
-		}
-	}
-	return out, nil
+	return st.ModuleUsers(ctx, name)
 }

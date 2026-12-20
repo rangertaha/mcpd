@@ -2,6 +2,7 @@ package lint
 
 import (
 	"go/ast"
+	"go/types"
 
 	"golang.org/x/tools/go/analysis"
 )
@@ -21,15 +22,17 @@ func runToolWrap(pass *analysis.Pass) (any, error) {
 		return nil, nil
 	}
 	funcs(pass, func(fn *ast.FuncDecl, n ast.Node) {
-		call, ok := n.(*ast.CallExpr)
+		id, ok := n.(*ast.Ident)
 		if !ok || hasDirective(fn, "toolwrapper") {
 			return
 		}
-		f := calledFunc(pass, call)
+		// Any reference counts: a call, an explicit instantiation
+		// (AddTool[In, Out]) or a method or function value.
+		f, _ := pass.TypesInfo.Uses[id].(*types.Func)
 		if f == nil || f.Pkg() == nil || f.Name() != "AddTool" || !pkgIs(f.Pkg().Path(), "/go-sdk/mcp", "/mcp") {
 			return
 		}
-		pass.Reportf(call.Pos(), "register tools with the //mcpd:toolwrapper function (tool), which enforces read_only")
+		pass.Reportf(id.Pos(), "register tools with the //mcpd:toolwrapper function (tool), which enforces read_only")
 	})
 	return nil, nil
 }

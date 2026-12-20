@@ -55,11 +55,18 @@ func repo(t *testing.T) (string, func(args ...string) string) {
 // push runs the hook as git would for pushing sha to remote ref.
 func push(t *testing.T, dir, ref, sha string, extra ...string) (string, error) {
 	t.Helper()
+	return pushLine(t, dir, "refs/heads/x "+sha+" "+ref+" "+zero, extra...)
+}
+
+// pushLine runs the hook with one line of git's pre-push input:
+// "local_ref local_sha remote_ref remote_sha".
+func pushLine(t *testing.T, dir, line string, extra ...string) (string, error) {
+	t.Helper()
 	hook, _ := filepath.Abs("../../scripts/hooks/pre-push")
 	cmd := exec.Command(hook, "origin", "/dev/null")
 	cmd.Dir = dir
 	cmd.Env = env(append(extra, "GIT_CONFIG_GLOBAL=/dev/null", "TMPDIR="+t.TempDir())...)
-	cmd.Stdin = strings.NewReader("refs/heads/x " + sha + " " + ref + " " + zero + "\n")
+	cmd.Stdin = strings.NewReader(line + "\n")
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -117,5 +124,50 @@ func TestPrePush(t *testing.T) {
 	}
 	if wt := git("worktree", "list"); strings.Count(wt, "\n") != 0 {
 		t.Errorf("worktrees left behind:\n%s", wt)
+	}
+}
+
+// A force push over commits this clone does not have still checks every
+// commit being pushed.
+func TestPrePushForceUnknownRemote(t *testing.T) {
+	dir, git := repo(t)
+	git("commit", "-q", "--allow-empty", "-m", "feat: x\n\nCo-authored-by: Someone <s@example.com>")
+	unknown := "1234567890abcdef1234567890abcdef12345678"
+	out, err := pushLine(t, dir, "refs/heads/x "+git("rev-parse", "HEAD")+" refs/heads/feature/x "+unknown, "FAST=1")
+	if err == nil || !strings.Contains(out, "Co-authored-by") {
+		t.Fatalf("force push over an unknown remote commit: %v\n%s", err, out)
+	}
+}
+
+// A tag push skips the gate, never the message checks: not for the
+// tagged commit, nor for an annotated tag's own message.
+func TestPrePushTagMessages(t *testing.T) {
+	dir, git := repo(t)
+	clean := git("rev-parse", "HEAD")
+	git("commit", "-q", "--allow-empty", "-m", "feat: x\n\nCo-authored-by: Someone <s@example.com>")
+	if out, err := push(t, dir, "refs/tags/v1.0.0", git("rev-parse", "HEAD")); err == nil || !strings.Contains(out, "Co-authored-by") {
+		t.Fatalf("tag on a commit with a trailer: %v\n%s", err, out)
+	}
+	git("tag", "-a", "v2.0.0", "-m", "release\n\nGenerated with a tool", clean)
+	if out, err := push(t, dir, "refs/tags/v2.0.0", git("rev-parse", "v2.0.0")); err == nil || !strings.Contains(out, "generated with") {
+		t.Fatalf("annotated tag message: %v\n%s", err, out)
+	}
+	git("tag", "-a", "v3.0.0", "-m", "release 3", clean)
+	if out, err := push(t, dir, "refs/tags/v3.0.0", git("rev-parse", "v3.0.0")); err != nil || strings.Contains(out, "CHECK-RAN") {
+		t.Fatalf("clean annotated tag: %v\n%s", err, out)
+	}
+}
+
+// Deleting main or develop is refused; deleting another branch is not.
+func TestPrePushDeleteProtected(t *testing.T) {
+	dir, git := repo(t)
+	head := git("rev-parse", "HEAD")
+	for _, ref := range []string{"refs/heads/main", "refs/heads/develop"} {
+		if out, err := pushLine(t, dir, "(delete) "+zero+" "+ref+" "+head); err == nil || !strings.Contains(out, "deleting") {
+			t.Errorf("delete %s: %v\n%s", ref, err, out)
+		}
+	}
+	if out, err := pushLine(t, dir, "(delete) "+zero+" refs/heads/feature/old "+head); err != nil {
+		t.Errorf("delete a feature branch: %v\n%s", err, out)
 	}
 }

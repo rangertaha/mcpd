@@ -202,6 +202,9 @@ func (s *Store) deletePlan(ctx context.Context, name string, force bool) (int, e
 		if del.Error != nil {
 			return del.Error
 		}
+		if err := syncModules(tx, name, ""); err != nil {
+			return err
+		}
 		if del.RowsAffected == 0 {
 			var p Plan
 			if err := tx.Where("name = ?", name).Take(&p).Error; err != nil {
@@ -230,6 +233,9 @@ func (s *Store) DeletePlaceholder(ctx context.Context, name string) error {
 		res := tx.Where("name = ? AND spec = '{}' AND locked_by = 0 AND NOT EXISTS (SELECT 1 FROM resources WHERE resources.plan = plans.name)", name).Delete(&Plan{})
 		if res.Error != nil || res.RowsAffected == 0 {
 			return res.Error
+		}
+		if err := syncModules(tx, name, ""); err != nil {
+			return err
 		}
 		for _, m := range []any{&Change{}, &Run{}, &Edge{}, &ProviderLock{}} {
 			if err := tx.Where("plan = ?", name).Delete(m).Error; err != nil {
@@ -611,7 +617,7 @@ func (s *Store) SwapSpec(ctx context.Context, name, old, spec string) error {
 		if tx.RowsAffected == 0 {
 			return ErrPlanChanged
 		}
-		return nil
+		return syncModules(db, name, spec)
 	})
 }
 
@@ -631,7 +637,7 @@ func (s *Store) SwapSpecLocked(ctx context.Context, name string, run int64, old,
 		if tx.RowsAffected == 0 {
 			return ErrPlanChanged
 		}
-		return nil
+		return syncModules(db, name, spec)
 	})
 }
 
@@ -659,8 +665,12 @@ func (s *Store) SavePlanChecked(ctx context.Context, p Plan, create bool, ifVers
 			}
 		}
 		if create {
-			return ts.createPlan(ctx, p)
+			if err := ts.createPlan(ctx, p); err != nil {
+				return err
+			}
+		} else if err := ts.updatePlanIf(ctx, p, ifVersion); err != nil {
+			return err
 		}
-		return ts.updatePlanIf(ctx, p, ifVersion)
+		return syncModules(tx, p.Name, p.Spec)
 	})
 }

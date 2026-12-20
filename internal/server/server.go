@@ -420,32 +420,39 @@ func (h *handlers) register(s *mcp.Server) {
 		"Executes the whole DAG with dependencies and parallelism and returns per-node results, before/after state and outputs. "+
 		"With wait=false returns a job id for run_get, run_wait and run_cancel.", destructive,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in runIn) (any, error) {
-			if in.Action == "" {
-				return nil, errors.New("action is required: plan, apply, destroy or refresh")
-			}
 			if _, ro := readOnlyServers.Load(h.s); ro && (in.Action != engine.ActionPlan || in.Spec != nil) {
 				return nil, fmt.Errorf("%w (read-only mode allows action plan on stored plans only)", errReadOnly)
 			}
+			req := app.RunPlanRequest{Name: in.Name, Action: in.Action, Description: in.Description, IfVersion: in.IfVersion,
+				Force: in.Force, Inputs: in.Inputs, NoRefresh: in.NoRefresh, Parallelism: in.Parallelism,
+				Queue: in.Queue == nil || *in.Queue, Background: in.Wait != nil && !*in.Wait}
+			if req.Inputs == nil {
+				req.Inputs = in.Variables
+			}
 			if in.Spec != nil {
-				put := planPutIn{Name: in.Name, Description: in.Description, Spec: in.Spec, IfVersion: in.IfVersion, Force: in.Force}
-				if _, err := h.savePlan(ctx, put, app.SaveUpsert); err != nil {
-					return nil, err
-				}
-			}
-			vars := in.Inputs
-			if vars == nil {
-				vars = in.Variables
-			}
-			o := engine.Options{Action: in.Action, Variables: vars, NoRefresh: in.NoRefresh, Parallelism: in.Parallelism, ReadOnly: engine.IsReadOnly(ctx)}
-			queue := in.Queue == nil || *in.Queue
-			if in.Wait != nil && !*in.Wait {
-				j, err := a.Runs.Submit(in.Name, o, queue)
+				raw, err := specJSON(in.Spec)
 				if err != nil {
 					return nil, err
 				}
-				return map[string]any{"job": j.ID, "state": j.State, "plan": j.Plan, "action": j.Action}, nil
+				req.Spec = raw
 			}
-			return a.Runs.Run(ctx, in.Name, o, queue)
+			res, err := a.RunPlan(ctx, app.DefaultAgent, req)
+			if errors.Is(err, app.ErrBreaksUsers) {
+				return nil, fmt.Errorf("%w; set force to save anyway", err)
+			}
+			if res.Saved != nil {
+				h.syncPrompts(ctx)
+			}
+			if err != nil {
+				if res.Report != nil {
+					return res.Report, err
+				}
+				return nil, err
+			}
+			if res.Job != nil {
+				return map[string]any{"job": res.Job.ID, "state": res.Job.State, "plan": res.Job.Plan, "action": res.Job.Action}, nil
+			}
+			return res.Report, nil
 		})
 	tool(s, "plan_import", "Adopt an existing object as a resource already declared in a saved plan (MODULE/NAME inside a module), so the next apply manages it instead of creating a new one. To manage one object on its own, use resource_import.", write,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in importIn) (any, error) {

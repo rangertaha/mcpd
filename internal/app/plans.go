@@ -135,8 +135,10 @@ func (a *App) savePlanOnce(ctx context.Context, req SavePlanRequest, res *SavePl
 			return fmt.Errorf("plan %s is at version %d, not %d (changed since it was read; get it again): %w", req.Name, cur.Version, version, store.ErrConflict)
 		}
 		if !req.Force {
-			if err := a.Engine.CheckUsersRead(ctx, req.Name, req.Spec, rs); err != nil {
+			if err := a.Engine.CheckUsersRead(ctx, req.Name, req.Spec, rs); errors.Is(err, engine.ErrWouldBreak) {
 				return breaksUsers{err}
+			} else if err != nil {
+				return err
 			}
 		}
 		if desc == "" {

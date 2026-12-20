@@ -67,9 +67,13 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 	sqlDB.SetMaxOpenConns(max(4, goruntime.NumCPU()))
 	sqlDB.SetMaxIdleConns(max(4, goruntime.NumCPU()))
 	s := &Store{db: db.WithContext(ctx)}
-	if err := db.WithContext(ctx).AutoMigrate(&Plugin{}, &Secret{}, &Plan{}, &Resource{}, &Run{}, &Change{}, &Edge{}, &Entry{}, &EntryRevision{}, &ProviderLock{}, &CatalogEntry{}, &Profile{}, &ForwardSet{}, &Counter{}); err != nil {
+	if err := db.WithContext(ctx).AutoMigrate(&Plugin{}, &Secret{}, &Plan{}, &Resource{}, &Run{}, &Change{}, &Edge{}, &Entry{}, &EntryRevision{}, &ProviderLock{}, &CatalogEntry{}, &Profile{}, &ForwardSet{}, &Counter{}, &PlanModule{}); err != nil {
 		s.Close()
 		return nil, fmt.Errorf("migrate %s: %w", redact(dsn), err)
+	}
+	if err := s.backfillModules(ctx); err != nil {
+		s.Close()
+		return nil, fmt.Errorf("migrate %s: plan modules: %w", redact(dsn), err)
 	}
 	s.optimize()
 	return s, nil

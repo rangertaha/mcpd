@@ -10,7 +10,9 @@ import (
 // CLIOut keeps results on the --json-aware path: in internal/cli, text
 // goes to stdout only from functions marked //mcpd:stdout (the
 // renderers and g.done / g.human). Anywhere else a direct write would
-// print plain text under --json.
+// print plain text under --json. The rule matches every reference to
+// os.Stdout or a stdout field, so writers, encoders and method values
+// built from them are caught too.
 var CLIOut = &analysis.Analyzer{
 	Name: "mcpdcliout",
 	Doc:  "internal/cli writes to stdout only from functions marked //mcpd:stdout",
@@ -22,39 +24,34 @@ func runCLIOut(pass *analysis.Pass) (any, error) {
 		return nil, nil
 	}
 	funcs(pass, func(fn *ast.FuncDecl, n ast.Node) {
-		call, ok := n.(*ast.CallExpr)
-		if !ok || hasDirective(fn, "stdout") {
+		if hasDirective(fn, "stdout") {
 			return
 		}
-		f := calledFunc(pass, call)
-		if f == nil || f.Pkg() == nil || f.Pkg().Path() != "fmt" {
-			return
-		}
-		switch f.Name() {
-		case "Print", "Printf", "Println":
-			pass.Reportf(call.Pos(), "fmt.%s writes to stdout: use g.done, g.show, g.table or a //mcpd:stdout renderer", f.Name())
-		case "Fprint", "Fprintf", "Fprintln":
-			if len(call.Args) > 0 && isStdout(pass, call.Args[0]) {
-				pass.Reportf(call.Pos(), "fmt.%s to stdout: use g.done, g.show, g.table or a //mcpd:stdout renderer", f.Name())
+		switch x := n.(type) {
+		case *ast.CallExpr: // fmt.Print* write to stdout without naming it
+			if f := calledFunc(pass, x); f != nil && f.Pkg() != nil && f.Pkg().Path() == "fmt" {
+				switch f.Name() {
+				case "Print", "Printf", "Println":
+					pass.Reportf(x.Pos(), "fmt.%s writes to stdout: use g.done, g.show, g.table or a //mcpd:stdout renderer", f.Name())
+				}
+			}
+		case *ast.Ident: // any other way of reaching stdout names it
+			if isStdoutVar(pass.TypesInfo.Uses[x]) {
+				pass.Reportf(x.Pos(), "stdout outside a //mcpd:stdout function: use g.done, g.show, g.table or a //mcpd:stdout renderer")
 			}
 		}
 	})
 	return nil, nil
 }
 
-// isStdout reports whether e is os.Stdout or a field named stdout.
-func isStdout(pass *analysis.Pass, e ast.Expr) bool {
-	sel, ok := e.(*ast.SelectorExpr)
-	if !ok {
+// isStdoutVar reports whether obj is os.Stdout or a struct field named
+// stdout: every write to stdout, however wrapped, starts from one.
+func isStdoutVar(obj types.Object) bool {
+	v, ok := obj.(*types.Var)
+	if !ok || v.Pkg() == nil {
 		return false
 	}
-	if sel.Sel.Name == "stdout" {
-		return true
-	}
-	if v, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Var); ok && v.Pkg() != nil && v.Pkg().Path() == "os" && v.Name() == "Stdout" {
-		return true
-	}
-	return false
+	return (v.Pkg().Path() == "os" && v.Name() == "Stdout") || (v.IsField() && v.Name() == "stdout")
 }
 
 // calledFunc is the function or method a call calls, if static.
