@@ -36,6 +36,10 @@ type Store struct {
 	// whoever opens the store sets this, and a spec is not written
 	// without it.
 	ModulesOf func(spec string) ([]string, error)
+	// MigrateSpec, from the same owner, returns a stored spec as the
+	// current parser reads it with the meaning it had when it was saved
+	// (changed true if rewritten), or an error if that isn't possible.
+	MigrateSpec func(spec string) (canonical string, changed bool, err error)
 }
 
 // Open opens the database named by dsn and migrates it. A dsn without a

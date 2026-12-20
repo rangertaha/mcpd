@@ -268,6 +268,83 @@ func childType(t reflect.Type, k string) reflect.Type {
 	return nil
 }
 
+// ErrUnmigratable marks a stored spec the migration can't rewrite
+// without changing its meaning: the old parser could not read it either,
+// or its canonical form would not parse back to the same plan.
+var ErrUnmigratable = errors.New("stored plan spec can't be rewritten without changing its meaning")
+
+// decodeLegacy decodes raw the way mcpd did before parsing became
+// strict: the FIRST JSON value only (anything after it ignored), unknown
+// fields refused, duplicate keys resolved by encoding/json itself
+// (case-insensitive field matching, later keys win, objects decoded into
+// the same map merge).
+func decodeLegacy(raw []byte) (*Spec, error) {
+	var s Spec
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	dec.UseNumber()
+	if err := dec.Decode(&s); err != nil {
+		return nil, fmt.Errorf("plan spec: %w", err)
+	}
+	return &s, nil
+}
+
+// MigrateSpec returns a stored spec as the strict parser accepts it,
+// with the meaning the old parser gave it. A spec Parse reads is
+// returned as is (changed false). Otherwise the old decoder's result is
+// written out canonically, and kept only if Parse reads that back to
+// exactly what the old parser ran; else ErrUnmigratable.
+func MigrateSpec(raw string) (string, bool, error) {
+	if _, err := Parse([]byte(raw)); err == nil {
+		return raw, false, nil
+	}
+	ran, err := decodeLegacy([]byte(raw))
+	if err != nil {
+		return "", false, fmt.Errorf("%w: %v", ErrUnmigratable, err)
+	}
+	canon, err := canonical(ran)
+	if err != nil {
+		return "", false, fmt.Errorf("%w: %v", ErrUnmigratable, err)
+	}
+	if err := ran.normalize(); err != nil {
+		return "", false, fmt.Errorf("%w: %v", ErrUnmigratable, err)
+	}
+	if err := ran.Validate(); err != nil {
+		return "", false, fmt.Errorf("%w: %v", ErrUnmigratable, err)
+	}
+	got, err := Parse([]byte(canon))
+	if err != nil {
+		return "", false, fmt.Errorf("%w: %v", ErrUnmigratable, err)
+	}
+	if !samePlan(got, ran) {
+		return "", false, fmt.Errorf("%w: its canonical form reads differently", ErrUnmigratable)
+	}
+	return canon, true, nil
+}
+
+// canonical writes s as JSON: fields in declaration order, map keys
+// sorted, empty fields left out, no HTML escaping.
+func canonical(s *Spec) (string, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(s); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(buf.String(), "\n"), nil
+}
+
+// samePlan reports whether two parsed plans mean the same: equal
+// canonical forms, so an empty map and none are alike.
+func samePlan(a, b *Spec) bool {
+	ca, err := canonical(a)
+	if err != nil {
+		return false
+	}
+	cb, err := canonical(b)
+	return err == nil && ca == cb && a.expanded == b.expanded
+}
+
 // Parse decodes and validates a plan document.
 func Parse(raw []byte) (*Spec, error) {
 	if err := noDuplicateKeys(raw); err != nil {

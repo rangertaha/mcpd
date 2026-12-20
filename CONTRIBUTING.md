@@ -73,6 +73,17 @@ writes to a database: an older binary writing plans after an upgrade would
 leave such tables stale, and the mark stops them being refilled.
 Downgrades are not supported.
 
+When a stricter parser refuses data an older version stored, the migration
+keeps its meaning or fails closed, never "empty result". Stored plan specs
+are the example: an older mcpd ran the first JSON value and let
+`encoding/json` resolve duplicate keys. On opening, each such spec is
+rewritten to exactly what it ran (checked against the old decoder's
+reading), as a new plan version with a `migrate` line in its history
+holding the original text. A spec that can't be kept that way is marked
+unreadable and listed at start-up and by `mcpd plan check`; while one
+exists, plan updates and deletes are refused unless a person forces them,
+because the plans it uses as modules are unknown.
+
 ## Branches and pull requests
 
 - `main` holds released code; `develop` collects finished work.

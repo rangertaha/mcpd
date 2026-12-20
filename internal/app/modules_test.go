@@ -38,7 +38,7 @@ func TestOpenBackfillsOldDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{"DROP TABLE plan_modules", "DELETE FROM counters WHERE name = 'plan_modules_v1'"} {
+	for _, q := range []string{"DROP TABLE plan_modules", "DELETE FROM counters WHERE name = 'plan_specs_v1'"} {
 		if err := db.Exec(q).Error; err != nil {
 			t.Fatal(err)
 		}

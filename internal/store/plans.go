@@ -31,9 +31,14 @@ type Plan struct {
 	LockedBy    int64          `json:"locked_by,omitempty" gorm:"not null;default:0"`
 	// Version counts saves of the spec, for writes that must not
 	// overwrite another agent's edit (if_version).
-	Version   int64     `json:"version" gorm:"not null;default:1"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Version int64 `json:"version" gorm:"not null;default:1"`
+	// Unreadable marks a stored spec the migration could not rewrite
+	// without changing its meaning: it can't run, and the modules it uses
+	// are unknown, so plan updates and deletes are refused while one
+	// exists. A valid save of the plan clears it.
+	Unreadable bool      `json:"unreadable,omitempty" gorm:"not null;default:false"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // Node kinds recorded in the resources table.
@@ -658,7 +663,7 @@ func (s *Store) SavePlanChecked(ctx context.Context, p Plan, create bool, ifVers
 		if err := bump(tx, PlanCounter); err != nil {
 			return err
 		}
-		ts := &Store{db: tx, Reserved: s.Reserved, ModulesOf: s.ModulesOf}
+		ts := &Store{db: tx, Reserved: s.Reserved, ModulesOf: s.ModulesOf, MigrateSpec: s.MigrateSpec}
 		if check != nil {
 			if err := check(ts); err != nil {
 				return err

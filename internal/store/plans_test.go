@@ -74,10 +74,11 @@ func TestPlanWritesBumpCounter(t *testing.T) {
 		},
 		"DeletePlaceholder": func() error { mk("d3", "{}"); return s.DeletePlaceholder(ctx, "d3") },
 		"SwapSpec":          func() error { mk("s1", "{}"); return s.SwapSpec(ctx, "s1", "{}", `{"a":1}`) },
-		"BackfillModules": func() error {
+		"MigrateSpecs": func() error {
 			mk("b1", "{}")
-			s.db.Exec("DELETE FROM counters WHERE name = ?", modulesBackfill)
-			return s.BackfillModules(ctx)
+			s.db.Exec("DELETE FROM counters WHERE name = ?", specMigration)
+			_, err := s.MigrateSpecs(ctx)
+			return err
 		},
 		"SwapSpecLocked": func() error {
 			mk("s2", "{}")
@@ -98,7 +99,7 @@ func TestPlanWritesBumpCounter(t *testing.T) {
 		LockedVersions LockPlan Locks PlanOutputs PlansWithPrefix Profiles ProviderDecl Prune PutCatalog PutEntry
 		PutForwardSet PutLock PutPlugin PutProfile PutResource PutSecret PutSecretBy RenamePlugin Resources
 		ResourcesOfType Runs SealedSecret ModuleUsers SearchPlans SetEdges SetPlanOutputs SetPlanStatus SetProtected
-		SettingsEpoch StartRun Unlock UnlockPlan Views Walk`) {
+		SettingsEpoch StartRun Unlock UnlockPlan UnreadablePlans Views Walk`) {
 		others[n] = true
 	}
 	typ := reflect.TypeOf(s)
