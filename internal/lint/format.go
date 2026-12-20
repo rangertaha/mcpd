@@ -10,10 +10,12 @@ import (
 )
 
 // SpecOwner keeps one owner per data format: plan specs are parsed only
-// by internal/engine. Anywhere else, decoding JSON into a struct shaped
-// like a plan (a field tagged with a key only plans have) is reported,
-// and the store may not import the engine at all: it receives what the
-// engine derives (Store.ModulesOf) instead of reading specs.
+// by internal/engine. The store decodes no JSON at all and may not import
+// the engine: it receives what the engine derives (Store.ModulesOf,
+// Store.MigrateSpec) instead of reading specs, so no destination type
+// (embedded fields, maps, json.RawMessage, an interface) slips past.
+// Elsewhere, decoding JSON into a struct shaped like a plan (a field,
+// promoted ones included, tagged with a key only plans have) is reported.
 var SpecOwner = &analysis.Analyzer{
 	Name: "mcpdspecowner",
 	Doc:  "plan specs are parsed only by internal/engine; the store never parses them",
@@ -39,6 +41,7 @@ func runSpecOwner(pass *analysis.Pass) (any, error) {
 			}
 		}
 	}
+	inStore := pkgIs(pass.Pkg.Path(), "/internal/store")
 	funcs(pass, func(_ *ast.FuncDecl, n ast.Node) {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
@@ -46,6 +49,15 @@ func runSpecOwner(pass *analysis.Pass) (any, error) {
 		}
 		f := calledFunc(pass, call)
 		if f == nil || f.Pkg() == nil || f.Pkg().Path() != "encoding/json" {
+			return
+		}
+		if inStore {
+			switch f.Name() {
+			case "Unmarshal", "NewDecoder", "Decode":
+				if !isTest(pass, call.Pos()) {
+					pass.Reportf(call.Pos(), "the store decodes no JSON (json.%s): plan specs are the engine's; take what it derives (Store.ModulesOf, Store.MigrateSpec)", f.Name())
+				}
+			}
 			return
 		}
 		var dst ast.Expr
@@ -77,12 +89,32 @@ func planKey(t types.Type) string {
 	if t == nil {
 		return ""
 	}
+	return structKey(t, map[types.Type]bool{})
+}
+
+// structKey is planKey for a struct, following embedded structs, whose
+// fields encoding/json promotes.
+func structKey(t types.Type, seen map[types.Type]bool) string {
+	for {
+		p, ok := t.(*types.Pointer)
+		if !ok {
+			break
+		}
+		t = p.Elem()
+	}
 	st, ok := t.Underlying().(*types.Struct)
-	if !ok {
+	if !ok || seen[t] {
 		return ""
 	}
+	seen[t] = true
 	for i := range st.NumFields() {
 		name, _, _ := strings.Cut(reflect.StructTag(st.Tag(i)).Get("json"), ",")
+		if st.Field(i).Embedded() && name == "" {
+			if k := structKey(st.Field(i).Type(), seen); k != "" {
+				return k
+			}
+			continue
+		}
 		if name == "" {
 			name = strings.ToLower(st.Field(i).Name())
 		}

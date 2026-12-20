@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/rangertaha/mcpd/internal/engine"
 	"github.com/rangertaha/mcpd/internal/store"
@@ -91,7 +92,7 @@ func (a *App) SavePlan(ctx context.Context, actor Actor, req SavePlanRequest) (S
 	// between, it checks once more; so it does if the plan itself did and
 	// the caller gave no version to hold it to.
 	for try := 1; ; try++ {
-		err := a.savePlanOnce(ctx, req, &res)
+		err := a.savePlanOnce(ctx, actor, req, &res)
 		retry := errors.Is(err, engine.ErrStaleRead) || (errors.Is(err, store.ErrConflict) && req.IfVersion == 0)
 		if err == nil || !retry || try == 2 {
 			return res, err
@@ -103,7 +104,7 @@ func (a *App) SavePlan(ctx context.Context, actor Actor, req SavePlanRequest) (S
 // its write.
 var beforePlanWrite func()
 
-func (a *App) savePlanOnce(ctx context.Context, req SavePlanRequest, res *SavePlanResult) error {
+func (a *App) savePlanOnce(ctx context.Context, actor Actor, req SavePlanRequest, res *SavePlanResult) error {
 	rs := engine.NewReadSet()
 	check, spec, err := a.checkPlan(ctx, req.Name, req.Spec, rs)
 	if err != nil {
@@ -133,6 +134,9 @@ func (a *App) savePlanOnce(ctx context.Context, req SavePlanRequest, res *SavePl
 			version = cur.Version
 		} else if version != cur.Version {
 			return fmt.Errorf("plan %s is at version %d, not %d (changed since it was read; get it again): %w", req.Name, cur.Version, version, store.ErrConflict)
+		}
+		if err := a.unreadableBlock(ctx, actor, req.Name, req.Force); err != nil {
+			return err
 		}
 		if !req.Force {
 			if err := a.Engine.CheckUsersRead(ctx, req.Name, req.Spec, rs); errors.Is(err, engine.ErrWouldBreak) {
@@ -180,4 +184,86 @@ func (a *App) checkPlan(ctx context.Context, name string, raw json.RawMessage, r
 		levels = [][]string{}
 	}
 	return PlanCheck{Valid: true, Levels: levels, Nodes: len(g.Deps)}, spec, nil
+}
+
+// unreadableBlock refuses an update or delete of plan name while another
+// stored spec is unreadable: the modules that spec uses are unknown, so
+// the users check could pass a change that breaks it. Fails closed; only
+// a person can force past it. The unreadable plan itself may be fixed
+// or deleted.
+func (a *App) unreadableBlock(ctx context.Context, actor Actor, name string, force bool) error {
+	bad, err := a.Store.UnreadablePlans(ctx)
+	if err != nil {
+		return err
+	}
+	others := bad[:0:0]
+	for _, b := range bad {
+		if b != name {
+			others = append(others, b)
+		}
+	}
+	if len(others) == 0 || (force && !actor.IsAgent()) {
+		return nil
+	}
+	return fmt.Errorf("%w: %s (mcpd plan check); fix or delete them first, or a person can force this change: %w",
+		store.ErrUnreadableSpecs, strings.Join(others, ", "), ErrBlocked)
+}
+
+// ErrBlocked marks an operation refused until stored data is fixed.
+var ErrBlocked = errors.New("blocked")
+
+// ErrUsedAsModule refuses deleting a plan other plans use as a module.
+var ErrUsedAsModule = errors.New("used as a module")
+
+// DeletePlanResult is what DeletePlan did.
+type DeletePlanResult struct {
+	Name string `json:"deleted"`
+	// Forgotten counts managed resources dropped from state (force), not
+	// destroyed.
+	Forgotten int `json:"forgotten_resources"`
+	// Managed counts the resources that stopped a delete without force.
+	Managed int `json:"-"`
+	// Users are the plans that stopped a delete without force.
+	Users []string `json:"-"`
+}
+
+// DeletePlan deletes plan name, the one path for people and agents.
+// Without force it refuses a plan other plans use as a module
+// (ErrUsedAsModule, with Users) or one that still manages resources
+// (store.ErrPlanManages, with Managed). While a stored spec is
+// unreadable it refuses unless a person forces it.
+func (a *App) DeletePlan(ctx context.Context, actor Actor, name string, force bool) (DeletePlanResult, error) {
+	res := DeletePlanResult{Name: name}
+	if err := a.mayChange(actor); err != nil {
+		return res, err
+	}
+	if err := a.unreadableBlock(ctx, actor, name, force); err != nil {
+		return res, err
+	}
+	if !force {
+		users, err := a.Engine.ModuleUsers(ctx, name)
+		if err != nil {
+			return res, err
+		}
+		if len(users) > 0 {
+			res.Users = users
+			return res, fmt.Errorf("plan %s is used as a module by %s: %w", name, strings.Join(users, ", "), ErrUsedAsModule)
+		}
+	}
+	n, err := a.Store.DeleteUnmanagedPlan(ctx, name, force)
+	if errors.Is(err, store.ErrPlanManages) {
+		res.Managed = n
+		return res, err
+	}
+	if err != nil {
+		return res, err
+	}
+	res.Forgotten = n
+	return res, nil
+}
+
+// UnreadablePlans lists stored plans that can't be read, for
+// mcpd plan check.
+func (a *App) UnreadablePlans(ctx context.Context) ([]string, error) {
+	return a.Store.UnreadablePlans(ctx)
 }

@@ -21,7 +21,7 @@ func open(t *testing.T) *Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	s.ModulesOf = fakeModules
+	s.ModulesOf, s.MigrateSpec = fakeModules, fakeMigrate
 	return s
 }
 
@@ -39,6 +39,18 @@ func usesSpec(mods ...string) string {
 	testModules[spec] = mods
 	testModulesMu.Unlock()
 	return spec
+}
+
+// fakeMigrate stands in for engine.MigrateSpec: "old:X" was saved by an
+// older parser and is rewritten as X; "unreadable" can't be migrated.
+func fakeMigrate(spec string) (string, bool, error) {
+	if spec == "unreadable" {
+		return "", false, errors.New("plan spec: unreadable")
+	}
+	if x, ok := strings.CutPrefix(spec, "old:"); ok {
+		return x, true, nil
+	}
+	return spec, false, nil
 }
 
 func fakeModules(spec string) ([]string, error) {

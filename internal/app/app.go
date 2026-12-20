@@ -98,10 +98,17 @@ func Open(ctx context.Context, dirs paths.Dirs, o Options) (*App, error) {
 		return nil, err
 	}
 	st.Reserved = builtin
-	st.ModulesOf = engine.ModulesOf
-	if err := st.BackfillModules(ctx); err != nil {
+	st.ModulesOf, st.MigrateSpec = engine.ModulesOf, engine.MigrateSpec
+	mig, err := st.MigrateSpecs(ctx)
+	if err != nil {
 		st.Close()
-		return nil, fmt.Errorf("plan modules: %w", err)
+		return nil, fmt.Errorf("migrating stored plans: %w", err)
+	}
+	if len(mig.Rewritten) > 0 {
+		log.Warn("rewrote stored plans to the form the current parser reads; each still means what it did (mcpd state history PLAN shows the original)", "count", len(mig.Rewritten), "plans", strings.Join(mig.Rewritten, ", "))
+	}
+	if len(mig.Unreadable) > 0 {
+		log.Warn("stored plans can't be read; plan updates and deletes are refused until they are fixed or deleted (mcpd plan check)", "plans", strings.Join(mig.Unreadable, ", "))
 	}
 	a := &App{Dirs: dirs, Config: cfg, Store: st, Log: log}
 	a.Vault = runtime.NewVault(st, sealer)

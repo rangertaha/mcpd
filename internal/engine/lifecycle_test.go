@@ -998,3 +998,35 @@ func TestCommitBusyClassified(t *testing.T) {
 		}
 	}
 }
+
+// A swapped run that fails puts the old spec back; if that fails too
+// (the old spec no longer passes the parser), the run says the plan kept
+// the new spec instead of hiding it.
+func TestSwapRollbackFailureReported(t *testing.T) {
+	ctx := context.Background()
+	e, st, _ := setup(t)
+	f := filepath.Join(t.TempDir(), "f")
+	old := `{"resources": {"f": {"type": "mcpdtest_file", "config": {"filename": "` + f + `", "content": "a"}}}}`
+	put(t, st, "s", old)
+	if rep, err := e.Execute(ctx, "s", Options{Action: ActionApply}); err != nil || rep.Status != StatusOK {
+		t.Fatalf("first apply: %v %+v", err, rep)
+	}
+	// The old spec can be read on the way out, not back in.
+	st.ModulesOf = func(spec string) ([]string, error) {
+		if spec == old {
+			return nil, errors.New("plan spec: no longer readable")
+		}
+		return ModulesOf(spec)
+	}
+	next := strings.Replace(old, `"content": "a"`, `"content": "b"`, 1)
+	rep, err := e.Execute(ctx, "s", Options{Action: ActionApply, Spec: []byte(next), SwapFrom: &old, Expect: map[string]string{"resource.f": store.ActionDelete}})
+	if rep == nil || rep.Status == StatusOK || rep.Changed {
+		t.Fatalf("refused run: %+v", rep)
+	}
+	if err == nil || !strings.Contains(err.Error(), "keeps the new spec") || !strings.Contains(strings.Join(rep.Errors, "\n"), "keeps the new spec") {
+		t.Fatalf("rollback failure hidden: %v %+v", err, rep.Errors)
+	}
+	if p, _ := st.GetPlan(ctx, "s"); p.Spec != next {
+		t.Fatalf("stored spec: %s", p.Spec)
+	}
+}

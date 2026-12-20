@@ -56,10 +56,11 @@ func TestModuleUsers(t *testing.T) {
 	}
 }
 
-// BackfillModules fills plan_modules for a database made before it,
-// through ModulesOf; a spec it cannot read records nothing and does not
-// stop the others.
-func TestModuleUsersBackfill(t *testing.T) {
+// MigrateSpecs, once, rewrites specs an older parser saved (a new
+// version, a "migrate" change row with the original text), rebuilds
+// plan_modules for every readable spec, marks the rest unreadable and
+// lists them on every call.
+func TestMigrateSpecs(t *testing.T) {
 	ctx := context.Background()
 	s := open(t)
 	for _, p := range []Plan{{Name: "c", Spec: "{}"}, {Name: "a", Spec: usesSpec("c")}} {
@@ -67,15 +68,42 @@ func TestModuleUsersBackfill(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// As an older database: no rows, no backfill mark, one bad spec.
+	uses := usesSpec("c")
+	// As an older database: no rows, no migration mark, an old-form spec
+	// and one that can't be read.
 	s.db.Exec("DELETE FROM plan_modules")
-	s.db.Exec("DELETE FROM counters WHERE name = ?", modulesBackfill)
+	s.db.Exec("DELETE FROM counters WHERE name = ?", specMigration)
+	s.db.Exec("INSERT INTO plans (name, spec, version) VALUES ('old', ?, 3)", "old:"+uses)
 	s.db.Exec("INSERT INTO plans (name, spec) VALUES ('bad', 'unreadable')")
-	if err := s.BackfillModules(ctx); err != nil {
+	res, err := s.MigrateSpecs(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.ModuleUsers(ctx, "c"); !slices.Equal(got, []string{"a"}) {
-		t.Fatalf("after backfill: %v", got)
+	if !slices.Equal(res.Rewritten, []string{"old"}) || !slices.Equal(res.Unreadable, []string{"bad"}) {
+		t.Fatalf("migration: %+v", res)
+	}
+	if got, _ := s.ModuleUsers(ctx, "c"); !slices.Equal(got, []string{"a", "old"}) {
+		t.Fatalf("users after migration: %v", got)
+	}
+	p, err := s.GetPlan(ctx, "old")
+	if err != nil || p.Spec != uses || p.Version != 4 || p.Unreadable {
+		t.Fatalf("rewritten plan: %+v %v", p, err)
+	}
+	hist, _, err := s.History(ctx, ChangeFilter{Plan: "old", Address: "plan", Limit: 10})
+	if err != nil || len(hist) != 1 || hist[0].Action != "migrate" || !strings.Contains(string(hist[0].Before), "old:uses:c") {
+		t.Fatalf("migration history: %+v %v", hist, err)
+	}
+	// Once only, but unreadable plans are reported every time.
+	res, err = s.MigrateSpecs(ctx)
+	if err != nil || len(res.Rewritten) != 0 || !slices.Equal(res.Unreadable, []string{"bad"}) {
+		t.Fatalf("second run: %+v %v", res, err)
+	}
+	// A valid save of the unreadable plan clears the mark.
+	if err := s.UpdatePlan(ctx, Plan{Name: "bad", Spec: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	if bad, _ := s.UnreadablePlans(ctx); len(bad) != 0 {
+		t.Fatalf("still unreadable after a fix: %v", bad)
 	}
 }
 
@@ -94,7 +122,7 @@ func TestSpecWritesFailClosed(t *testing.T) {
 	if err := s.CreatePlan(ctx, Plan{Name: "b", Spec: "{}"}); !errors.Is(err, ErrNoParser) {
 		t.Fatalf("no parser: %v", err)
 	}
-	if err := s.BackfillModules(ctx); !errors.Is(err, ErrNoParser) {
-		t.Fatalf("backfill without parser: %v", err)
+	if _, err := s.MigrateSpecs(ctx); !errors.Is(err, ErrNoParser) {
+		t.Fatalf("migration without parser: %v", err)
 	}
 }

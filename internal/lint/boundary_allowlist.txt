@@ -19,10 +19,8 @@ internal/cli/context.go (*store.Store).GetEntry 3
 internal/cli/context.go (*store.Store).ListEntries 1
 internal/cli/context.go (*store.Store).PutEntry 2
 internal/cli/plan.go (*engine.Engine).Import 1
-internal/cli/plan.go (*engine.Engine).ModuleUsers 1
 internal/cli/plan.go (*runs.Manager).Run 2
 internal/cli/plan.go (*store.Store).DeleteLocks 1
-internal/cli/plan.go (*store.Store).DeleteUnmanagedPlan 1
 internal/cli/plan.go (*store.Store).GetPlan 4
 internal/cli/plan.go (*store.Store).Locks 1
 internal/cli/plan.go (*store.Store).Resources 1
@@ -69,7 +67,6 @@ internal/server/prompts.go (*store.Store).SearchPlans 1
 internal/server/prompts.go engine.Parse 2
 internal/server/providers.go (*store.Store).GetResource 1
 internal/server/server.go (*engine.Engine).Import 1
-internal/server/server.go (*engine.Engine).ModuleUsers 1
 internal/server/server.go (*engine.Spec).Signature 2
 internal/server/server.go (*runs.Manager).Cancel 1
 internal/server/server.go (*runs.Manager).Get 1
@@ -82,7 +79,6 @@ internal/server/server.go (*runtime.Vault).Delete 1
 internal/server/server.go (*runtime.Vault).List 1
 internal/server/server.go (*runtime.Vault).SetBy 1
 internal/server/server.go (*store.Store).DeleteEntry 1
-internal/server/server.go (*store.Store).DeleteUnmanagedPlan 1
 internal/server/server.go (*store.Store).Edges 1
 internal/server/server.go (*store.Store).EntryHistory 1
 internal/server/server.go (*store.Store).FindRuns 1

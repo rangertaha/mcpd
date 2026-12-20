@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -18,9 +20,10 @@ type PlanModule struct {
 	Module string `gorm:"primaryKey;index:plan_modules_module"`
 }
 
-// modulesBackfill names the counter recording that plan_modules was
-// filled from the specs already stored.
-const modulesBackfill = "plan_modules_v1"
+// specMigration names the counter recording that the stored specs were
+// migrated (MigrateSpecs). It replaces plan_modules_v1, whose backfill
+// skipped specs the strict parser refused.
+const specMigration = "plan_specs_v1"
 
 // ErrNoParser refuses a spec write when the store was opened without
 // ModulesOf: the plans it uses could not be recorded.
@@ -42,6 +45,9 @@ func (s *Store) syncModules(tx *gorm.DB, plan, spec string) error {
 	mods, err := s.ModulesOf(spec)
 	if err != nil {
 		return fmt.Errorf("plan %s: %w", plan, err)
+	}
+	if err := tx.Model(&Plan{}).Where("name = ? AND unreadable", plan).Update("unreadable", false).Error; err != nil {
+		return err
 	}
 	return putModules(tx, plan, mods)
 }
@@ -69,38 +75,87 @@ func (s *Store) ModuleUsers(ctx context.Context, name string) ([]string, error) 
 	return out, err
 }
 
-// BackfillModules fills plan_modules from the stored specs once, for a
-// database made before the table existed, using ModulesOf. A stored spec
-// it cannot read cannot run either (the engine reads it the same way):
-// it records no uses.
-func (s *Store) BackfillModules(ctx context.Context) error {
-	if s.ModulesOf == nil {
-		return ErrNoParser
+// SpecMigration is what MigrateSpecs did: the plans it rewrote (this
+// time), and every plan whose stored spec stays unreadable.
+type SpecMigration struct {
+	Rewritten  []string
+	Unreadable []string
+}
+
+// MigrateSpecs brings the stored specs to what the current parser reads,
+// once, using MigrateSpec, and rebuilds plan_modules from them. A spec
+// whose meaning can be kept is rewritten as a new plan version (its
+// author unchanged: a migration is nobody's save), with a "migrate"
+// change row holding the original text. A spec that can't be is marked
+// Unreadable and records no module uses; plan updates and deletes are
+// refused while any exists (UnreadablePlans). It reports every
+// unreadable plan on each call, not only the first.
+func (s *Store) MigrateSpecs(ctx context.Context) (SpecMigration, error) {
+	var res SpecMigration
+	if s.ModulesOf == nil || s.MigrateSpec == nil {
+		return res, ErrNoParser
 	}
-	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
+	err := s.with(ctx).Transaction(func(tx *gorm.DB) error {
 		var n int64
-		if err := tx.Model(&Counter{}).Where("name = ?", modulesBackfill).Count(&n).Error; err != nil || n > 0 {
+		if err := tx.Model(&Counter{}).Where("name = ?", specMigration).Count(&n).Error; err != nil || n > 0 {
 			return err
 		}
 		if err := bump(tx, PlanCounter); err != nil {
 			return err
 		}
 		var plans []Plan
-		if err := tx.Select("name", "spec").Find(&plans).Error; err != nil {
+		if err := tx.Select("name", "spec", "version").Order("name").Find(&plans).Error; err != nil {
 			return err
 		}
 		for _, p := range plans {
-			mods, err := s.ModulesOf(p.Spec)
+			canon, changed, err := s.MigrateSpec(p.Spec)
 			if err != nil {
+				if err := tx.Where("plan = ?", p.Name).Delete(&PlanModule{}).Error; err != nil {
+					return err
+				}
+				if err := tx.Model(&Plan{}).Where("name = ?", p.Name).Update("unreadable", true).Error; err != nil {
+					return err
+				}
 				continue
 			}
-			if err := tx.Where("plan = ?", p.Name).Delete(&PlanModule{}).Error; err != nil {
-				return err
+			if changed {
+				up := tx.Model(&Plan{}).Where("name = ? AND version = ?", p.Name, p.Version).
+					Updates(map[string]any{"spec": canon, "version": p.Version + 1, "updated_at": time.Now()})
+				if up.Error != nil {
+					return up.Error
+				}
+				orig, err := json.Marshal(p.Spec)
+				if err != nil {
+					return err
+				}
+				if err := tx.Create(&Change{Plan: p.Name, Address: "plan", Action: "migrate", Status: "ok", Before: JSON(orig),
+					Output: fmt.Sprintf("stored spec rewritten as version %d, the form the strict parser reads; it means what version %d meant", p.Version+1, p.Version)}).Error; err != nil {
+					return err
+				}
+				res.Rewritten = append(res.Rewritten, p.Name)
 			}
-			if err := putModules(tx, p.Name, mods); err != nil {
+			if err := s.syncModules(tx, p.Name, canon); err != nil {
 				return err
 			}
 		}
-		return bump(tx, modulesBackfill)
+		return bump(tx, specMigration)
 	})
+	if err != nil {
+		return res, err
+	}
+	res.Unreadable, err = s.UnreadablePlans(ctx)
+	return res, err
+}
+
+// ErrUnreadableSpecs refuses a plan update or delete while a stored spec
+// is unreadable: the modules that plan uses are unknown, so the users
+// check can't be trusted. A person can force it.
+var ErrUnreadableSpecs = errors.New("stored plans can't be read, so the plans they use as modules are unknown")
+
+// UnreadablePlans returns the plans whose stored spec is unreadable,
+// sorted.
+func (s *Store) UnreadablePlans(ctx context.Context) ([]string, error) {
+	var out []string
+	err := s.with(ctx).Model(&Plan{}).Where("unreadable").Order("name").Pluck("name", &out).Error
+	return out, err
 }

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -151,16 +152,23 @@ func ModulesOf(spec string) ([]string, error) {
 // objects), so it is never accepted.
 var ErrDuplicateKey = errors.New("plan spec: a key is given twice")
 
-// noDuplicateKeys refuses raw if any object in it repeats a key.
+// noDuplicateKeys refuses raw if any object in it repeats a key. An
+// object decoded into a struct also refuses keys that differ only in
+// case, since encoding/json matches field names case-insensitively and
+// would merge them; a map keeps its keys as written.
 func noDuplicateKeys(raw []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	type frame struct {
 		obj  bool
+		fold bool // keys compared case-insensitively (a struct)
 		keys map[string]bool
-		key  bool // the next token in this object is a key
+		key  bool         // the next token in this object is a key
+		typ  reflect.Type // what this object or array decodes into; nil: untyped
+		next reflect.Type // what the next value decodes into
 	}
 	var stack []*frame
+	root := reflect.TypeOf(Spec{})
 	for {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
@@ -175,20 +183,35 @@ func noDuplicateKeys(raw []byte) error {
 		}
 		if top != nil && top.obj && top.key {
 			if k, ok := tok.(string); ok {
-				if top.keys[k] {
+				seen := k
+				if top.fold {
+					seen = strings.ToLower(k)
+				}
+				if top.keys[seen] {
 					return fmt.Errorf("%w: %q", ErrDuplicateKey, k)
 				}
-				top.keys[k] = true
+				top.keys[seen] = true
 				top.key = false
+				top.next = childType(top.typ, k)
 				continue
 			}
 		}
+		next := root
+		if top != nil {
+			next = top.next
+		}
 		switch tok {
 		case json.Delim('{'):
-			stack = append(stack, &frame{obj: true, keys: map[string]bool{}, key: true})
+			t := decodedType(next)
+			stack = append(stack, &frame{obj: true, fold: t != nil && t.Kind() == reflect.Struct, keys: map[string]bool{}, key: true, typ: t})
 			continue
 		case json.Delim('['):
-			stack = append(stack, &frame{})
+			t := decodedType(next)
+			f := &frame{typ: t}
+			if t != nil && (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) {
+				f.next = t.Elem()
+			}
+			stack = append(stack, f)
 			continue
 		case json.Delim('}'), json.Delim(']'):
 			stack = stack[:len(stack)-1]
@@ -198,6 +221,128 @@ func noDuplicateKeys(raw []byte) error {
 			stack[len(stack)-1].key = true
 		}
 	}
+}
+
+var unmarshalerType = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
+
+// decodedType is the type encoding/json decodes a value into for t:
+// pointers followed; nil for untyped values and types that decode
+// themselves.
+func decodedType(t reflect.Type) reflect.Type {
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil || t.Kind() == reflect.Interface || reflect.PointerTo(t).Implements(unmarshalerType) {
+		return nil
+	}
+	return t
+}
+
+// childType is the type of key k's value in an object decoded into t:
+// a map's element, or the struct field encoding/json matches k to
+// (case-insensitively, promoted fields included); nil if unknown.
+func childType(t reflect.Type, k string) reflect.Type {
+	if t == nil {
+		return nil
+	}
+	switch t.Kind() {
+	case reflect.Map:
+		return t.Elem()
+	case reflect.Struct:
+		for _, f := range reflect.VisibleFields(t) {
+			if !f.IsExported() || f.Anonymous {
+				continue
+			}
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if name == "-" {
+				continue
+			}
+			if name == "" {
+				name = f.Name
+			}
+			if strings.EqualFold(name, k) {
+				return f.Type
+			}
+		}
+	}
+	return nil
+}
+
+// ErrUnmigratable marks a stored spec the migration can't rewrite
+// without changing its meaning: the old parser could not read it either,
+// or its canonical form would not parse back to the same plan.
+var ErrUnmigratable = errors.New("stored plan spec can't be rewritten without changing its meaning")
+
+// decodeLegacy decodes raw the way mcpd did before parsing became
+// strict: the FIRST JSON value only (anything after it ignored), unknown
+// fields refused, duplicate keys resolved by encoding/json itself
+// (case-insensitive field matching, later keys win, objects decoded into
+// the same map merge).
+func decodeLegacy(raw []byte) (*Spec, error) {
+	var s Spec
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	dec.UseNumber()
+	if err := dec.Decode(&s); err != nil {
+		return nil, fmt.Errorf("plan spec: %w", err)
+	}
+	return &s, nil
+}
+
+// MigrateSpec returns a stored spec as the strict parser accepts it,
+// with the meaning the old parser gave it. A spec Parse reads is
+// returned as is (changed false). Otherwise the old decoder's result is
+// written out canonically, and kept only if Parse reads that back to
+// exactly what the old parser ran; else ErrUnmigratable.
+func MigrateSpec(raw string) (string, bool, error) {
+	if _, err := Parse([]byte(raw)); err == nil {
+		return raw, false, nil
+	}
+	ran, err := decodeLegacy([]byte(raw))
+	if err != nil {
+		return "", false, fmt.Errorf("%w: %v", ErrUnmigratable, err)
+	}
+	canon, err := canonical(ran)
+	if err != nil {
+		return "", false, fmt.Errorf("%w: %v", ErrUnmigratable, err)
+	}
+	if err := ran.normalize(); err != nil {
+		return "", false, fmt.Errorf("%w: %v", ErrUnmigratable, err)
+	}
+	if err := ran.Validate(); err != nil {
+		return "", false, fmt.Errorf("%w: %v", ErrUnmigratable, err)
+	}
+	got, err := Parse([]byte(canon))
+	if err != nil {
+		return "", false, fmt.Errorf("%w: %v", ErrUnmigratable, err)
+	}
+	if !samePlan(got, ran) {
+		return "", false, fmt.Errorf("%w: its canonical form reads differently", ErrUnmigratable)
+	}
+	return canon, true, nil
+}
+
+// canonical writes s as JSON: fields in declaration order, map keys
+// sorted, empty fields left out, no HTML escaping.
+func canonical(s *Spec) (string, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(s); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(buf.String(), "\n"), nil
+}
+
+// samePlan reports whether two parsed plans mean the same: equal
+// canonical forms, so an empty map and none are alike.
+func samePlan(a, b *Spec) bool {
+	ca, err := canonical(a)
+	if err != nil {
+		return false
+	}
+	cb, err := canonical(b)
+	return err == nil && ca == cb && a.expanded == b.expanded
 }
 
 // Parse decodes and validates a plan document.
