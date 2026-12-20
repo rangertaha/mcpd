@@ -27,8 +27,8 @@ Kubernetes are faked in process. Keep it that way.
 Run `make hooks` once per clone. It points git at `scripts/hooks`, whose
 pre-push hook refuses:
 
-- a direct push to `main` or `develop` (they move only through merged pull
-  requests);
+- a direct push to `main` or `develop`, or deleting either (they move only
+  through merged pull requests);
 - a commit with a `Co-authored-by` trailer or "generated with" in its message;
 - a commit whose message contains a word you have listed with
   `git config --add hooks.denyword WORD` (words your commits must never
@@ -37,6 +37,10 @@ pre-push hook refuses:
 - code that fails `make check`, or `make fuzz` unless you push with `FAST=1`.
   The race tests always run. The checks run on exactly the commits being
   pushed, in a temporary worktree.
+
+The message checks cover every commit not yet on a remote, force pushes
+included. A tag push skips only `make check` and `make fuzz`: the tagged
+commit and an annotated tag's message are checked too.
 
 ### Lint rules
 
