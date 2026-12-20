@@ -68,7 +68,7 @@ type SavePlanResult struct {
 // ValidatePlan checks a plan document as a save would, without saving:
 // modules expanded, sensitive values held only as secrets, a DAG.
 func (a *App) ValidatePlan(ctx context.Context, actor Actor, spec json.RawMessage) (PlanCheck, error) {
-	check, _, err := a.checkPlan(ctx, "", spec)
+	check, _, err := a.checkPlan(ctx, "", spec, nil)
 	return check, err
 }
 
@@ -79,29 +79,21 @@ func (a *App) SavePlan(ctx context.Context, actor Actor, req SavePlanRequest) (S
 	if err := a.mayChange(actor); err != nil {
 		return SavePlanResult{}, err
 	}
-	check, spec, err := a.checkPlan(ctx, req.Name, req.Spec)
-	if err != nil {
-		return SavePlanResult{}, err
-	}
-	if req.Description == "" {
-		req.Description = spec.Description
-	}
-	res := SavePlanResult{PlanCheck: check, Name: req.Name}
+	res := SavePlanResult{Name: req.Name}
 	switch req.Mode {
 	case SaveCreate, SaveUpdate, SaveUpsert:
 	default:
 		return res, fmt.Errorf("save mode %q: want create, update or upsert", req.Mode)
 	}
-	// Each attempt checks against the version it read and writes only if
-	// the plan is still at it. With no version from the caller, a save
-	// that lands in between means checking again, once.
-	attempts := 1
-	if req.IfVersion == 0 {
-		attempts = 2
-	}
+	// Each attempt records what its checks read (the plan's version, the
+	// modules it uses, the plans using it) and writes only if all of it
+	// is unchanged. If a plan it read as a module or a user changed in
+	// between, it checks once more; so it does if the plan itself did and
+	// the caller gave no version to hold it to.
 	for try := 1; ; try++ {
 		err := a.savePlanOnce(ctx, req, &res)
-		if !errors.Is(err, store.ErrConflict) || req.IfVersion != 0 || try == attempts {
+		retry := errors.Is(err, engine.ErrStaleRead) || (errors.Is(err, store.ErrConflict) && req.IfVersion == 0)
+		if err == nil || !retry || try == 2 {
 			return res, err
 		}
 	}
@@ -112,61 +104,62 @@ func (a *App) SavePlan(ctx context.Context, actor Actor, req SavePlanRequest) (S
 var beforePlanWrite func()
 
 func (a *App) savePlanOnce(ctx context.Context, req SavePlanRequest, res *SavePlanResult) error {
+	rs := engine.NewReadSet()
+	check, spec, err := a.checkPlan(ctx, req.Name, req.Spec, rs)
+	if err != nil {
+		return err
+	}
+	res.PlanCheck = check
 	cur, err := a.Store.GetPlan(ctx, req.Name)
 	exists := err == nil
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	if req.Mode == SaveCreate || (req.Mode == SaveUpsert && !exists) {
-		if req.Mode == SaveUpsert && req.IfVersion > 0 { // expected to exist: not ours to create
-			return fmt.Errorf("plan %q does not exist (expected version %d); re-read it (%w)", req.Name, req.IfVersion, store.ErrConflict)
-		}
-		if beforePlanWrite != nil {
-			beforePlanWrite()
-		}
-		if err := a.Store.CreatePlan(ctx, store.Plan{Name: req.Name, Description: req.Description, Spec: string(req.Spec)}); err != nil {
-			return err
-		}
-		res.Created, res.Version = true, 1
-		return nil
-	}
-	if !exists {
-		return fmt.Errorf("plan %q: %w", req.Name, store.ErrNotFound)
-	}
-	version := req.IfVersion
-	if version == 0 {
-		version = cur.Version
-	} else if version != cur.Version {
-		return fmt.Errorf("plan %s is at version %d, not %d (changed since it was read; get it again): %w", req.Name, cur.Version, version, store.ErrConflict)
-	}
-	if !req.Force {
-		if err := a.Engine.CheckUsers(ctx, req.Name, req.Spec); err != nil {
-			return breaksUsers{err}
-		}
-	}
 	desc := req.Description
 	if desc == "" {
-		desc = cur.Description
+		desc = spec.Description
+	}
+	create := req.Mode == SaveCreate || (req.Mode == SaveUpsert && !exists)
+	var version int64
+	switch {
+	case create && req.Mode == SaveUpsert && req.IfVersion > 0: // expected to exist: not ours to create
+		return fmt.Errorf("plan %q does not exist (expected version %d); re-read it (%w)", req.Name, req.IfVersion, store.ErrConflict)
+	case create:
+	case !exists:
+		return fmt.Errorf("plan %q: %w", req.Name, store.ErrNotFound)
+	default:
+		version = req.IfVersion
+		if version == 0 {
+			version = cur.Version
+		} else if version != cur.Version {
+			return fmt.Errorf("plan %s is at version %d, not %d (changed since it was read; get it again): %w", req.Name, cur.Version, version, store.ErrConflict)
+		}
+		if !req.Force {
+			if err := a.Engine.CheckUsersRead(ctx, req.Name, req.Spec, rs); err != nil {
+				return breaksUsers{err}
+			}
+		}
+		if desc == "" {
+			desc = cur.Description
+		}
 	}
 	if beforePlanWrite != nil {
 		beforePlanWrite()
 	}
-	if err := a.Store.UpdatePlanIf(ctx, store.Plan{Name: req.Name, Description: desc, Spec: string(req.Spec)}, version); err != nil {
+	p := store.Plan{Name: req.Name, Description: desc, Spec: string(req.Spec)}
+	if err := a.Store.SavePlanChecked(ctx, p, create, version, func(st *store.Store) error {
+		return a.Engine.Unchanged(ctx, st, rs)
+	}); err != nil {
 		return err
 	}
-	res.Created, res.Version = false, version+1
+	res.Created, res.Version = create, version+1
 	return nil
 }
 
-// checkPlan checks spec as plan name (none: only checked).
-func (a *App) checkPlan(ctx context.Context, name string, raw json.RawMessage) (PlanCheck, *engine.Spec, error) {
-	var spec *engine.Spec
-	var err error
-	if name == "" {
-		spec, err = a.Engine.Prepare(ctx, raw)
-	} else {
-		spec, err = a.Engine.PrepareAs(ctx, name, raw)
-	}
+// checkPlan checks spec as plan name (none: only checked), recording the
+// plans it reads in rs (nil: not recorded).
+func (a *App) checkPlan(ctx context.Context, name string, raw json.RawMessage, rs *engine.ReadSet) (PlanCheck, *engine.Spec, error) {
+	spec, err := a.Engine.PrepareAsRead(ctx, name, raw, rs)
 	if err != nil {
 		return PlanCheck{}, nil, err
 	}

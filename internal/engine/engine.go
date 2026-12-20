@@ -330,21 +330,6 @@ func variables(spec *Spec, given map[string]any) (map[string]cty.Value, error) {
 	return out, nil
 }
 
-// loader loads saved plans for use as modules.
-func (e *Engine) loader() Loader {
-	return func(ctx context.Context, name string) (*Spec, error) {
-		p, err := e.Store.GetPlan(ctx, name)
-		if err != nil {
-			return nil, err
-		}
-		s, err := Parse([]byte(p.Spec))
-		if err != nil {
-			return nil, fmt.Errorf("plan %s: %w", name, err)
-		}
-		return s, nil
-	}
-}
-
 // Prepare parses a spec and expands its modules, as a run would.
 func (e *Engine) Prepare(ctx context.Context, raw []byte) (*Spec, error) {
 	s, err := Parse(raw)
@@ -358,11 +343,17 @@ func (e *Engine) Prepare(ctx context.Context, raw []byte) (*Spec, error) {
 // modules see the new spec for that plan, so a module that leads back
 // to it (or the plan using itself) is refused now, not at run time.
 func (e *Engine) PrepareAs(ctx context.Context, name string, raw []byte) (*Spec, error) {
+	return e.PrepareAsRead(ctx, name, raw, nil)
+}
+
+// PrepareAsRead is PrepareAs recording the plans it reads in rs (name
+// none: only checked).
+func (e *Engine) PrepareAsRead(ctx context.Context, name string, raw []byte, rs *ReadSet) (*Spec, error) {
 	s, err := Parse(raw)
 	if err != nil {
 		return nil, err
 	}
-	return e.expandPlan(ctx, name, s)
+	return expandAs(ctx, name, s, e.loaderWith(name, s, rs))
 }
 
 // expandPlan expands spec as plan name (none: a spec only checked): the
@@ -370,12 +361,13 @@ func (e *Engine) PrepareAs(ctx context.Context, name string, raw []byte) (*Spec,
 // count depth, find cycles and read modules the same way (name itself is
 // read as spec).
 func (e *Engine) expandPlan(ctx context.Context, name string, spec *Spec) (*Spec, error) {
-	return expandAs(ctx, name, spec, e.loaderWith(name, spec))
+	return expandAs(ctx, name, spec, e.loaderWith(name, spec, nil))
 }
 
-// loaderWith is loader, with plan name read as s.
-func (e *Engine) loaderWith(name string, s *Spec) Loader {
-	load := e.loader()
+// loaderWith is loader, with plan name read as s, recording the plans
+// it reads from the store in rs (nil: not recorded).
+func (e *Engine) loaderWith(name string, s *Spec, rs *ReadSet) Loader {
+	load := loadFrom(e.Store, rs)
 	return func(ctx context.Context, plan string) (*Spec, error) {
 		if plan == name {
 			return s, nil
@@ -388,13 +380,19 @@ func (e *Engine) loaderWith(name string, s *Spec) Loader {
 // directly or through others, and expanding now, still expands with raw
 // as name's spec.
 func (e *Engine) CheckUsers(ctx context.Context, name string, raw []byte) error {
+	return e.CheckUsersRead(ctx, name, raw, nil)
+}
+
+// CheckUsersRead is CheckUsers recording what it reads in rs: the plans
+// using name, and their specs and modules.
+func (e *Engine) CheckUsersRead(ctx context.Context, name string, raw []byte, rs *ReadSet) error {
 	s, err := Parse(raw)
 	if err != nil {
 		return err
 	}
 	// A dependant counts as broken by this change only if it expands
 	// with name's stored spec and does not with the new one.
-	load, old := e.loaderWith(name, s), e.loader()
+	load, old := e.loaderWith(name, s, rs), loadFrom(e.Store, rs)
 	seen := map[string]bool{name: true}
 	queue := []string{name}
 	for len(queue) > 0 {
@@ -402,6 +400,7 @@ func (e *Engine) CheckUsers(ctx context.Context, name string, raw []byte) error 
 		if err != nil {
 			return err
 		}
+		rs.usersOf(queue[0], users)
 		queue = queue[1:]
 		for _, u := range users {
 			if seen[u] {
@@ -1011,7 +1010,11 @@ func unwrapExprs(v any) any {
 
 // ModuleUsers lists the saved plans that use plan name as a module.
 func (e *Engine) ModuleUsers(ctx context.Context, name string) ([]string, error) {
-	plans, err := e.Store.SearchPlans(ctx, "", "")
+	return moduleUsers(ctx, e.Store, name)
+}
+
+func moduleUsers(ctx context.Context, st *store.Store, name string) ([]string, error) {
+	plans, err := st.SearchPlans(ctx, "", "")
 	if err != nil {
 		return nil, err
 	}

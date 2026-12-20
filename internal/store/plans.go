@@ -99,6 +99,10 @@ type Run struct {
 
 // CreatePlan inserts a new plan. It fails if the name is taken.
 func (s *Store) CreatePlan(ctx context.Context, p Plan) error {
+	return s.SavePlanChecked(ctx, p, true, 0, nil)
+}
+
+func (s *Store) createPlan(ctx context.Context, p Plan) error {
 	if p.Status == "" {
 		p.Status = StatusDraft
 	}
@@ -114,6 +118,10 @@ func (s *Store) UpdatePlan(ctx context.Context, p Plan) error {
 // version ifVersion (0: any version), failing with ErrConflict otherwise,
 // so two agents editing one plan cannot silently lose an edit.
 func (s *Store) UpdatePlanIf(ctx context.Context, p Plan, ifVersion int64) error {
+	return s.SavePlanChecked(ctx, p, false, ifVersion, nil)
+}
+
+func (s *Store) updatePlanIf(ctx context.Context, p Plan, ifVersion int64) error {
 	q := s.with(ctx).Model(&Plan{}).Where("name = ?", p.Name)
 	if ifVersion != 0 {
 		q = q.Where("version = ?", ifVersion)
@@ -181,6 +189,9 @@ var ErrPlanManages = errors.New("plan still manages resources")
 func (s *Store) deletePlan(ctx context.Context, name string, force bool) (int, error) {
 	var managed int64
 	err := s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := bump(tx, PlanCounter); err != nil {
+			return err
+		}
 		if err := tx.Model(&Resource{}).Where("plan = ? AND kind = ?", name, NodeResource).Count(&managed).Error; err != nil {
 			return err
 		}
@@ -213,6 +224,9 @@ func (s *Store) deletePlan(ctx context.Context, name string, force bool) (int, e
 // concurrent change that took it over keeps it.
 func (s *Store) DeletePlaceholder(ctx context.Context, name string) error {
 	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := bump(tx, PlanCounter); err != nil {
+			return err
+		}
 		res := tx.Where("name = ? AND spec = '{}' AND locked_by = 0 AND NOT EXISTS (SELECT 1 FROM resources WHERE resources.plan = plans.name)", name).Delete(&Plan{})
 		if res.Error != nil || res.RowsAffected == 0 {
 			return res.Error
@@ -585,28 +599,68 @@ var ErrPlanChanged = errors.New("the plan changed or is running")
 // no run holds the plan: compare-and-swap, so two confirmed changes
 // cannot both pass.
 func (s *Store) SwapSpec(ctx context.Context, name, old, spec string) error {
-	tx := s.with(ctx).Model(&Plan{}).Where("name = ? AND spec = ? AND locked_by = 0", name, old).
-		Updates(map[string]any{"spec": spec, "version": gorm.Expr("version + 1"), "updated_at": time.Now()})
-	if tx.Error != nil {
-		return tx.Error
-	}
-	if tx.RowsAffected == 0 {
-		return ErrPlanChanged
-	}
-	return nil
+	return s.with(ctx).Transaction(func(db *gorm.DB) error {
+		if err := bump(db, PlanCounter); err != nil {
+			return err
+		}
+		tx := db.Model(&Plan{}).Where("name = ? AND spec = ? AND locked_by = 0", name, old).
+			Updates(map[string]any{"spec": spec, "version": gorm.Expr("version + 1"), "updated_at": time.Now()})
+		if tx.Error != nil {
+			return tx.Error
+		}
+		if tx.RowsAffected == 0 {
+			return ErrPlanChanged
+		}
+		return nil
+	})
 }
 
 // SwapSpecLocked replaces a plan's spec with spec only if it is still old
 // and run holds the plan's lock: the run then applies exactly what is
 // saved.
 func (s *Store) SwapSpecLocked(ctx context.Context, name string, run int64, old, spec string) error {
-	tx := s.with(ctx).Model(&Plan{}).Where("name = ? AND spec = ? AND locked_by = ?", name, old, run).
-		Updates(map[string]any{"spec": spec, "version": gorm.Expr("version + 1"), "updated_at": time.Now()})
-	if tx.Error != nil {
-		return tx.Error
-	}
-	if tx.RowsAffected == 0 {
-		return ErrPlanChanged
-	}
-	return nil
+	return s.with(ctx).Transaction(func(db *gorm.DB) error {
+		if err := bump(db, PlanCounter); err != nil {
+			return err
+		}
+		tx := db.Model(&Plan{}).Where("name = ? AND spec = ? AND locked_by = ?", name, old, run).
+			Updates(map[string]any{"spec": spec, "version": gorm.Expr("version + 1"), "updated_at": time.Now()})
+		if tx.Error != nil {
+			return tx.Error
+		}
+		if tx.RowsAffected == 0 {
+			return ErrPlanChanged
+		}
+		return nil
+	})
+}
+
+// PlanCounter is bumped first in every transaction that creates, deletes
+// or changes the spec of a plan (what module expansion reads), so those
+// writes run one at a time (a row lock on Postgres, the write lock on
+// SQLite) and a check inside one sees no other write half done.
+// Status, outputs and the run lock are not read by expansion and do not
+// bump it. TestPlanWritesBumpCounter holds every such method to this.
+const PlanCounter = "plans"
+
+// SavePlanChecked creates the plan (create) or updates it if it is at
+// ifVersion (0: any version), in one transaction after check passes. check
+// reads through the Store it is given, which is that transaction: what it
+// sees cannot change before the write.
+func (s *Store) SavePlanChecked(ctx context.Context, p Plan, create bool, ifVersion int64, check func(*Store) error) error {
+	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := bump(tx, PlanCounter); err != nil {
+			return err
+		}
+		ts := &Store{db: tx, Reserved: s.Reserved}
+		if check != nil {
+			if err := check(ts); err != nil {
+				return err
+			}
+		}
+		if create {
+			return ts.createPlan(ctx, p)
+		}
+		return ts.updatePlanIf(ctx, p, ifVersion)
+	})
 }
