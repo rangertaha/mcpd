@@ -53,7 +53,7 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 func runCLIContext(parent context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	// The in-process CLI acts for the person running it; every command
 	// inherits this context.
-	ctx, stop := signal.NotifyContext(actor.With(parent, app.LocalPerson()), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(actor.With(parent, app.DefaultPerson), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	g := &globals{stdout: stdout, stderr: stderr, stdin: stdin, args: args, ctx: ctx}
 	if wantsProviders(args[1:]) {

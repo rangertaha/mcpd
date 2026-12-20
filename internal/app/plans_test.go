@@ -24,7 +24,7 @@ func TestSavePlanReadOnlyRefusesAgents(t *testing.T) {
 	if _, err := a.Store.GetPlan(ctx, "p"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("refused save wrote the plan: %v", err)
 	}
-	if _, err := a.SavePlan(ctx, LocalPerson(), req); err != nil {
+	if _, err := a.SavePlan(ctx, DefaultPerson, req); err != nil {
 		t.Fatalf("person in read-only mode: %v", err)
 	}
 	if _, err := a.ValidatePlan(ctx, DefaultAgent, req.Spec); err != nil {
@@ -97,7 +97,7 @@ func TestSavePlanBreaksUsersTyped(t *testing.T) {
 		t.Fatalf("the core names a front end's override: %v", err)
 	}
 	breaking.Force = true
-	if _, err := a.SavePlan(ctx, LocalPerson(), breaking); err != nil {
+	if _, err := a.SavePlan(ctx, DefaultPerson, breaking); err != nil {
 		t.Fatalf("forced: %v", err)
 	}
 }

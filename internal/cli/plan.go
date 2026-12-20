@@ -51,7 +51,7 @@ func planCmd(g *globals) *cli.Command {
 					mode = app.SaveCreate
 				}
 				return g.with(ctx, func(ctx context.Context, a *app.App) error {
-					if _, err := a.SavePlan(ctx, app.LocalPerson(), app.SavePlanRequest{Name: args[0], Spec: raw, Description: desc, Mode: mode, Force: force}); errors.Is(err, app.ErrBreaksUsers) {
+					if _, err := a.SavePlan(ctx, app.DefaultPerson, app.SavePlanRequest{Name: args[0], Spec: raw, Description: desc, Mode: mode, Force: force}); errors.Is(err, app.ErrBreaksUsers) {
 						return fmt.Errorf("%w (--force to save anyway)", err)
 					} else if err != nil {
 						return err
@@ -80,7 +80,7 @@ func planCmd(g *globals) *cli.Command {
 			}
 			var check app.PlanCheck
 			if err := g.with(ctx, func(ctx context.Context, a *app.App) error {
-				check, err = a.ValidatePlan(ctx, app.LocalPerson(), raw)
+				check, err = a.ValidatePlan(ctx, app.DefaultPerson, raw)
 				return err
 			}); err != nil {
 				return err
@@ -289,7 +289,7 @@ func actionCmd(g *globals, action string) *cli.Command {
 				return err
 			}
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
-				o := engine.Options{Action: action, Variables: vm, NoRefresh: noRefresh, Parallelism: par, Actor: app.LocalPerson()}
+				o := engine.Options{Action: action, Variables: vm, NoRefresh: noRefresh, Parallelism: par, Actor: app.DefaultPerson}
 				if !yes {
 					// Show what will change and ask first, as for single
 					// resources; apply then does only what was shown.

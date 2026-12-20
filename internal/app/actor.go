@@ -21,8 +21,9 @@ const (
 	Agent = actor.Agent
 )
 
-// LocalPerson is the person running this process (in-process CLI only).
-func LocalPerson() Actor { return actor.LocalPerson() }
+// DefaultPerson is the person using the implicit default profile (the
+// in-process CLI).
+var DefaultPerson = actor.DefaultPerson
 
 // DefaultAgent is the agent behind an MCP connection, until agents have
 // their own tokens.

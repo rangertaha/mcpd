@@ -21,7 +21,7 @@ func TestLookupFor(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	person, agent, nobody := actor.LocalPerson(), actor.DefaultAgent, actor.Actor{}
+	person, agent, nobody := actor.DefaultPerson, actor.DefaultAgent, actor.Actor{}
 	for _, c := range []struct {
 		who         actor.Actor
 		plugin, ref string
