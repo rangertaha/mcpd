@@ -4,9 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/rangertaha/mcpd/internal/runs"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -57,21 +62,55 @@ func TestOpenBackfillsOldDatabase(t *testing.T) {
 	}
 }
 
-// A background run uses the version its save wrote even though it starts
-// later: a change saved before it starts is refused, not run.
+// A queued background run uses the version its save wrote even though it
+// starts later: the plan is held by an earlier run, the job waits in the
+// queue, the plan changes meanwhile, and once it may start the job is
+// refused instead of running the newer version.
 func TestRunPlanBackgroundRefusesLaterVersion(t *testing.T) {
 	ctx := context.Background()
 	a := open(t)
-	spec := func(v string) json.RawMessage { return json.RawMessage(`{"outputs":{"o":{"value":"` + v + `"}}}`) }
-	afterRunSave = func() {
-		if err := a.Store.UpdatePlan(ctx, store.Plan{Name: "p", Spec: string(spec("theirs"))}); err != nil {
-			t.Error(err)
-		}
+	started, release := make(chan struct{}), make(chan struct{})
+	srv := mcp.NewServer(&mcp.Implementation{Name: "hold"}, nil)
+	mcp.AddTool(srv, &mcp.Tool{Name: "hold"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+		close(started)
+		<-release
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil, nil
+	})
+	hs := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
+	defer hs.Close()
+	defer a.Sessions.Close() // before the server, which waits for open streams
+	if _, err := a.AddRemote(ctx, "holder", hs.URL, "http", nil); err != nil {
+		t.Fatal(err)
 	}
-	defer func() { afterRunSave = nil }()
+	// The first run holds the plan inside a tool call.
+	first, err := a.RunPlan(ctx, LocalPerson(), RunPlanRequest{Name: "p", Action: "apply", Background: true,
+		Spec: json.RawMessage(`{"resources":{"h":{"type":"mcp_call","config":{"server":"holder","tool":"hold"}}}}`)})
+	if err != nil || first.Job == nil {
+		t.Fatalf("first run: %+v %v", first, err)
+	}
+	select {
+	case <-started:
+	case <-time.After(30 * time.Second):
+		t.Fatal("first run never reached the tool")
+	}
+	spec := func(v string) json.RawMessage { return json.RawMessage(`{"outputs":{"o":{"value":"` + v + `"}}}`) }
 	res, err := a.RunPlan(ctx, DefaultAgent, RunPlanRequest{Name: "p", Action: "apply", Spec: spec("ours"), Queue: true, Background: true})
 	if err != nil || res.Job == nil {
+		close(release)
 		t.Fatalf("submit: %+v %v", res, err)
+	}
+	if j, _, err := a.Runs.Get(res.Job.ID); err != nil || j.State != runs.Queued {
+		close(release)
+		t.Fatalf("job is not waiting in the queue: %+v %v", j, err)
+	}
+	// While it waits, someone else saves a newer version.
+	if err := a.Store.UpdatePlan(ctx, store.Plan{Name: "p", Spec: string(spec("theirs"))}); err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	close(release)
+	if _, err := a.Runs.Wait(ctx, first.Job.ID); err != nil {
+		t.Fatalf("first run: %v", err)
 	}
 	rep, err := a.Runs.Wait(ctx, res.Job.ID)
 	if !errors.Is(err, store.ErrPlanChanged) {
@@ -79,6 +118,6 @@ func TestRunPlanBackgroundRefusesLaterVersion(t *testing.T) {
 		if rep != nil {
 			outs = rep.Outputs
 		}
-		t.Fatalf("background run after a concurrent update: %v (outputs %v)", err, outs)
+		t.Fatalf("queued run after a concurrent update: %v (outputs %v)", err, outs)
 	}
 }
