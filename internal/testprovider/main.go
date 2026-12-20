@@ -42,7 +42,8 @@ func main() {
 type prov struct{ prefix string }
 
 type provModel struct {
-	Prefix types.String `tfsdk:"prefix"`
+	Prefix   types.String `tfsdk:"prefix"`
+	Endpoint types.String `tfsdk:"endpoint"`
 }
 
 func (p *prov) Metadata(_ context.Context, _ provider.MetadataRequest, r *provider.MetadataResponse) {
@@ -51,7 +52,8 @@ func (p *prov) Metadata(_ context.Context, _ provider.MetadataRequest, r *provid
 
 func (p *prov) Schema(_ context.Context, _ provider.SchemaRequest, r *provider.SchemaResponse) {
 	r.Schema = pschema.Schema{Attributes: map[string]pschema.Attribute{
-		"prefix": pschema.StringAttribute{Optional: true, Sensitive: true},
+		"prefix":   pschema.StringAttribute{Optional: true, Sensitive: true},
+		"endpoint": pschema.StringAttribute{Optional: true}, // unused: a setting that is not a secret
 	}}
 }
 
@@ -59,6 +61,11 @@ func (p *prov) Configure(ctx context.Context, req provider.ConfigureRequest, r *
 	var m provModel
 	r.Diagnostics.Append(req.Config.Get(ctx, &m)...)
 	p.prefix = m.Prefix.ValueString()
+	// Test hook: refuse the configuration, echoing it (a bad credential).
+	if strings.HasPrefix(p.prefix, "fail-configure") {
+		r.Diagnostics.AddError("configure failed", "rejected credential "+p.prefix)
+		return
+	}
 	r.ResourceData, r.DataSourceData = p, p
 }
 

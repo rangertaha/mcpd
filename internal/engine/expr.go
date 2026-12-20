@@ -396,3 +396,14 @@ func (s *Spec) SecretUses() []SecretUse {
 	})
 	return out
 }
+
+// HasSecretRef reports whether v (a config value, map or list) references
+// a secret anywhere.
+func HasSecretRef(v any) bool {
+	for _, r := range refsIn(v) {
+		if r.Kind == "secret" {
+			return true
+		}
+	}
+	return false
+}

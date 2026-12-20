@@ -963,8 +963,11 @@ func (e *Engine) TestProvider(ctx context.Context, plan, provider string) error 
 		values: map[string]cty.Value{}, sens: map[string]map[string]bool{}, blocks: map[string]*tfplugin.Block{},
 		results: map[string]*NodeResult{}, provs: map[string]*provEntry{}, used: map[string]any{}}
 	defer r.releaseProviders()
-	_, _, err = r.provider(ctx, provider)
-	return err
+	if _, _, err = r.provider(ctx, provider); err != nil {
+		// Configure errors can echo the configuration back.
+		return errors.New(r.scrub(err.Error()))
+	}
+	return nil
 }
 
 // keepAlive records heartbeats for a run until the returned func is

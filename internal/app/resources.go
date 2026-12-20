@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/rangertaha/mcpd/internal/actor"
 	"github.com/rangertaha/mcpd/internal/catalog"
 	"github.com/rangertaha/mcpd/internal/engine"
 	"github.com/rangertaha/mcpd/internal/k8sprovider"
@@ -140,6 +141,9 @@ func (a *App) ProviderConfig(ctx context.Context, provider, profile string, over
 		for k, v := range p.Config {
 			cfg[k] = v
 		}
+	}
+	if err := checkOverrides(actor.From(ctx), cfg, overrides); err != nil {
+		return nil, err
 	}
 	for k, v := range overrides {
 		cfg[k] = v
@@ -686,4 +690,25 @@ func (a *App) ResourceProtect(ctx context.Context, r ResourceRequest, on bool) e
 		}
 	}
 	return a.Engine.Protect(ctx, plan, "resource."+r.Name, on)
+}
+
+// ErrOverrideSecrets refuses an agent's provider settings that would use
+// or redirect stored credentials.
+var ErrOverrideSecrets = errors.New("agents may not override settings of a provider configuration that holds secrets, or name secrets in overrides")
+
+// checkOverrides refuses, for anyone but a person, overrides that name
+// secrets, and any override of a stored configuration that names
+// secrets: an agent changing an endpoint would send the stored
+// credentials wherever it points.
+func checkOverrides(who actor.Actor, stored, overrides map[string]any) error {
+	if who.IsPerson() || len(overrides) == 0 {
+		return nil
+	}
+	if engine.HasSecretRef(overrides) {
+		return fmt.Errorf("provider settings name a secret: %w", ErrOverrideSecrets)
+	}
+	if engine.HasSecretRef(stored) {
+		return fmt.Errorf("the stored configuration holds secrets; test or use it as is: %w", ErrOverrideSecrets)
+	}
+	return nil
 }

@@ -168,7 +168,8 @@ func (h *handlers) registerProviders(s *mcp.Server) {
 			out["provider_config_schema"] = catalog.JSONSchema(cat.Config)
 			return out, nil
 		})
-	tool(s, "provider_test", "Start a provider with a configuration and check that it is accepted.", readOnly,
+	tool(s, "provider_test", "Start a provider with a configuration and check that it is accepted. "+
+		"It runs the provider and lets it reach its endpoints, so read-only mode refuses it.", write,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in provTestIn) (any, error) {
 			if err := h.checkConfig(ctx, in.Provider, in.Config); err != nil {
 				return nil, err
