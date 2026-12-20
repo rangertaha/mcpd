@@ -1031,25 +1031,5 @@ func (e *Engine) ModuleUsers(ctx context.Context, name string) ([]string, error)
 }
 
 func moduleUsers(ctx context.Context, st *store.Store, name string) ([]string, error) {
-	plans, err := st.SearchPlans(ctx, "", "")
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, p := range plans {
-		if p.Name == name {
-			continue
-		}
-		spec, err := Parse([]byte(p.Spec))
-		if err != nil {
-			continue
-		}
-		for _, m := range spec.Modules {
-			if m != nil && m.Plan == name {
-				out = append(out, p.Name)
-				break
-			}
-		}
-	}
-	return out, nil
+	return st.ModuleUsers(ctx, name)
 }
