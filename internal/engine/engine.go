@@ -120,7 +120,7 @@ type Report struct {
 }
 
 // Execute runs action on the stored plan name.
-func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, error) {
+func (e *Engine) Execute(ctx context.Context, name string, o Options) (_ *Report, err error) {
 	switch o.Action {
 	case ActionPlan, ActionApply, ActionDestroy, ActionRefresh:
 	default:
@@ -207,7 +207,13 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		// spec of a change that did not happen.
 		defer func() {
 			if rep.Status != StatusOK && !rep.Changed {
-				_ = e.Store.SwapSpecLocked(context.WithoutCancel(ctx), name, run, string(o.Spec), *o.SwapFrom)
+				if rerr := e.Store.SwapSpecLocked(context.WithoutCancel(ctx), name, run, string(o.Spec), *o.SwapFrom); rerr != nil {
+					// The plan keeps the spec of a change that did not
+					// happen: say so instead of hiding it.
+					msg := fmt.Sprintf("plan %s keeps the new spec: putting the previous one back failed: %v", name, rerr)
+					rep.Errors = append(rep.Errors, msg)
+					err = errors.Join(err, errors.New(msg))
+				}
 			}
 		}()
 	}
