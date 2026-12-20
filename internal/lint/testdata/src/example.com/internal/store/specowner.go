@@ -7,13 +7,14 @@ import (
 	_ "example.com/internal/engine" // want `the store may not import the engine`
 )
 
+// The store decodes no JSON at all, whatever the destination.
 func modulesOf(spec string) []string {
 	var s struct {
 		Modules map[string]*struct {
 			Plan string `json:"plan"`
 		} `json:"modules"`
 	}
-	if json.Unmarshal([]byte(spec), &s) != nil { // want `decodes a plan spec \(field "modules"\)`
+	if json.Unmarshal([]byte(spec), &s) != nil { // want `the store decodes no JSON \(json.Unmarshal\)`
 		return nil
 	}
 	return nil
@@ -23,22 +24,23 @@ type partial struct {
 	Resources map[string]any `json:"resources,omitempty"`
 }
 
-func viaDecoder(raw []byte) {
-	var p partial
-	_ = json.NewDecoder(bytes.NewReader(raw)).Decode(&p) // want `decodes a plan spec \(field "resources"\)`
-	var q *partial
-	_ = json.Unmarshal(raw, &q) // want `decodes a plan spec \(field "resources"\)`
-	var untagged struct{ Outputs map[string]any }
-	_ = json.Unmarshal(raw, &untagged) // want `decodes a plan spec \(field "outputs"\)`
+type wrapper struct {
+	partial // promoted resources
 }
 
-// Other documents are fine.
-func entry(raw []byte) {
-	var v struct {
-		Value       any    `json:"value"`
-		Description string `json:"description"`
-	}
-	_ = json.Unmarshal(raw, &v)
+func bypasses(raw []byte) {
+	var p partial
+	_ = json.NewDecoder(bytes.NewReader(raw)).Decode(&p) // want `the store decodes no JSON \(json.NewDecoder\)` `the store decodes no JSON \(json.Decode\)`
+	var w wrapper
+	_ = json.Unmarshal(raw, &w) // want `the store decodes no JSON \(json.Unmarshal\)`
 	var m map[string]any
-	_ = json.Unmarshal(raw, &m)
+	_ = json.Unmarshal(raw, &m) // want `the store decodes no JSON \(json.Unmarshal\)`
+	_ = m["modules"]
+	var r map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &r) // want `the store decodes no JSON \(json.Unmarshal\)`
+	var v any = &partial{}
+	_ = json.Unmarshal(raw, v) // want `the store decodes no JSON \(json.Unmarshal\)`
 }
+
+// Encoding is fine: the store writes JSON it was given.
+func encode(v any) ([]byte, error) { return json.Marshal(v) }
