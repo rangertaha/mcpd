@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -151,16 +152,23 @@ func ModulesOf(spec string) ([]string, error) {
 // objects), so it is never accepted.
 var ErrDuplicateKey = errors.New("plan spec: a key is given twice")
 
-// noDuplicateKeys refuses raw if any object in it repeats a key.
+// noDuplicateKeys refuses raw if any object in it repeats a key. An
+// object decoded into a struct also refuses keys that differ only in
+// case, since encoding/json matches field names case-insensitively and
+// would merge them; a map keeps its keys as written.
 func noDuplicateKeys(raw []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	type frame struct {
 		obj  bool
+		fold bool // keys compared case-insensitively (a struct)
 		keys map[string]bool
-		key  bool // the next token in this object is a key
+		key  bool         // the next token in this object is a key
+		typ  reflect.Type // what this object or array decodes into; nil: untyped
+		next reflect.Type // what the next value decodes into
 	}
 	var stack []*frame
+	root := reflect.TypeOf(Spec{})
 	for {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
@@ -175,20 +183,35 @@ func noDuplicateKeys(raw []byte) error {
 		}
 		if top != nil && top.obj && top.key {
 			if k, ok := tok.(string); ok {
-				if top.keys[k] {
+				seen := k
+				if top.fold {
+					seen = strings.ToLower(k)
+				}
+				if top.keys[seen] {
 					return fmt.Errorf("%w: %q", ErrDuplicateKey, k)
 				}
-				top.keys[k] = true
+				top.keys[seen] = true
 				top.key = false
+				top.next = childType(top.typ, k)
 				continue
 			}
 		}
+		next := root
+		if top != nil {
+			next = top.next
+		}
 		switch tok {
 		case json.Delim('{'):
-			stack = append(stack, &frame{obj: true, keys: map[string]bool{}, key: true})
+			t := decodedType(next)
+			stack = append(stack, &frame{obj: true, fold: t != nil && t.Kind() == reflect.Struct, keys: map[string]bool{}, key: true, typ: t})
 			continue
 		case json.Delim('['):
-			stack = append(stack, &frame{})
+			t := decodedType(next)
+			f := &frame{typ: t}
+			if t != nil && (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) {
+				f.next = t.Elem()
+			}
+			stack = append(stack, f)
 			continue
 		case json.Delim('}'), json.Delim(']'):
 			stack = stack[:len(stack)-1]
@@ -198,6 +221,51 @@ func noDuplicateKeys(raw []byte) error {
 			stack[len(stack)-1].key = true
 		}
 	}
+}
+
+var unmarshalerType = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
+
+// decodedType is the type encoding/json decodes a value into for t:
+// pointers followed; nil for untyped values and types that decode
+// themselves.
+func decodedType(t reflect.Type) reflect.Type {
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil || t.Kind() == reflect.Interface || reflect.PointerTo(t).Implements(unmarshalerType) {
+		return nil
+	}
+	return t
+}
+
+// childType is the type of key k's value in an object decoded into t:
+// a map's element, or the struct field encoding/json matches k to
+// (case-insensitively, promoted fields included); nil if unknown.
+func childType(t reflect.Type, k string) reflect.Type {
+	if t == nil {
+		return nil
+	}
+	switch t.Kind() {
+	case reflect.Map:
+		return t.Elem()
+	case reflect.Struct:
+		for _, f := range reflect.VisibleFields(t) {
+			if !f.IsExported() || f.Anonymous {
+				continue
+			}
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if name == "-" {
+				continue
+			}
+			if name == "" {
+				name = f.Name
+			}
+			if strings.EqualFold(name, k) {
+				return f.Type
+			}
+		}
+	}
+	return nil
 }
 
 // Parse decodes and validates a plan document.
