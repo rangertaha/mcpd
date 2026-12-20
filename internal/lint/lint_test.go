@@ -15,6 +15,10 @@ func TestToolWrap(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), ToolWrap, "example.com/internal/server")
 }
 
+func TestSpecOwner(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), SpecOwner, "example.com/internal/store", "example.com/internal/engine", "example.com/internal/other")
+}
+
 func TestInsecureTLS(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), InsecureTLS, "example.com/internal/tlsuse")
 }
