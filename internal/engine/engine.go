@@ -376,6 +376,17 @@ func (e *Engine) loaderWith(name string, s *Spec, rs *ReadSet) Loader {
 	}
 }
 
+// ErrWouldBreak marks a CheckUsers error as real breakage: a plan using
+// this one would no longer expand. Other errors (the store, a cancelled
+// context) are returned as they are.
+var ErrWouldBreak = errors.New("would break a plan using it")
+
+type wouldBreak struct{ err error }
+
+func (e wouldBreak) Error() string        { return e.err.Error() }
+func (e wouldBreak) Unwrap() error        { return e.err }
+func (e wouldBreak) Is(target error) bool { return target == ErrWouldBreak }
+
 // CheckUsers checks that every saved plan using plan name as a module,
 // directly or through others, and expanding now, still expands with raw
 // as name's spec.
@@ -416,7 +427,7 @@ func (e *Engine) CheckUsersRead(ctx context.Context, name string, raw []byte, rs
 				continue // already broken (a deleted module, an old cycle)
 			}
 			if _, err := expandAs(ctx, u, us, load); err != nil {
-				return fmt.Errorf("would break plan %s: %w", u, err)
+				return fmt.Errorf("would break plan %s: %w", u, wouldBreak{err})
 			}
 		}
 	}
