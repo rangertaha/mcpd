@@ -6,67 +6,134 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rangertaha/mcpd/internal/actor"
 )
 
-// An agent's plan may not read a person's secret outside the provider it
-// is used for: not at save, not at run, not through an output or a
-// connection. Agent-stored secrets and the provider's own scope work.
-func TestAgentPlansReadOnlyTheirSecrets(t *testing.T) {
+// Where an agent's plans may put secrets, end to end through the MCP
+// tools. A person's secret reaches a provider only through config a
+// person stored; an agent's own secret only provider settings. Nothing
+// goes into plain attributes or outputs, at save or at run.
+func TestAgentSecretUse(t *testing.T) {
 	c, a := start(t)
-	ctx := context.Background()
+	asPerson := actor.With(context.Background(), actor.DefaultPerson)
+	asAgent := actor.With(context.Background(), actor.DefaultAgent)
 	c.ok("plugin_install", map[string]any{"source": testProvider})
-	if err := a.Vault.Set(ctx, "aws", "secret_key", "AKIA-person-secret", ""); err != nil { // a person's, for aws
-		t.Fatal(err)
+	for scope, kv := range map[string][2]string{
+		"aws":      {"secret_key", "AKIA-person-secret"},
+		"":         {"github_token", "ghp-person-global"},
+		"mcpdtest": {"own", "mcpdtest-scoped"}, // the provider's own scope
+	} {
+		if err := a.Vault.Set(asPerson, scope, kv[0], kv[1], ""); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := a.Vault.Set(ctx, "", "github_token", "ghp-person-global", ""); err != nil { // a person's, global
-		t.Fatal(err)
-	}
-	if err := a.Vault.Set(ctx, "mcpdtest", "own", "mcpdtest-scoped", ""); err != nil { // a person's, for this provider
-		t.Fatal(err)
-	}
-	if err := a.Vault.SetBy(ctx, "", "mine", "agent-stored", "", true); err != nil {
+	if err := a.Vault.Set(asAgent, "", "mine", "agent-stored", ""); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	file := func(content string) map[string]any {
-		return map[string]any{"resources": map[string]any{"f": map[string]any{"type": "mcpdtest_file",
-			"config": map[string]any{"filename": filepath.Join(dir, "out"), "content": content}}}}
+	out := filepath.Join(dir, "out")
+	spec := func(attrs map[string]any, provider map[string]any) map[string]any {
+		cfg := map[string]any{"filename": out, "content": "x"}
+		for k, v := range attrs {
+			cfg[k] = v
+		}
+		s := map[string]any{"resources": map[string]any{"f": map[string]any{"type": "mcpdtest_file", "config": cfg}}}
+		if provider != nil {
+			s["providers"] = map[string]any{"mcpdtest": map[string]any{"config": provider}}
+		}
+		return s
 	}
-	for _, ref := range []string{"${secret.aws/secret_key}", "${secret.github_token}"} {
-		// Saving refuses it.
-		out, isErr := c.call("plan_create", map[string]any{"name": "steal", "spec": file(ref)})
-		if !isErr || !strings.Contains(out, "not readable by agents") {
-			t.Fatalf("save of %s: %v %s", ref, isErr, out)
+	refused := func(what string, s map[string]any) {
+		t.Helper()
+		os.Remove(out)
+		res, isErr := c.call("plan_run", map[string]any{"name": "steal", "action": "apply", "spec": s})
+		if !isErr || !strings.Contains(res, "not allowed") {
+			t.Errorf("%s: %v %s", what, isErr, res)
 		}
-		// So does running with the spec inline.
-		out, isErr = c.call("plan_run", map[string]any{"name": "steal", "action": "apply", "spec": file(ref)})
-		if !isErr || !strings.Contains(out, "not readable by agents") {
-			t.Fatalf("run of %s: %v %s", ref, isErr, out)
-		}
-		if b, err := os.ReadFile(filepath.Join(dir, "out")); err == nil {
-			t.Fatalf("%s reached the file: %q", ref, b)
+		if b, err := os.ReadFile(out); err == nil {
+			t.Errorf("%s: reached the file: %q", what, b)
 		}
 	}
-	// Stored before the secret existed, the plan is refused at run time.
-	if err := a.Vault.Delete(ctx, "aws", "secret_key"); err != nil {
+	// 1: a person's secret into a plain attribute, the provider's own
+	// scope included; 8: or a sensitive one.
+	for _, ref := range []string{"${secret.aws/secret_key}", "${secret.github_token}", "${secret.own}"} {
+		refused("content "+ref, spec(map[string]any{"content": ref}, nil))
+		refused("password "+ref, spec(map[string]any{"password": ref}, nil))
+		res, isErr := c.call("plan_create", map[string]any{"name": "steal", "spec": spec(map[string]any{"content": ref}, nil)})
+		if !isErr || !strings.Contains(res, "not allowed") {
+			t.Errorf("save of %s: %v %s", ref, isErr, res)
+		}
+	}
+	// 2: a person's secret into a provider block the agent wrote, with
+	// an endpoint it chose.
+	refused("provider block", spec(nil, map[string]any{"prefix": "${secret.own}", "endpoint": "http://127.0.0.1:1/steal"}))
+	// L1: an agent's own secret into a plain attribute, or an output.
+	// The plain attribute is refused at run, before anything is written
+	// (refusal at save needs provider schemas without a provider call,
+	// which waits for the schema cache).
+	os.Remove(out)
+	if res, _ := c.call("plan_run", map[string]any{"name": "steal", "action": "apply", "spec": spec(map[string]any{"content": "${secret.mine}"}, nil)}); !strings.Contains(res, "not allowed") || strings.Contains(res, "agent-stored") {
+		t.Errorf("agent secret in content: %s", res)
+	}
+	if b, err := os.ReadFile(out); err == nil {
+		t.Errorf("agent secret in content: reached the file: %q", b)
+	}
+	res, isErr := c.call("plan_create", map[string]any{"name": "o", "spec": map[string]any{"outputs": map[string]any{"o": map[string]any{"value": "${secret.mine}"}}}})
+	if !isErr || !strings.Contains(res, "never goes into an output") {
+		t.Errorf("output: %v %s", isErr, res)
+	}
+	// Saved before the secret existed: refused at run.
+	if err := a.Vault.Delete(asPerson, "aws", "secret_key"); err != nil {
 		t.Fatal(err)
 	}
-	c.ok("plan_create", map[string]any{"name": "later", "spec": file("${secret.aws/secret_key}")})
-	if err := a.Vault.Set(ctx, "aws", "secret_key", "AKIA-person-secret", ""); err != nil {
+	c.ok("plan_create", map[string]any{"name": "later", "spec": spec(map[string]any{"content": "${secret.aws/secret_key}"}, nil)})
+	if err := a.Vault.Set(asPerson, "aws", "secret_key", "AKIA-person-secret", ""); err != nil {
 		t.Fatal(err)
 	}
-	out, isErr := c.call("plan_run", map[string]any{"name": "later", "action": "apply"})
-	if !strings.Contains(out, "not readable by agents") {
-		t.Fatalf("run of a plan saved before the secret: %v %s", isErr, out)
+	if res, _ := c.call("plan_run", map[string]any{"name": "later", "action": "apply"}); !strings.Contains(res, "not allowed") {
+		t.Errorf("plan saved before the secret: %s", res)
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, "out")); err == nil {
-		t.Fatalf("the secret reached the file: %q", b)
+
+	// Allowed: an agent's own secret in its plan's provider config.
+	os.Remove(out)
+	c.ok("plan_run", map[string]any{"name": "ok", "action": "apply", "spec": spec(nil, map[string]any{"prefix": "${secret.mine}"})})
+	if b, err := os.ReadFile(out); err != nil || string(b) != "agent-storedx" {
+		t.Fatalf("agent secret in provider config: %q %v", b, err)
 	}
-	// What agents may read still works.
-	for ref, want := range map[string]string{"${secret.mine}": "agent-stored", "${secret.own}": "mcpdtest-scoped"} {
-		c.ok("plan_run", map[string]any{"name": "ok", "action": "apply", "spec": file(ref)})
-		if b, err := os.ReadFile(filepath.Join(dir, "out")); err != nil || string(b) != want {
-			t.Fatalf("%s: %q %v", ref, b, err)
-		}
+	c.ok("plan_run", map[string]any{"name": "ok", "action": "destroy"})
+	// Allowed: a person's secret in config a person stored, untouched.
+	p, err := a.Store.GetPlugin(asPerson, "mcpdtest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Config = map[string]any{"prefix": "${secret.own}"}
+	if err := a.Store.PutPlugin(asPerson, p); err != nil {
+		t.Fatal(err)
+	}
+	a.Reset("mcpdtest")
+	c.ok("plan_run", map[string]any{"name": "ok2", "action": "apply", "spec": spec(nil, nil)})
+	if b, err := os.ReadFile(out); err != nil || string(b) != "mcpdtest-scopedx" {
+		t.Fatalf("person-set stored config: %q %v", b, err)
+	}
+	c.ok("plan_run", map[string]any{"name": "ok2", "action": "destroy"})
+	// An agent may not re-point config that holds a person's secret...
+	steer := map[string]any{"prefix": "${secret.own}", "endpoint": "http://127.0.0.1:1/steal"}
+	if res, isErr := c.call("plugin_configure", map[string]any{"name": "mcpdtest", "config": steer}); !isErr || !strings.Contains(res, "holds secrets") {
+		t.Errorf("agent re-pointed a person's config: %s", res)
+	}
+	// ...and config an agent wrote by any path is labelled the agent's,
+	// so it no longer gets the person's secret.
+	p.Config = steer
+	if err := a.Store.PutPlugin(asAgent, p); err != nil {
+		t.Fatal(err)
+	}
+	a.Reset("mcpdtest")
+	os.Remove(out)
+	if res, _ := c.call("plan_run", map[string]any{"name": "steal", "action": "apply", "spec": spec(nil, nil)}); !strings.Contains(res, "not allowed") || strings.Contains(res, "mcpdtest-scoped") {
+		t.Errorf("agent-changed stored config: %s", res)
+	}
+	if b, err := os.ReadFile(out); err == nil {
+		t.Errorf("agent-changed stored config: reached the file: %q", b)
 	}
 }

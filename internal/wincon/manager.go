@@ -18,8 +18,9 @@ import (
 	"github.com/masterzen/winrm"
 )
 
-// SecretFunc returns the value of a named secret.
-type SecretFunc func(ctx context.Context, name string) (string, error)
+// SecretFunc returns the value of a named secret, for a host whose target
+// author labels (Target.Author).
+type SecretFunc func(ctx context.Context, author, name string) (string, error)
 
 // Limits.
 const (
@@ -168,7 +169,7 @@ func pinConfig(pin string, insecure, tofu bool, seen *string) *tls.Config {
 const httpMargin = 30 * time.Second
 
 func (m *Manager) newClient(ctx context.Context, t Target, tofu bool, seen *string) (*winrm.Client, error) {
-	pw, err := m.secret(ctx, t.PasswordSecret)
+	pw, err := m.secret(ctx, t.Author, t.PasswordSecret)
 	if err != nil {
 		return nil, fmt.Errorf("password: %w", err)
 	}

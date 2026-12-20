@@ -87,8 +87,3 @@ func (l *Launcher) Fingerprint(ctx context.Context, plugin string) (string, erro
 	}
 	return settingsHash(p, env)
 }
-
-// Secret resolves a secret reference on behalf of plugin.
-func (l *Launcher) Secret(ctx context.Context, plugin, ref string) (string, error) {
-	return l.vault.Lookup(ctx, plugin, ref)
-}

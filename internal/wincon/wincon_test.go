@@ -18,7 +18,7 @@ import (
 )
 
 func secrets(m map[string]string) SecretFunc {
-	return func(_ context.Context, name string) (string, error) {
+	return func(_ context.Context, _, name string) (string, error) {
 		if v, ok := m[name]; ok {
 			return v, nil
 		}

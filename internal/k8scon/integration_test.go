@@ -19,7 +19,7 @@ func TestIntegration(t *testing.T) {
 		t.Skip("set MCPD_K8S_KUBECONFIG (scripts/k3s-test.sh) to run")
 	}
 	ctx := context.Background()
-	m := New(func(context.Context, string) (string, error) { return "", fmt.Errorf("no secrets") })
+	m := New(func(context.Context, string, string) (string, error) { return "", fmt.Errorf("no secrets") })
 	defer m.Close()
 	info, err := m.Check(ctx, Target{Kubeconfig: kc, Namespace: "mcpd-it"})
 	if err != nil {

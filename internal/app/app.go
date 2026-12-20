@@ -122,7 +122,7 @@ func Open(ctx context.Context, dirs paths.Dirs, o Options) (*App, error) {
 	// Warm providers started with a secret or settings that have since
 	// changed (here or in another process) are not reused.
 	a.Pool.Epoch, a.Pool.Fingerprint = st.SettingsEpoch, a.fingerprint
-	a.Engine = &engine.Engine{Store: st, Providers: a.Pool, Secret: a.secretFor, Parallelism: cfg.Parallelism, HistoryRuns: cfg.HistoryRuns}
+	a.Engine = &engine.Engine{Store: st, Providers: a.Pool, Secret: a.secretFor, Active: a.Vault.Active, Hold: a.Vault.Hold, Parallelism: cfg.Parallelism, HistoryRuns: cfg.HistoryRuns}
 	a.Runs = runs.New(a.Engine, runs.Limits{Runs: cfg.MaxConcurrentRuns, Nodes: cfg.MaxParallelNodes})
 	a.Installer = &installer.Installer{Dir: dirs.Plugins(), Cache: dirs.Cache}
 	a.Launcher.VersionPath = a.Installer.VersionPath
@@ -130,8 +130,8 @@ func Open(ctx context.Context, dirs paths.Dirs, o Options) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connection_idle: %w", err)
 	}
-	a.Connect = connect.New(func(ctx context.Context, name string) (string, error) {
-		return a.secretFor(ctx, sshprovider.Name, name)
+	a.Connect = connect.New(func(ctx context.Context, author, name string) (string, error) {
+		return a.hostSecret(ctx, sshprovider.Name, author, name)
 	}, connIdle)
 	a.Connect.Observe = func(op string, d time.Duration, failed bool) {
 		metrics.ConnectOp.WithLabelValues(op).Observe(d.Seconds())
@@ -139,18 +139,18 @@ func Open(ctx context.Context, dirs paths.Dirs, o Options) (*App, error) {
 			metrics.ConnectErrors.WithLabelValues(op).Inc()
 		}
 	}
-	a.Win = wincon.New(func(ctx context.Context, name string) (string, error) {
-		return a.secretFor(ctx, rdpprovider.Name, name)
+	a.Win = wincon.New(func(ctx context.Context, author, name string) (string, error) {
+		return a.hostSecret(ctx, rdpprovider.Name, author, name)
 	}, connIdle)
 	a.Win.Observe = a.Connect.Observe
-	a.K8s = k8scon.New(func(ctx context.Context, name string) (string, error) {
-		return a.secretFor(ctx, k8sprovider.Name, name)
+	a.K8s = k8scon.New(func(ctx context.Context, author, name string) (string, error) {
+		return a.hostSecret(ctx, k8sprovider.Name, author, name)
 	})
 	a.K8s.Observe = a.Connect.Observe
 	res := &resolver{a: a, locks: map[string]*sync.Mutex{}, hashes: map[string]hashed{}}
 	a.Engine.Resolve = res.Resolve
 	a.Engine.DataGuard = a.dataGuard
-	if tok, err := a.Vault.Get(ctx, "", cfg.GitHubTokenSecret); err == nil {
+	if tok, err := a.Vault.Internal(ctx, "", cfg.GitHubTokenSecret); err == nil { // named in config.hcl
 		a.Installer.GitHubToken = tok
 	} else if v := os.Getenv("GITHUB_TOKEN"); v != "" {
 		a.Installer.GitHubToken = v
@@ -534,7 +534,7 @@ func (a *App) copyScopedRefs(ctx context.Context, from, to string, env map[strin
 			out[k] = explicit
 			continue
 		}
-		val, err := a.Vault.Get(ctx, from, sec)
+		val, err := a.Vault.Internal(ctx, from, sec) // resealed, never returned
 		var sealed []byte
 		if err == nil {
 			sealed, err = a.Vault.Seal(to, sec, val)
@@ -544,7 +544,7 @@ func (a *App) copyScopedRefs(ctx context.Context, from, to string, env map[strin
 			out[k] = explicit
 			continue
 		}
-		copies = append(copies, store.Secret{Name: sec, Value: sealed, Description: meta.Description, ByAgent: meta.ByAgent})
+		copies = append(copies, store.Secret{Name: sec, Value: sealed, Description: meta.Description, Owner: meta.Owner})
 		copied[sec] = true
 		out[k] = runtime.SecretPrefix + sec
 	}

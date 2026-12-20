@@ -20,8 +20,9 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 )
 
-// SecretFunc returns the value of a named secret.
-type SecretFunc func(ctx context.Context, name string) (string, error)
+// SecretFunc returns the value of a named secret, for a host whose target
+// author labels (Target.Author).
+type SecretFunc func(ctx context.Context, author, name string) (string, error)
 
 // Limits on what one command returns.
 const (
@@ -258,17 +259,17 @@ func (m *Manager) releaser(c *conn) func() {
 	}
 }
 
-func (m *Manager) auth(ctx context.Context, user, password, key, passphrase string, useAgent bool) ([]ssh.AuthMethod, func(), error) {
+func (m *Manager) auth(ctx context.Context, author, user, password, key, passphrase string, useAgent bool) ([]ssh.AuthMethod, func(), error) {
 	var methods []ssh.AuthMethod
 	cleanup := func() {}
 	if key != "" {
-		k, err := m.secret(ctx, key)
+		k, err := m.secret(ctx, author, key)
 		if err != nil {
 			return nil, cleanup, fmt.Errorf("private key: %w", err)
 		}
 		var signer ssh.Signer
 		if passphrase != "" {
-			pp, err := m.secret(ctx, passphrase)
+			pp, err := m.secret(ctx, author, passphrase)
 			if err != nil {
 				return nil, cleanup, fmt.Errorf("passphrase: %w", err)
 			}
@@ -294,7 +295,7 @@ func (m *Manager) auth(ctx context.Context, user, password, key, passphrase stri
 		methods = append(methods, ssh.PublicKeysCallback(agent.NewClient(ac).Signers))
 	}
 	if password != "" {
-		pw, err := m.secret(ctx, password)
+		pw, err := m.secret(ctx, author, password)
 		if err != nil {
 			return nil, cleanup, fmt.Errorf("password: %w", err)
 		}
@@ -349,7 +350,7 @@ func (m *Manager) dial(ctx context.Context, t Target, tofu bool) (*conn, error) 
 		if bt.User == "" {
 			bt.User = t.User
 		}
-		methods, cleanup, err := m.auth(ctx, bt.User, t.BastionPasswordSecret, t.BastionPrivateKeySecret, "", t.Agent)
+		methods, cleanup, err := m.auth(ctx, t.Author, bt.User, t.BastionPasswordSecret, t.BastionPrivateKeySecret, "", t.Agent)
 		defer cleanup()
 		if err != nil {
 			return nil, fmt.Errorf("bastion %s: %w", bt, err)
@@ -373,7 +374,7 @@ func (m *Manager) dial(ctx context.Context, t Target, tofu bool) (*conn, error) 
 		return nil, fmt.Errorf("dial %s: %w", t.Addr(), err)
 	}
 
-	methods, cleanup, err := m.auth(ctx, t.User, t.PasswordSecret, t.PrivateKeySecret, t.PassphraseSecret, t.Agent)
+	methods, cleanup, err := m.auth(ctx, t.Author, t.User, t.PasswordSecret, t.PrivateKeySecret, t.PassphraseSecret, t.Agent)
 	defer cleanup()
 	if err != nil {
 		raw.Close()

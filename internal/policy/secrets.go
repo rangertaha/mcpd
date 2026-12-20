@@ -50,6 +50,9 @@ type Use struct {
 	// Overridden says the run changes the stored setting: a plan
 	// provider block or provider_test override on top of it.
 	Overridden bool
+	// Sensitive says a SinkNode attribute is sensitive or write-only in
+	// the provider's schema.
+	Sensitive bool
 }
 
 // ErrSecretNotAllowed refuses a secret to a use that may not have it.
@@ -57,15 +60,44 @@ var ErrSecretNotAllowed = errors.New("secret not allowed here")
 
 // MaySecret decides whether a secret owned by owner may go to use.
 //
-// A secret an agent owns may go anywhere. A person's secret may go
-// anywhere only when people asked and people wrote everything involved.
-// Otherwise it goes only where a person chose its destination: a stored
-// setting a person set and the run does not change, or the credentials of
-// a host whose target a person set. No sensitive or write-only attribute
-// counts as safe: a storage resource's sensitive attribute is readable
-// back.
+// First, for every secret and every actor, where it may go at all (L1):
+// provider settings (stored config, plugin env, a plan's provider config,
+// host credentials) or a sensitive or write-only attribute. Never an
+// output or a plain attribute, where it would be readable. A sensitive
+// attribute is allowed only when a person asked and people wrote
+// everything involved (L4): a storage resource's sensitive attribute can
+// be read back, so no one else may use it to launder a value.
+//
+// Then by owner. A run a person asked for never uses a secret an agent
+// set (L6b), so agents cannot plant credentials or endpoints that steer
+// people's runs; the vault also skips such secrets when it looks names up
+// for a person, so an agent cannot take over a name either. A person's secret goes anywhere
+// allowed when people asked and wrote everything involved; otherwise
+// only to a stored setting a person set and the run does not change, or
+// to the credentials of a host whose target a person set.
 func MaySecret(use Use, owner actor.Actor) error {
+	people := use.Requester.IsPerson() && use.Author.IsPerson()
+	switch use.Sink {
+	case SinkStoredConfig, SinkPluginEnv, SinkPlanProvider, SinkHost:
+	case SinkNode:
+		if !use.Sensitive {
+			return fmt.Errorf("%w: a secret goes only to provider settings or a sensitive or write-only attribute, not a plain %s, where it could be read back", ErrSecretNotAllowed, use.Sink)
+		}
+		// A provider's sensitive flag protects a person's secret only in
+		// a flow with no agent (L4); an agent's own secret is the agent's
+		// already, so a lying flag widens nothing (thinker).
+		if owner.IsPerson() && !people {
+			return fmt.Errorf("%w: only a person's own plan may put a person's secret into a sensitive attribute; an agent asked or wrote part of this run", ErrSecretNotAllowed)
+		}
+	case SinkOutput:
+		return fmt.Errorf("%w: a secret never goes into an output", ErrSecretNotAllowed)
+	default:
+		return fmt.Errorf("%w: unknown destination %q", ErrSecretNotAllowed, use.Sink)
+	}
 	if !owner.IsPerson() {
+		if use.Requester.IsPerson() {
+			return fmt.Errorf("%w: a run a person asked for never uses a secret an agent set", ErrSecretNotAllowed)
+		}
 		return nil
 	}
 	author := use.Author

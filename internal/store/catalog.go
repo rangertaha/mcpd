@@ -2,6 +2,9 @@ package store
 
 import (
 	"context"
+	"errors"
+	"github.com/rangertaha/mcpd/internal/actor"
+	"gorm.io/gorm"
 	"strings"
 	"time"
 
@@ -28,8 +31,11 @@ type Profile struct {
 	Config map[string]any `json:"config" gorm:"serializer:json"`
 	// Defaults are attribute values used by every type that has the
 	// attribute, unless given (such as location or resource_group_name).
-	Defaults  map[string]string `json:"defaults,omitempty" gorm:"serializer:json"`
-	UpdatedAt time.Time         `json:"updated_at" gorm:"autoUpdateTime"`
+	Defaults map[string]string `json:"defaults,omitempty" gorm:"serializer:json"`
+	// ConfigBy labels who last changed Config (actor.Label); see
+	// Plugin.ConfigBy.
+	ConfigBy  string    `json:"config_by" gorm:"not null;default:'agent:default'"`
+	UpdatedAt time.Time `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
 // PutCatalog stores a provider's catalog.
@@ -51,7 +57,24 @@ func (s *Store) DeleteCatalogs(ctx context.Context, plugin string) error {
 
 // PutProfile stores a named provider configuration.
 func (s *Store) PutProfile(ctx context.Context, p Profile) error {
-	return s.with(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&p).Error
+	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		var cur Profile
+		err := tx.Where("plugin = ? AND name = ?", p.Plugin, p.Name).Take(&cur).Error
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			p.ConfigBy = actor.From(ctx).Label()
+		case err != nil:
+			return err
+		case norm(cur.Config) != norm(p.Config):
+			p.ConfigBy = actor.From(ctx).Label()
+		default:
+			p.ConfigBy = cur.ConfigBy
+		}
+		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&p).Error; err != nil {
+			return err
+		}
+		return bump(tx, SettingsCounter)
+	})
 }
 
 // GetProfile returns a named provider configuration.

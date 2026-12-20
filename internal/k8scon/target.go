@@ -34,6 +34,11 @@ type Target struct {
 	Insecure         bool          `json:"insecure,omitempty"`  // allow an unpinned server
 	AllowExecPlugin  bool          `json:"allow_exec_plugin,omitempty"`
 	Timeout          time.Duration `json:"timeout,omitempty"`
+
+	// Author labels who last set this host's target (Resource.Author),
+	// passed to the secret function: a person's credentials go only to
+	// hosts a person pointed at. Set by mcpd, never read from state.
+	Author string `json:"-"`
 }
 
 // Type is the cty type of a cluster's settings.

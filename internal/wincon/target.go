@@ -31,6 +31,11 @@ type Target struct {
 	CertPin        string `json:"cert_pin,omitempty"`
 	Insecure       bool   `json:"insecure,omitempty"`
 	Timeout        string `json:"timeout,omitempty"`
+
+	// Author labels who last set this host's target (Resource.Author),
+	// passed to the secret function: a person's credentials go only to
+	// hosts a person pointed at. Set by mcpd, never read from state.
+	Author string `json:"-"`
 }
 
 // Type is the cty object type of a Target.

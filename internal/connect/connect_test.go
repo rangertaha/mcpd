@@ -14,7 +14,7 @@ import (
 )
 
 func secrets(s *sshtest.Server) SecretFunc {
-	return func(_ context.Context, name string) (string, error) {
+	return func(_ context.Context, _, name string) (string, error) {
 		switch name {
 		case "pw":
 			return s.Password, nil
@@ -176,11 +176,11 @@ func TestBastionReapAndConcurrency(t *testing.T) {
 	ctx := context.Background()
 	tgt := Target{Host: target.Host, Port: target.Port, User: target.User, PasswordSecret: "pw",
 		BastionHost: jump.Host, BastionPort: jump.Port, BastionUser: jump.User, BastionPrivateKeySecret: "key"}
-	m2 := New(func(ctx context.Context, n string) (string, error) {
+	m2 := New(func(ctx context.Context, _, n string) (string, error) {
 		if n == "key" {
 			return jump.PrivateKey, nil
 		}
-		return secrets(target)(ctx, n)
+		return secrets(target)(ctx, "", n)
 	}, time.Minute)
 	defer m2.Close()
 	keys, err := m2.Check(ctx, tgt)

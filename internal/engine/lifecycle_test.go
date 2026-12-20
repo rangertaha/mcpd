@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/rangertaha/mcpd/internal/policy"
 	"os"
 	"path/filepath"
 	"strings"
@@ -870,7 +871,7 @@ func TestScrubWholeResourceOnlySensitive(t *testing.T) {
 		sens:   map[string]map[string]bool{"resource.db": {"password": true}},
 		blocks: map[string]*tfplugin.Block{},
 	}
-	if _, err := r.resolver(context.Background(), "")(Ref{Kind: "resource", Name: "db"}); err != nil {
+	if _, err := r.resolver(context.Background(), policy.Use{})(Ref{Kind: "resource", Name: "db"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.scrub("db in us-east-1 refused hunter22"); got != "db in us-east-1 refused (sensitive)" {
@@ -973,7 +974,7 @@ func TestNestedBlockRefSensitive(t *testing.T) {
 		sens:   map[string]map[string]bool{"resource.db": {}},
 		blocks: map[string]*tfplugin.Block{"resource.db": blk},
 	}
-	v, err := r.resolver(context.Background(), "")(Ref{Kind: "resource", Name: "db", Path: []string{"conn"}})
+	v, err := r.resolver(context.Background(), policy.Use{})(Ref{Kind: "resource", Name: "db", Path: []string{"conn"}})
 	if err != nil {
 		t.Fatal(err)
 	}

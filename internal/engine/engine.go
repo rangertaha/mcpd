@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/rangertaha/mcpd/internal/policy"
 	"sort"
 	"strings"
 	"sync"
@@ -45,14 +46,21 @@ type ResolveFunc func(ctx context.Context, plan, plugin string, decl *Provider) 
 // SecretFunc resolves a secret reference on behalf of a plugin.
 // It reads who asks from ctx (actor.From) and refuses what they may not
 // read.
-type SecretFunc func(ctx context.Context, plugin, ref string) (string, error)
+type SecretFunc func(ctx context.Context, use policy.Use, ref string) (string, error)
 
 // Engine executes plans.
 type Engine struct {
 	Store     *store.Store
 	Providers ProviderSource
 	Secret    SecretFunc
-	Resolve   ResolveFunc // optional
+	// Active returns every secret value in use anywhere (plugin env,
+	// headers, hosts); scrub hides them too, since a provider can echo a
+	// credential the run never resolved itself.
+	Active func() []string
+	// Hold marks a run in progress for the active set: secrets replaced
+	// during the run stay scrubbed until it ends.
+	Hold    func() (release func())
+	Resolve ResolveFunc // optional
 	// DataGuard vets data sources for read-only callers (default CheckData).
 	DataGuard   DataGuardFunc
 	Parallelism int // default 10
@@ -157,7 +165,8 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		return nil, err
 	}
 	var fallback string
-	if expanded, err := e.expandPlan(ctx, name, spec); err == nil {
+	rs := NewReadSet()
+	if expanded, err := expandAs(ctx, name, spec, e.loaderWith(name, spec, rs)); err == nil {
 		spec = expanded
 	} else if o.Action == ActionDestroy {
 		// Destroy needs only state (each object's provider declaration is
@@ -239,9 +248,11 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		e: e, spec: spec, graph: g, plan: name, run: run, action: o.Action, vars: vars, par: par,
 		values: map[string]cty.Value{}, sens: map[string]map[string]bool{}, blocks: map[string]*tfplugin.Block{},
 		results: map[string]*NodeResult{}, provs: map[string]*provEntry{}, used: map[string]any{}, slots: o.Slots,
-		refreshFirst: !o.NoRefresh, expect: o.Expect,
+		refreshFirst: !o.NoRefresh, expect: o.Expect, author: authorOf(ctx, p, rs),
 	}
+	ctx = actor.WithRunAuthor(ctx, r.author)
 	defer r.releaseProviders()
+	defer r.hold()()
 	if fallback != "" {
 		r.logf("%s", fallback)
 	}
@@ -486,6 +497,9 @@ type runState struct {
 	action string
 	vars   map[string]cty.Value
 	par    int
+	// author is the most restrictive author of what runs (authorOf);
+	// who asks is on ctx (actor.From).
+	author actor.Actor
 
 	mu           sync.Mutex
 	values       map[string]cty.Value       // node values for references
@@ -601,9 +615,11 @@ func (r *runState) provider(ctx context.Context, key string) (tfplugin.Interface
 				cfg, hasCfg = p.Config, true
 			}
 		}
+		provUse := policy.Use{Sink: policy.SinkPlanProvider, Plugin: plugin}
 		if !hasCfg {
 			if stored, err := r.e.Store.GetPlugin(ctx, plugin); err == nil {
 				cfg = stored.Config
+				provUse = policy.Use{Sink: policy.SinkStoredConfig, Plugin: plugin, SetBy: actor.ParseLabel(stored.ConfigBy)}
 			}
 		}
 		pe.plugin = plugin
@@ -615,7 +631,7 @@ func (r *runState) provider(ctx context.Context, key string) (tfplugin.Interface
 			}
 		}
 		pe.prov, _, pe.release, pe.err = r.e.Providers.Acquire(ctx, ref, func(s *tfplugin.ProviderSchema) (cty.Value, error) {
-			v, _, err := r.evalConfig(ctx, cfg, s.Provider.Block, plugin)
+			v, _, err := r.evalConfig(ctx, cfg, s.Provider.Block, provUse)
 			if err != nil {
 				return cty.NilVal, fmt.Errorf("provider %s config: %w", key, err)
 			}
@@ -638,8 +654,8 @@ func (r *runState) releaseProviders() {
 // resolver resolves references for a node using plugin's secret scope.
 // Every sensitive value it hands out is remembered, so provider errors
 // and output that echo it back are scrubbed before they are recorded.
-func (r *runState) resolver(ctx context.Context, plugin string) Resolver {
-	inner := r.resolve(ctx, plugin)
+func (r *runState) resolver(ctx context.Context, use policy.Use) Resolver {
+	inner := r.resolve(ctx, use)
 	return func(ref Ref) (cty.Value, error) {
 		v, err := inner(ref)
 		if err == nil {
@@ -722,6 +738,9 @@ func (r *runState) scrub(s string) string {
 		vals = append(vals, v)
 	}
 	r.mu.Unlock()
+	if r.e != nil && r.e.Active != nil {
+		vals = append(vals, r.e.Active()...)
+	}
 	sort.Slice(vals, func(i, j int) bool { return len(vals[i]) > len(vals[j]) })
 	for _, v := range vals {
 		s = strings.ReplaceAll(s, v, "(sensitive)")
@@ -792,8 +811,24 @@ func busy(err error) bool {
 	return strings.Contains(msg, "database is locked") || strings.Contains(msg, "SQLITE_BUSY")
 }
 
-// resolve resolves one reference; see resolver.
-func (r *runState) resolve(ctx context.Context, plugin string) Resolver {
+// hold marks the run in progress for the vault's active set; call the
+// result when the run ends.
+func (r *runState) hold() func() {
+	if r.e.Hold == nil {
+		return func() {}
+	}
+	return r.e.Hold()
+}
+
+// use describes a secret's use in this run: sink and the rest as given,
+// with who asks and the run's author filled in.
+func (r *runState) use(ctx context.Context, u policy.Use) policy.Use {
+	u.Requester, u.Author = actor.From(ctx), r.author
+	return u
+}
+
+// resolve resolves one reference, a secret for use; see resolver.
+func (r *runState) resolve(ctx context.Context, use policy.Use) Resolver {
 	return func(ref Ref) (cty.Value, error) {
 		switch ref.Kind {
 		case "var":
@@ -806,7 +841,7 @@ func (r *runState) resolve(ctx context.Context, plugin string) Resolver {
 			if r.e.Secret == nil {
 				return cty.NilVal, errors.New("no secret store")
 			}
-			s, err := r.e.Secret(ctx, plugin, ref.Name)
+			s, err := r.e.Secret(ctx, r.use(ctx, use), ref.Name)
 			if err != nil {
 				return cty.NilVal, fmt.Errorf("${%s}: %w", ref, err)
 			}
@@ -853,11 +888,19 @@ func (r *runState) resolve(ctx context.Context, plugin string) Resolver {
 
 // evalConfig evaluates a node's config against block, returning the
 // value and the top-level attributes that carry sensitive data.
-func (r *runState) evalConfig(ctx context.Context, cfg map[string]any, b *tfplugin.Block, plugin string) (cty.Value, map[string]bool, error) {
+func (r *runState) evalConfig(ctx context.Context, cfg map[string]any, b *tfplugin.Block, use policy.Use) (cty.Value, map[string]bool, error) {
 	if cfg == nil {
 		cfg = map[string]any{}
 	}
-	v, err := Eval(cfg, r.resolver(ctx, plugin))
+	var v cty.Value
+	var err error
+	if use.Sink == policy.SinkNode {
+		// Each attribute is its own destination: a secret may go only
+		// into a sensitive or write-only one.
+		v, err = r.evalAttrs(ctx, cfg, b, use)
+	} else {
+		v, err = Eval(cfg, r.resolver(ctx, use))
+	}
 	if err != nil {
 		return cty.NilVal, nil, err
 	}
@@ -885,6 +928,24 @@ func (r *runState) evalConfig(ctx context.Context, cfg map[string]any, b *tfplug
 		return cty.NilVal, nil, err
 	}
 	return out, sens, nil
+}
+
+// evalAttrs evaluates a node's configuration attribute by attribute, each
+// with its schema's sensitivity, as one object.
+func (r *runState) evalAttrs(ctx context.Context, cfg map[string]any, b *tfplugin.Block, use policy.Use) (cty.Value, error) {
+	m := make(map[string]cty.Value, len(cfg))
+	for k, e := range cfg {
+		u := use
+		if a, ok := b.Attributes[k]; ok {
+			u.Sensitive = a.Sensitive || a.WriteOnly
+		}
+		v, err := Eval(e, r.resolver(ctx, u))
+		if err != nil {
+			return cty.NilVal, err
+		}
+		m[k] = v
+	}
+	return cty.ObjectVal(m), nil
 }
 
 // view renders a value for agents, redacting sensitive attributes.
@@ -951,7 +1012,8 @@ func (e *Engine) TestProvider(ctx context.Context, plan, provider string) error 
 	if err != nil {
 		return err
 	}
-	spec, err := e.PrepareAs(ctx, plan, []byte(p.Spec))
+	rs := NewReadSet()
+	spec, err := e.PrepareAsRead(ctx, plan, []byte(p.Spec), rs)
 	if err != nil {
 		return err
 	}
@@ -959,10 +1021,12 @@ func (e *Engine) TestProvider(ctx context.Context, plan, provider string) error 
 	if err != nil {
 		return err
 	}
-	r := &runState{e: e, spec: spec, plan: plan, action: ActionPlan, vars: vars, par: 1,
+	r := &runState{e: e, spec: spec, plan: plan, action: ActionPlan, vars: vars, par: 1, author: authorOf(ctx, p, rs),
 		values: map[string]cty.Value{}, sens: map[string]map[string]bool{}, blocks: map[string]*tfplugin.Block{},
 		results: map[string]*NodeResult{}, provs: map[string]*provEntry{}, used: map[string]any{}}
+	ctx = actor.WithRunAuthor(ctx, r.author)
 	defer r.releaseProviders()
+	defer r.hold()()
 	if _, _, err = r.provider(ctx, provider); err != nil {
 		// Configure errors can echo the configuration back.
 		return errors.New(r.scrub(err.Error()))

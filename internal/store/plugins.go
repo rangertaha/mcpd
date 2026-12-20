@@ -2,8 +2,12 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/rangertaha/mcpd/internal/actor"
+	"reflect"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -31,6 +35,11 @@ type Plugin struct {
 	Env       map[string]string `json:"env,omitempty" gorm:"serializer:json"`    // values may be secret references
 	Config    map[string]any    `json:"config,omitempty" gorm:"serializer:json"` // provider configuration
 	Enabled   bool              `json:"enabled"`
+	// ConfigBy labels who last changed a setting that can carry a
+	// secret or choose where one goes: config, env, args, URL or
+	// transport (actor.Label). A person's secret goes only to settings a
+	// person set. Unlabelled reads as an agent's.
+	ConfigBy string `json:"config_by" gorm:"not null;default:'agent:default'"`
 
 	InstalledAt time.Time `json:"installed_at" gorm:"autoCreateTime"`
 	UpdatedAt   time.Time `json:"updated_at" gorm:"autoUpdateTime"`
@@ -45,9 +54,21 @@ func (s *Store) PutPlugin(ctx context.Context, p Plugin) error {
 		return fmt.Errorf("plugin name %q is a built-in provider (%w); give the plugin another name", p.Name, ErrReserved)
 	}
 	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		var cur Plugin
+		err := tx.Where("name = ?", p.Name).Take(&cur).Error
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			p.ConfigBy = actor.From(ctx).Label()
+		case err != nil:
+			return err
+		case settingsChanged(cur, p):
+			p.ConfigBy = actor.From(ctx).Label()
+		default:
+			p.ConfigBy = cur.ConfigBy
+		}
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "name"}},
-			DoUpdates: clause.AssignmentColumns([]string{"kind", "source", "version", "path", "url", "transport", "args", "env", "config", "enabled", "updated_at"}),
+			DoUpdates: clause.AssignmentColumns([]string{"kind", "source", "version", "path", "url", "transport", "args", "env", "config", "enabled", "config_by", "updated_at"}),
 		}).Create(&p).Error; err != nil {
 			return err
 		}
@@ -131,4 +152,28 @@ func (s *Store) RenamePlugin(ctx context.Context, from string, p Plugin, to stri
 		}
 		return bump(tx, SettingsCounter)
 	})
+}
+
+// settingsChanged reports whether b changes a setting of a that can carry
+// a secret or choose where one goes.
+func settingsChanged(a, b Plugin) bool {
+	return !reflect.DeepEqual(norm(a.Config), norm(b.Config)) || !reflect.DeepEqual(normS(a.Env), normS(b.Env)) ||
+		!slices.Equal(a.Args, b.Args) || a.URL != b.URL || a.Transport != b.Transport || a.Path != b.Path
+}
+
+// norm treats a nil and an empty map alike, and compares values as JSON
+// would store them.
+func norm(m map[string]any) string {
+	if len(m) == 0 {
+		return "{}"
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
+func normS(m map[string]string) map[string]string {
+	if len(m) == 0 {
+		return nil
+	}
+	return m
 }

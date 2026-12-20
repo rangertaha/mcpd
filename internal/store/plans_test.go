@@ -91,7 +91,7 @@ func TestPlanWritesBumpCounter(t *testing.T) {
 		EntryHistory FindRuns FinishRun ForwardSets GetCatalog GetEntry GetForwardSet GetLock GetPlan GetPlugin
 		GetProfile GetResource GetRun Heartbeat History Interrupted ListEntries ListPlugins ListRuns ListSecrets
 		LockedVersions LockPlan Locks PlanOutputs PlansWithPrefix Profiles ProviderDecl Prune PutCatalog PutEntry
-		PutForwardSet PutLock PutPlugin PutProfile PutResource PutSecret PutSecretBy RenamePlugin Resources
+		PutForwardSet PutLock PutPlugin PutProfile PutResource PutSecret RenamePlugin Resources
 		ResourcesOfType Runs SealedSecret SecretRecord ModuleUsers SearchPlans SetEdges SetPlanOutputs SetPlanStatus SetProtected
 		SettingsEpoch StartRun Unlock UnlockPlan Views Walk`) {
 		others[n] = true

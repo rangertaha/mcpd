@@ -458,7 +458,7 @@ func TestShadowingRecordDropped(t *testing.T) {
 	if ps, _ := a.Store.Profiles(ctx, "ssh"); len(ps) != 1 {
 		t.Fatalf("profiles: %v", ps)
 	}
-	if v, err := a.Vault.Get(ctx, "ssh", "key"); err != nil || v != "k" {
+	if v, err := a.Vault.Internal(ctx, "ssh", "key"); err != nil || v != "k" {
 		t.Fatalf("secret: %q %v", v, err)
 	}
 	if _, p, err := a.start(ctx, "ssh"); err != nil || p.Source != "builtin" {
@@ -498,10 +498,10 @@ func TestBuiltinNamedMCPServerRenamed(t *testing.T) {
 	if err != nil || p.URL != "https://tools.example/mcp" || p.Env["Authorization"] != "secret:auth" || p.Env["X-Team"] != "ops" || p.Env["X-Global"] != "secret:gtok" {
 		t.Fatalf("k8s not renamed intact: %+v %v", p, err)
 	}
-	if v, err := a.Vault.Lookup(ctx, "k8s-mcp", "auth"); err != nil || v != "Bearer t0k3n" {
+	if v, err := a.Vault.Internal(ctx, "k8s-mcp", "auth"); err != nil || v != "Bearer t0k3n" {
 		t.Fatalf("header secret: %q %v", v, err)
 	}
-	if v, _ := a.Vault.Get(ctx, "k8s", "auth"); v != "Bearer t0k3n" {
+	if v, _ := a.Vault.Internal(ctx, "k8s", "auth"); v != "Bearer t0k3n" {
 		t.Fatal("the built-in's scope lost its secret")
 	}
 	for _, gone := range []string{"k8s", "ssh", "rdp"} {
@@ -545,10 +545,10 @@ func TestBuiltinRenameBestEffort(t *testing.T) {
 	if err != nil || p.Env["Authorization"] != "secret:k8s/TOKEN" || p.Env["X-Key"] != "secret:key" {
 		t.Fatalf("renamed record: %+v %v", p, err)
 	}
-	if v, _ := a.Vault.Get(ctx, "k8s-mcp", "key"); v != "staged" {
+	if v, _ := a.Vault.Internal(ctx, "k8s-mcp", "key"); v != "staged" {
 		t.Fatalf("staged secret overwritten: %q", v)
 	}
-	if v, err := a.Vault.Lookup(ctx, "k8s-mcp-2", "key"); err != nil || v != "k1" {
+	if v, err := a.Vault.Internal(ctx, "k8s-mcp-2", "key"); err != nil || v != "k1" {
 		t.Fatalf("copied secret: %q %v", v, err)
 	}
 }

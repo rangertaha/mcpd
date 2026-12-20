@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/rangertaha/mcpd/internal/actor"
 	"os"
 	"strconv"
 	"time"
@@ -31,7 +32,10 @@ type Plan struct {
 	LockedBy    int64          `json:"locked_by,omitempty" gorm:"not null;default:0"`
 	// Version counts saves of the spec, for writes that must not
 	// overwrite another agent's edit (if_version).
-	Version   int64     `json:"version" gorm:"not null;default:1"`
+	Version int64 `json:"version" gorm:"not null;default:1"`
+	// Author labels who saved this version of the spec (actor.Label).
+	// Plans saved before labels were kept read as an agent's.
+	Author    string    `json:"author" gorm:"not null;default:'agent:default'"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -71,7 +75,12 @@ type Resource struct {
 	// Deposed records the object a create_before_destroy replaced, until
 	// it is deleted (JSON: its type, provider and state), so a crash or a
 	// failed delete leaves it for the next run to delete, not untracked.
-	Deposed   string    `json:"-" gorm:"column:deposed"`
+	Deposed string `json:"-" gorm:"column:deposed"`
+	// Author labels who last changed the object's configuration or
+	// target (create, update, replace, import, adopt), never a refresh,
+	// which only reads it back. A host's credentials go only where a
+	// person last set its target. Unlabelled reads as an agent's.
+	Author    string    `json:"author" gorm:"not null;default:'agent:default'"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
@@ -106,6 +115,7 @@ func (s *Store) createPlan(ctx context.Context, p Plan) error {
 	if p.Status == "" {
 		p.Status = StatusDraft
 	}
+	p.Author = actor.From(ctx).Label()
 	return s.with(ctx).Create(&p).Error
 }
 
@@ -126,7 +136,7 @@ func (s *Store) updatePlanIf(ctx context.Context, p Plan, ifVersion int64) error
 	if ifVersion != 0 {
 		q = q.Where("version = ?", ifVersion)
 	}
-	tx := q.Updates(map[string]any{"description": p.Description, "spec": p.Spec, "version": gorm.Expr("version + 1"), "updated_at": time.Now()})
+	tx := q.Updates(map[string]any{"description": p.Description, "spec": p.Spec, "version": gorm.Expr("version + 1"), "author": actor.From(ctx).Label(), "updated_at": time.Now()})
 	if tx.Error == nil && tx.RowsAffected == 0 && ifVersion != 0 {
 		if cur, err := s.GetPlan(ctx, p.Name); err == nil {
 			return fmt.Errorf("plan %s is at version %d, not %d (changed since it was read; get it again): %w", p.Name, cur.Version, ifVersion, ErrConflict)
@@ -246,9 +256,29 @@ func (s *Store) DeletePlaceholder(ctx context.Context, name string) error {
 	})
 }
 
-// PutResource records a resource's state.
+// PutResource records a resource's state. An empty Author keeps the
+// recorded one (a refresh); see Resource.Author.
 func (s *Store) PutResource(ctx context.Context, r Resource) error {
-	return s.with(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&r).Error
+	return upsertResource(s.with(ctx), &r)
+}
+
+// upsertResource writes r, keeping the recorded author when r has none.
+func upsertResource(db *gorm.DB, r *Resource) error {
+	stmt := &gorm.Statement{DB: db}
+	if err := stmt.Parse(&Resource{}); err != nil {
+		return err
+	}
+	var cols []string
+	for _, f := range stmt.Schema.Fields {
+		if f.DBName == "" || f.PrimaryKey || (f.DBName == "author" && r.Author == "") {
+			continue
+		}
+		cols = append(cols, f.DBName)
+	}
+	return db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "plan"}, {Name: "address"}},
+		DoUpdates: clause.AssignmentColumns(cols),
+	}).Create(r).Error
 }
 
 // Commit records one node operation atomically: the resource state is
@@ -264,7 +294,7 @@ func (s *Store) Commit(ctx context.Context, plan, address string, put *Resource,
 			return fmt.Errorf("plan %q: %w", plan, ErrNotFound)
 		}
 		if put != nil {
-			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(put).Error; err != nil {
+			if err := upsertResource(tx, put); err != nil {
 				return err
 			}
 		} else if err := tx.Where("plan = ? AND address = ?", plan, address).Delete(&Resource{}).Error; err != nil {
@@ -610,7 +640,7 @@ func (s *Store) SwapSpec(ctx context.Context, name, old, spec string) error {
 			return err
 		}
 		tx := db.Model(&Plan{}).Where("name = ? AND spec = ? AND locked_by = 0", name, old).
-			Updates(map[string]any{"spec": spec, "version": gorm.Expr("version + 1"), "updated_at": time.Now()})
+			Updates(map[string]any{"spec": spec, "version": gorm.Expr("version + 1"), "author": actor.From(ctx).Label(), "updated_at": time.Now()})
 		if tx.Error != nil {
 			return tx.Error
 		}
@@ -630,7 +660,7 @@ func (s *Store) SwapSpecLocked(ctx context.Context, name string, run int64, old,
 			return err
 		}
 		tx := db.Model(&Plan{}).Where("name = ? AND spec = ? AND locked_by = ?", name, old, run).
-			Updates(map[string]any{"spec": spec, "version": gorm.Expr("version + 1"), "updated_at": time.Now()})
+			Updates(map[string]any{"spec": spec, "version": gorm.Expr("version + 1"), "author": actor.From(ctx).Label(), "updated_at": time.Now()})
 		if tx.Error != nil {
 			return tx.Error
 		}

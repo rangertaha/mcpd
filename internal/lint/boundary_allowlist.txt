@@ -41,8 +41,8 @@ internal/cli/provider.go (*store.Store).GetProfile 1
 internal/cli/provider.go (*store.Store).PutPlugin 1
 internal/cli/provider.go (*store.Store).PutProfile 1
 internal/cli/secret.go (*runtime.Vault).Delete 1
-internal/cli/secret.go (*runtime.Vault).Get 1
 internal/cli/secret.go (*runtime.Vault).List 1
+internal/cli/secret.go (*runtime.Vault).Reveal 1
 internal/cli/secret.go (*runtime.Vault).Set 1
 internal/cli/secret.go (*store.Store).SealedSecret 1
 internal/cli/secret.go runtime.CheckValue 1
@@ -80,7 +80,7 @@ internal/server/server.go (*runtime.Sessions).Tools 1
 internal/server/server.go (*runtime.ToolResult).Limit 1
 internal/server/server.go (*runtime.Vault).Delete 1
 internal/server/server.go (*runtime.Vault).List 1
-internal/server/server.go (*runtime.Vault).SetBy 1
+internal/server/server.go (*runtime.Vault).Set 1
 internal/server/server.go (*store.Store).DeleteEntry 1
 internal/server/server.go (*store.Store).DeleteUnmanagedPlan 1
 internal/server/server.go (*store.Store).Edges 1

@@ -41,6 +41,11 @@ type Target struct {
 	BastionPasswordSecret   string `json:"bastion_password_secret,omitempty"`
 	BastionPrivateKeySecret string `json:"bastion_private_key_secret,omitempty"`
 	BastionHostKey          string `json:"bastion_host_key,omitempty"`
+
+	// Author labels who last set this host's target (Resource.Author),
+	// passed to the secret function: a person's credentials go only to
+	// hosts a person pointed at. Set by mcpd, never read from state.
+	Author string `json:"-"`
 }
 
 // Type is the cty object type of a Target, as used in provider schemas.

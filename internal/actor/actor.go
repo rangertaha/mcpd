@@ -90,6 +90,23 @@ type key struct{}
 // With returns ctx carrying who.
 func With(ctx context.Context, who Actor) context.Context { return context.WithValue(ctx, key{}, who) }
 
+type authorKey struct{}
+
+// WithRunAuthor returns ctx carrying a run's author (the most
+// restrictive of everyone who wrote what the run executes). The engine
+// sets it for its provider calls, so a target a provider sets during that
+// apply is labelled with who set it.
+func WithRunAuthor(ctx context.Context, author Actor) context.Context {
+	return context.WithValue(ctx, authorKey{}, author)
+}
+
+// RunAuthor returns the run author ctx carries, and whether it carries
+// one.
+func RunAuthor(ctx context.Context) (Actor, bool) {
+	a, ok := ctx.Value(authorKey{}).(Actor)
+	return a, ok
+}
+
 // From returns the actor ctx carries; the zero Actor (agent rights) if
 // none.
 func From(ctx context.Context) Actor {

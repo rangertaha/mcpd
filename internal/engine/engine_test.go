@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/rangertaha/mcpd/internal/policy"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,8 +85,8 @@ func setup(t *testing.T) (*Engine, *store.Store, *source) {
 	t.Cleanup(func() { src.close(); st.Close() })
 	secrets := map[string]string{"mcpdtest/prefix": "# ", "token": "s3cret"}
 	e := &Engine{Store: st, Providers: src, Parallelism: 4, HistoryRuns: 50,
-		Secret: func(_ context.Context, plugin, ref string) (string, error) {
-			if v, ok := secrets[plugin+"/"+ref]; ok {
+		Secret: func(_ context.Context, use policy.Use, ref string) (string, error) {
+			if v, ok := secrets[use.Plugin+"/"+ref]; ok {
 				return v, nil
 			}
 			if v, ok := secrets[ref]; ok {

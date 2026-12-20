@@ -737,7 +737,7 @@ func (h *handlers) register(s *mcp.Server) {
 			if err := runtime.CheckValue(in.Value); err != nil {
 				return nil, err
 			}
-			if err := a.Vault.SetBy(ctx, scope, name, in.Value, in.Description, true); err != nil {
+			if err := a.Vault.Set(ctx, scope, name, in.Value, in.Description); err != nil {
 				return nil, err
 			}
 			return map[string]any{"stored": in.Name}, nil
@@ -909,7 +909,7 @@ func (h *handlers) secretBearing(ctx context.Context, name string) (bool, error)
 		return false, err
 	}
 	for _, sec := range stored {
-		if !sec.ByAgent {
+		if actor.ParseLabel(sec.Owner).IsPerson() {
 			return true, nil
 		}
 	}
@@ -988,7 +988,7 @@ func (h *handlers) secretMutable(ctx context.Context, scope, name string) error 
 		return err
 	}
 	for _, sec := range stored {
-		if sec.Name == name && !sec.ByAgent {
+		if sec.Name == name && actor.ParseLabel(sec.Owner).IsPerson() {
 			return fmt.Errorf("secret %s was stored by a person, so agents may not change or delete it; a person can with mcpd secret", name)
 		}
 	}

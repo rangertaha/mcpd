@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"github.com/rangertaha/mcpd/internal/policy"
 
 	"github.com/rangertaha/mcpd/internal/actor"
 )
@@ -40,9 +41,24 @@ func (a *App) mayChange(who Actor) error {
 	return nil
 }
 
-// secretFor resolves a secret for plugin with the rights of whoever ctx
-// says asks (agent rights if nobody): plan configs, provider settings and
-// connection credentials all resolve through it.
-func (a *App) secretFor(ctx context.Context, plugin, ref string) (string, error) {
-	return a.Vault.LookupFor(ctx, actor.From(ctx), plugin, ref)
+// secretFor resolves a secret for a use: the engine's references go
+// through it, the vault checks the use (policy.MaySecret).
+func (a *App) secretFor(ctx context.Context, use policy.Use, ref string) (string, error) {
+	return a.Vault.Resolve(ctx, use, ref)
+}
+
+// hostSecret resolves a credential mcpd uses to reach a host of plugin,
+// whose target author (a label) last set, for whoever ctx says asks.
+// A target with no recorded author is one a provider is setting in the
+// current apply: the run's author sets it. With neither, it reads as an
+// agent's (ParseLabel), so it fails closed.
+func (a *App) hostSecret(ctx context.Context, plugin, author, ref string) (string, error) {
+	who := actor.From(ctx)
+	setBy := actor.ParseLabel(author)
+	if author == "" {
+		if ra, ok := actor.RunAuthor(ctx); ok {
+			setBy = ra
+		}
+	}
+	return a.Vault.Resolve(ctx, policy.Use{Requester: who, Author: who, Sink: policy.SinkHost, Plugin: plugin, SetBy: setBy}, ref)
 }

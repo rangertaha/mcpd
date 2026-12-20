@@ -12,8 +12,11 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/rangertaha/mcpd/internal/actor"
+	"github.com/rangertaha/mcpd/internal/policy"
 	"github.com/rangertaha/mcpd/internal/secrets"
 	"github.com/rangertaha/mcpd/internal/store"
 )
@@ -23,7 +26,29 @@ import (
 type Vault struct {
 	st *store.Store
 	s  *secrets.Sealer
+
+	// The active set, in memory only, never logged or persisted: what
+	// output is scrubbed against (see Active).
+	mu       sync.Mutex
+	current  map[string]string // secret id -> value last handed out
+	retired  []retired         // replaced or deleted values, still scrubbed
+	holds    map[uint64]bool   // runs in progress (Hold)
+	nextHold uint64
+	now      func() time.Time // for tests
 }
+
+// retired is a replaced or deleted value: scrubbed until every run that
+// was in progress when it changed has ended, plus RetireAfter.
+type retired struct {
+	val     string
+	holders map[uint64]bool // runs it waits for
+	endedAt time.Time       // when the last of them ended
+}
+
+// RetireAfter is how long a replaced or deleted value is still scrubbed
+// once the runs that could have used it end (thinker: echoes arrive only
+// during runs; holding old secrets longer adds risk for nothing).
+const RetireAfter = time.Hour
 
 // NewVault returns a vault over st, sealing with s.
 func NewVault(st *store.Store, s *secrets.Sealer) *Vault { return &Vault{st: st, s: s} }
@@ -42,13 +67,9 @@ func SplitName(full string) (scope, name string, err error) {
 	return scope, name, nil
 }
 
-// Set stores a secret.
+// Set stores a secret, owned by whoever ctx says asks. An agent may
+// replace only a secret it owns (store.ErrNotOwner).
 func (v *Vault) Set(ctx context.Context, scope, name, value, description string) error {
-	return v.SetBy(ctx, scope, name, value, description, false)
-}
-
-// SetBy is Set, recording whether an agent set the value.
-func (v *Vault) SetBy(ctx context.Context, scope, name, value, description string, byAgent bool) error {
 	if _, _, err := SplitName(join(scope, name)); err != nil {
 		return err
 	}
@@ -56,7 +77,11 @@ func (v *Vault) SetBy(ctx context.Context, scope, name, value, description strin
 	if err != nil {
 		return err
 	}
-	return v.st.PutSecretBy(ctx, scope, name, box, description, byAgent)
+	if err := v.st.PutSecret(ctx, scope, name, box, description); err != nil {
+		return err
+	}
+	v.forget(join(scope, name))
+	return nil
 }
 
 // MinSecretLen is the shortest secret value mcpd scrubs from output:
@@ -78,8 +103,150 @@ func (v *Vault) Seal(scope, name, value string) ([]byte, error) {
 	return v.s.Seal(scope, name, []byte(value))
 }
 
-// Get returns a secret's value.
-func (v *Vault) Get(ctx context.Context, scope, name string) (string, error) {
+// Resolve returns the value of secret ref for use: the use's plugin
+// scope first, then global; an explicit scope ("aws/key") as is. It is
+// the only way a secret's value leaves the vault for a plugin, a host or
+// a run: policy.MaySecret decides from the secret's owner and the use.
+func (v *Vault) Resolve(ctx context.Context, use policy.Use, ref string) (string, error) {
+	sec, err := v.find(ctx, use.Plugin, ref, use.Requester.IsPerson())
+	if err != nil {
+		return "", err
+	}
+	if err := policy.MaySecret(use, actor.ParseLabel(sec.Owner)); err != nil {
+		return "", fmt.Errorf("secret %s: %w", join(sec.Scope, sec.Name), err)
+	}
+	b, err := v.s.Open(sec.Scope, sec.Name, sec.Value)
+	if err != nil {
+		return "", err
+	}
+	v.remember(join(sec.Scope, sec.Name), string(b))
+	return string(b), nil
+}
+
+// remember records a value handed to a plugin, host or run as the
+// current value of secret id, so output that echoes it is scrubbed
+// wherever it came from (a header, plugin env, a host credential), not
+// only in the run that resolved it. A different earlier value is retired.
+func (v *Vault) remember(id, val string) {
+	if len(val) < MinSecretLen {
+		return
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.current == nil {
+		v.current = map[string]string{}
+	}
+	if old, ok := v.current[id]; ok && old != val {
+		v.retireLocked(old)
+	}
+	v.current[id] = val
+}
+
+// forget retires secret id's value when it is replaced or deleted.
+func (v *Vault) forget(id string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if old, ok := v.current[id]; ok {
+		delete(v.current, id)
+		v.retireLocked(old)
+	}
+}
+
+func (v *Vault) retireLocked(val string) {
+	r := retired{val: val, holders: map[uint64]bool{}}
+	for h := range v.holds {
+		r.holders[h] = true
+	}
+	if len(r.holders) == 0 {
+		r.endedAt = v.clock()
+	}
+	v.retired = append(v.retired, r)
+}
+
+func (v *Vault) clock() time.Time {
+	if v.now != nil {
+		return v.now()
+	}
+	return time.Now()
+}
+
+// Hold marks a run in progress until the returned release is called, so
+// values retired meanwhile stay scrubbed until it ends (plus RetireAfter).
+func (v *Vault) Hold() (release func()) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.holds == nil {
+		v.holds = map[uint64]bool{}
+	}
+	v.nextHold++
+	h := v.nextHold
+	v.holds[h] = true
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			v.mu.Lock()
+			defer v.mu.Unlock()
+			delete(v.holds, h)
+			now := v.clock()
+			for i := range v.retired {
+				r := &v.retired[i]
+				if r.holders[h] {
+					delete(r.holders, h)
+					if len(r.holders) == 0 {
+						r.endedAt = now
+					}
+				}
+			}
+		})
+	}
+}
+
+// Active returns the secret values output is scrubbed against: every
+// current value handed out, and retired values whose runs ended less
+// than RetireAfter ago. Expired retired values are dropped here.
+func (v *Vault) Active() []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	now := v.clock()
+	kept := v.retired[:0]
+	for _, r := range v.retired {
+		if len(r.holders) == 0 && now.Sub(r.endedAt) >= RetireAfter {
+			continue
+		}
+		kept = append(kept, r)
+	}
+	for i := len(kept); i < len(v.retired); i++ {
+		v.retired[i] = retired{}
+	}
+	v.retired = kept
+	out := make([]string, 0, len(v.current)+len(v.retired))
+	for _, val := range v.current {
+		out = append(out, val)
+	}
+	for _, r := range v.retired {
+		out = append(out, r.val)
+	}
+	return out
+}
+
+// Reveal returns a secret's value to the person at the CLI. Anyone else
+// is refused: agents get values only through Resolve, inside a use.
+func (v *Vault) Reveal(ctx context.Context, scope, name string) (string, error) {
+	if !actor.From(ctx).IsPerson() {
+		return "", fmt.Errorf("secret %s: %w: only a person may read a value back", join(scope, name), policy.ErrSecretNotAllowed)
+	}
+	return v.open(ctx, scope, name)
+}
+
+// Internal returns the value of a secret named in mcpd's own config file
+// (which only a person edits), for mcpd's own use, such as the GitHub
+// token installs send. Never for a plugin, host or run: those use
+// Resolve.
+func (v *Vault) Internal(ctx context.Context, scope, name string) (string, error) {
+	return v.open(ctx, scope, name)
+}
+
+func (v *Vault) open(ctx context.Context, scope, name string) (string, error) {
 	box, err := v.st.SealedSecret(ctx, scope, name)
 	if err != nil {
 		return "", err
@@ -88,76 +255,50 @@ func (v *Vault) Get(ctx context.Context, scope, name string) (string, error) {
 	return string(b), err
 }
 
-// Lookup finds a secret for a plugin: the plugin's own scope first, then
-// global. A name with an explicit scope ("aws/key") is looked up as is.
-func (v *Vault) Lookup(ctx context.Context, plugin, ref string) (string, error) {
-	scope, name, err := SplitName(ref)
+// Owner returns who owns the secret ref would resolve to for plugin, to
+// check a plan's uses before running it; never its value.
+func (v *Vault) Owner(ctx context.Context, plugin, ref string) (actor.Actor, error) {
+	sec, err := v.find(ctx, plugin, ref, false)
 	if err != nil {
-		return "", err
+		return actor.Actor{}, err
 	}
-	if scope != "" {
-		return v.Get(ctx, scope, name)
-	}
-	if plugin != "" {
-		val, err := v.Get(ctx, plugin, name)
-		if err == nil || !errors.Is(err, store.ErrNotFound) {
-			return val, err
-		}
-	}
-	return v.Get(ctx, "", name)
+	return actor.ParseLabel(sec.Owner), nil
 }
 
-// ErrSecretNotAllowed refuses a secret to a caller that may not read it.
-var ErrSecretNotAllowed = errors.New("not readable by agents")
-
-// MayRead reports whether who may read secret sec on behalf of plugin
-// (the provider whose configuration or connection uses it; "" for none,
-// like plan outputs): people read any secret; anyone else only secrets
-// agents stored, or ones in the asking provider's own scope. A person's
-// secret meant for agent plans belongs in that provider's scope.
-func MayRead(who actor.Actor, plugin string, sec store.Secret) bool {
-	return who.IsPerson() || sec.ByAgent || (plugin != "" && sec.Scope == plugin)
-}
-
-// LookupFor is Lookup for who, refusing what MayRead does not allow.
-func (v *Vault) LookupFor(ctx context.Context, who actor.Actor, plugin, ref string) (string, error) {
-	sec, err := v.Find(ctx, plugin, ref)
-	if err != nil {
-		return "", err
-	}
-	if !MayRead(who, plugin, sec) {
-		return "", fmt.Errorf("secret %s was stored by a person outside provider %q's scope: %w", qualifiedName(sec.Scope, sec.Name), plugin, ErrSecretNotAllowed)
-	}
-	b, err := v.s.Open(sec.Scope, sec.Name, sec.Value)
-	return string(b), err
-}
-
-// Find returns the record Lookup would read for ref on behalf of plugin:
-// the plugin's own scope first, then global; an explicit scope as is.
-func (v *Vault) Find(ctx context.Context, plugin, ref string) (store.Secret, error) {
+// find returns the record ref names for plugin: the plugin's own scope
+// first, then global; an explicit scope as is. For a person
+// (personOnly) only person-owned secrets count: an agent's secret of the
+// same name is skipped, so an agent cannot pre-create or take over a name
+// a person's run looks up; if no person's secret matches, it is not
+// found.
+func (v *Vault) find(ctx context.Context, plugin, ref string, personOnly bool) (store.Secret, error) {
 	scope, name, err := SplitName(ref)
 	if err != nil {
 		return store.Secret{}, err
 	}
+	look := func(scope string) (store.Secret, error) {
+		sec, err := v.st.SecretRecord(ctx, scope, name)
+		if err == nil && personOnly && !actor.ParseLabel(sec.Owner).IsPerson() {
+			return store.Secret{}, fmt.Errorf("secret %s: %w", join(scope, name), store.ErrNotFound)
+		}
+		return sec, err
+	}
 	if scope == "" && plugin != "" {
-		sec, err := v.st.SecretRecord(ctx, plugin, name)
+		sec, err := look(plugin)
 		if err == nil || !errors.Is(err, store.ErrNotFound) {
 			return sec, err
 		}
 	}
-	return v.st.SecretRecord(ctx, scope, name)
-}
-
-func qualifiedName(scope, name string) string {
-	if scope == "" {
-		return name
-	}
-	return scope + "/" + name
+	return look(scope)
 }
 
 // Delete removes a secret.
 func (v *Vault) Delete(ctx context.Context, scope, name string) error {
-	return v.st.DeleteSecret(ctx, scope, name)
+	if err := v.st.DeleteSecret(ctx, scope, name); err != nil {
+		return err
+	}
+	v.forget(join(scope, name))
+	return nil
 }
 
 // List returns secret metadata, never values.
@@ -169,30 +310,29 @@ func (v *Vault) List(ctx context.Context, scope string, all bool) ([]store.Secre
 const SecretPrefix = "secret:"
 
 // Env resolves a plugin's env map into KEY=VALUE pairs, replacing
-// "secret:NAME" values with the secret's value.
+// "secret:NAME" values with the secret's value. The plugin's settings
+// are the destination: a person's secret goes there only if a person set
+// them (policy.SinkPluginEnv).
 func (v *Vault) Env(ctx context.Context, p store.Plugin) ([]string, error) {
 	keys := make([]string, 0, len(p.Env))
 	for k := range p.Env {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	who := actor.From(ctx)
+	use := policy.Use{Requester: who, Author: who, Sink: policy.SinkPluginEnv, Plugin: p.Name, SetBy: actor.ParseLabel(p.ConfigBy)}
 	out := make([]string, 0, len(keys))
 	for _, k := range keys {
-		val, err := v.resolve(ctx, p.Name, p.Env[k])
-		if err != nil {
-			return nil, fmt.Errorf("plugin %s env %s: %w", p.Name, k, err)
+		val := p.Env[k]
+		if ref, ok := strings.CutPrefix(val, SecretPrefix); ok {
+			var err error
+			if val, err = v.Resolve(ctx, use, ref); err != nil {
+				return nil, fmt.Errorf("plugin %s env %s: %w", p.Name, k, err)
+			}
 		}
 		out = append(out, k+"="+val)
 	}
 	return out, nil
-}
-
-func (v *Vault) resolve(ctx context.Context, plugin, val string) (string, error) {
-	ref, ok := strings.CutPrefix(val, SecretPrefix)
-	if !ok {
-		return val, nil
-	}
-	return v.Lookup(ctx, plugin, ref)
 }
 
 func join(scope, name string) string {

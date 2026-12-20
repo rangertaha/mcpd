@@ -28,8 +28,9 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-// SecretFunc returns a secret's value.
-type SecretFunc func(ctx context.Context, name string) (string, error)
+// SecretFunc returns a secret's value, for a cluster whose target author
+// labels (Target.Author).
+type SecretFunc func(ctx context.Context, author, name string) (string, error)
 
 // Manager reaches clusters. Its clients are cheap and cached per target.
 type Manager struct {
@@ -119,7 +120,7 @@ func (m *Manager) base(ctx context.Context, t Target) (*rest.Config, string, err
 			if name == "" {
 				return nil, nil
 			}
-			v, err := m.secret(ctx, name)
+			v, err := m.secret(ctx, t.Author, name)
 			return []byte(v), err
 		}
 		var err error

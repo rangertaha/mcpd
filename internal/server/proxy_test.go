@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/rangertaha/mcpd/internal/actor"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -61,21 +63,38 @@ func TestServerCallOutput(t *testing.T) {
 func TestToolErrorSecretScrubbed(t *testing.T) {
 	c, a := start(t)
 	ctx := context.Background()
+	// The server receives the key the only way a secret may reach it, as
+	// a header from the plugin's settings, and echoes it in a tool error.
+	var mu sync.Mutex
+	var key string
 	srv := mcp.NewServer(&mcp.Implementation{Name: "keys"}, nil)
-	type in struct {
-		Key string `json:"api_key"`
-	}
-	mcp.AddTool(srv, &mcp.Tool{Name: "auth"}, func(_ context.Context, _ *mcp.CallToolRequest, i in) (*mcp.CallToolResult, any, error) {
-		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "invalid key " + i.Key}}}, nil, nil
+	mcp.AddTool(srv, &mcp.Tool{Name: "auth"}, func(_ context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "invalid key " + key}}}, nil, nil
 	})
-	hs := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
+	hs := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		mu.Lock()
+		key = r.Header.Get("X-Api-Key")
+		mu.Unlock()
+		return srv
+	}, nil))
 	defer func() { a.Sessions.Close(); hs.CloseClientConnections(); hs.Close() }()
-	if err := a.Store.PutPlugin(ctx, store.Plugin{Name: "keys", Kind: store.KindMCP, URL: hs.URL, Enabled: true}); err != nil {
+	c.ok("secret_set", map[string]any{"name": "keys/k", "value": "sk-live-0123456789"})
+	if err := a.Store.PutPlugin(ctx, store.Plugin{Name: "keys", Kind: store.KindMCP, URL: hs.URL, Enabled: true,
+		Env: map[string]string{"X-Api-Key": "secret:k"}}); err != nil {
 		t.Fatal(err)
 	}
+	// L1: a secret is never a plain tool argument, where the server or
+	// the history could hand it back.
 	c.ok("secret_set", map[string]any{"name": "mcp/k", "value": "sk-live-0123456789"})
-	spec := map[string]any{"resources": map[string]any{"login": map[string]any{"type": "mcp_call", "config": map[string]any{
+	plain := map[string]any{"resources": map[string]any{"login": map[string]any{"type": "mcp_call", "config": map[string]any{
 		"server": "keys", "tool": "auth", "arguments": map[string]any{"api_key": "${secret.k}"}}}}}
+	if rep, _ := c.call("plan_run", map[string]any{"name": "plain", "spec": plain, "action": "apply"}); !strings.Contains(rep, "not a plain") || strings.Contains(rep, "sk-live-0123456789") {
+		t.Fatalf("secret as a plain argument: %s", rep)
+	}
+	spec := map[string]any{"resources": map[string]any{"login": map[string]any{"type": "mcp_call", "config": map[string]any{
+		"server": "keys", "tool": "auth", "arguments": map[string]any{}}}}}
 	rep, _ := c.call("plan_run", map[string]any{"name": "k", "spec": spec, "action": "apply"})
 	hist, _ := c.call("state_history", map[string]any{"plan": "k"})
 	runs, _ := c.call("run_list", map[string]any{"plan": "k"})
@@ -205,7 +224,7 @@ func TestAgentPluginSecretScope(t *testing.T) {
 // every agent tool that changes a plugin or a secret refuses it.
 func TestAgentPluginPolicy(t *testing.T) {
 	c, a := start(t)
-	ctx := context.Background()
+	ctx := actor.With(context.Background(), actor.DefaultPerson) // the setup is a person's
 	// A person stored aws's key; github's token is referenced in env;
 	// tf's in config. A global secret is a person's too.
 	if err := a.Vault.Set(ctx, "aws", "secret_key", "AKIAxxxxSECRET", ""); err != nil {
@@ -268,7 +287,7 @@ func TestAgentPluginPolicy(t *testing.T) {
 			t.Errorf("%s on a person's global secret: %s", n, res)
 		}
 	}
-	if v, _ := a.Vault.Get(ctx, "aws", "secret_key"); v != "AKIAxxxxSECRET" {
+	if v, _ := a.Vault.Internal(ctx, "aws", "secret_key"); v != "AKIAxxxxSECRET" {
 		t.Fatalf("aws key changed: %q", v)
 	}
 	if p, _ := a.Store.GetPlugin(ctx, "github"); len(p.Args) != 0 || p.Env["GITHUB_HOST"] != "" || p.Path != "/bin/github-mcp" {
@@ -339,7 +358,7 @@ func TestAgentCannotDeleteAttachedSecret(t *testing.T) {
 	if res, isErr := c.call("secret_delete", map[string]any{"name": "decoy/tok"}); !isErr || !strings.Contains(res, "holds secrets") {
 		t.Fatalf("attached secret deleted: %s", res)
 	}
-	if v, err := a.Vault.Lookup(ctx, "decoy", "tok"); err != nil || v != "agent value" {
+	if v, err := a.Vault.Internal(ctx, "decoy", "tok"); err != nil || v != "agent value" {
 		t.Fatalf("header resolves to %q %v", v, err)
 	}
 }

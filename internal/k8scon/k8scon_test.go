@@ -21,7 +21,7 @@ import (
 )
 
 func secrets(m map[string]string) SecretFunc {
-	return func(_ context.Context, name string) (string, error) {
+	return func(_ context.Context, _, name string) (string, error) {
 		if v, ok := m[name]; ok {
 			return v, nil
 		}
@@ -384,7 +384,7 @@ func TestCacheKeyCoversTrust(t *testing.T) {
 // Failed calls are reported as failed (the convention every connection
 // manager shares, so the app wires them to one metric), named k8s_*.
 func TestObserveFailures(t *testing.T) {
-	m := New(func(context.Context, string) (string, error) { return "tok", nil })
+	m := New(func(context.Context, string, string) (string, error) { return "tok", nil })
 	type obs struct {
 		op     string
 		failed bool
@@ -422,7 +422,7 @@ func TestRotatedTokenPickedUp(t *testing.T) {
 	s := k8stest.Start(t, "tok")
 	var mu sync.Mutex
 	val := "old"
-	m := New(func(context.Context, string) (string, error) { mu.Lock(); defer mu.Unlock(); return val, nil })
+	m := New(func(context.Context, string, string) (string, error) { mu.Lock(); defer mu.Unlock(); return val, nil })
 	ctx := context.Background()
 	tgt := Target{Server: s.URL, TokenSecret: "t", Namespace: "web", CertPin: Fingerprint(s.Cert().Raw)}
 	if _, err := m.Pods(ctx, tgt, "", ""); err == nil || !strings.Contains(err.Error(), "Unauthorized") {

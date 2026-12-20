@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"github.com/rangertaha/mcpd/internal/policy"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,7 +39,7 @@ func TestWriteOnlyNeverStored(t *testing.T) {
 	src := &source{}
 	t.Cleanup(func() { src.close(); st.Close() })
 	e := &Engine{Store: st, Providers: src, Parallelism: 2, HistoryRuns: 50,
-		Secret: func(_ context.Context, _, ref string) (string, error) { return sentinel + "-" + ref, nil }}
+		Secret: func(_ context.Context, _ policy.Use, ref string) (string, error) { return sentinel + "-" + ref, nil }}
 	dir := t.TempDir()
 	f := filepath.Join(dir, "x.txt")
 

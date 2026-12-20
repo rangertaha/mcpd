@@ -71,6 +71,10 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		s.Close()
 		return nil, fmt.Errorf("migrate %s: %w", redact(dsn), err)
 	}
+	if err := s.backfillOwners(ctx); err != nil {
+		s.Close()
+		return nil, fmt.Errorf("migrate %s: secret owners: %w", redact(dsn), err)
+	}
 	if err := s.backfillModules(ctx); err != nil {
 		s.Close()
 		return nil, fmt.Errorf("migrate %s: plan modules: %w", redact(dsn), err)

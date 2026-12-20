@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/rangertaha/mcpd/internal/policy"
+	"strings"
 
 	"github.com/rangertaha/mcpd/internal/engine"
-	"github.com/rangertaha/mcpd/internal/runtime"
 	"github.com/rangertaha/mcpd/internal/store"
 )
 
@@ -186,28 +187,30 @@ func (a *App) checkPlan(ctx context.Context, who Actor, name string, raw json.Ra
 	return PlanCheck{Valid: true, Levels: levels, Nodes: len(g.Deps)}, spec, nil
 }
 
-// checkSecretUse refuses, before a plan is saved, secret references who
-// may not read where they are used (runtime.MayRead): the same rule runs
-// apply when they resolve. A secret that does not exist yet is left to
-// run time.
+// checkSecretUse refuses, before a plan is saved, secret references that
+// every run would refuse (policy.MaySecret), so the mistake shows at
+// save rather than at apply: a secret in an output, whoever saves it,
+// and, in a plan an agent saves, any secret a person owns (a plan can put
+// one only into its own provider config or attributes, which an agent's
+// plan never may). Run time still checks every use. A secret that does
+// not exist yet is left to run time.
 func (a *App) checkSecretUse(ctx context.Context, who Actor, spec *engine.Spec) error {
-	if who.IsPerson() {
-		return nil
-	}
 	for _, u := range spec.SecretUses() {
-		sec, err := a.Vault.Find(ctx, u.Plugin, u.Ref)
+		if strings.HasPrefix(u.Where, "output.") {
+			return fmt.Errorf("%s: ${secret.%s}: %w: a secret never goes into an output", u.Where, u.Ref, policy.ErrSecretNotAllowed)
+		}
+		if who.IsPerson() {
+			continue
+		}
+		owner, err := a.Vault.Owner(ctx, u.Plugin, u.Ref)
 		if errors.Is(err, store.ErrNotFound) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		if !runtime.MayRead(who, u.Plugin, sec) {
-			scope := u.Plugin
-			if scope == "" {
-				scope = "none"
-			}
-			return fmt.Errorf("%s: ${secret.%s} was stored by a person outside the scope it is used in (%s): %w", u.Where, u.Ref, scope, runtime.ErrSecretNotAllowed)
+		if owner.IsPerson() {
+			return fmt.Errorf("%s: ${secret.%s} is a person's secret: %w: an agent's plan may not use it; a person can store it as the provider's config", u.Where, u.Ref, policy.ErrSecretNotAllowed)
 		}
 	}
 	return nil

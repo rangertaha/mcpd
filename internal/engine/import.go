@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/rangertaha/mcpd/internal/actor"
 	"strings"
 	"time"
 
@@ -31,7 +32,8 @@ func (e *Engine) Import(ctx context.Context, plan, name, id string, given map[st
 	if err != nil {
 		return nil, err
 	}
-	spec, err := e.PrepareAs(ctx, plan, []byte(p.Spec))
+	rs := NewReadSet()
+	spec, err := e.PrepareAsRead(ctx, plan, []byte(p.Spec), rs)
 	if err != nil {
 		return nil, err
 	}
@@ -77,10 +79,12 @@ func (e *Engine) Import(ctx context.Context, plan, name, id string, given map[st
 	ctx, stopKeepAlive := e.keepAlive(ctx, run)
 	defer stopKeepAlive()
 	start := time.Now()
-	r := &runState{e: e, spec: spec, graph: g, plan: plan, run: run, action: ActionImport, vars: vars, par: 1,
+	r := &runState{e: e, spec: spec, graph: g, plan: plan, run: run, action: ActionImport, vars: vars, par: 1, author: authorOf(ctx, p, rs),
 		values: map[string]cty.Value{}, sens: map[string]map[string]bool{}, blocks: map[string]*tfplugin.Block{},
 		provs: map[string]*provEntry{}, results: map[string]*NodeResult{}, used: map[string]any{}}
+	ctx = actor.WithRunAuthor(ctx, r.author)
 	defer r.releaseProviders()
+	defer r.hold()()
 	nr := &NodeResult{Address: addr, Type: n.Type, Action: ActionImport, Status: StatusOK}
 	rep := &Report{Run: run, Plan: plan, Action: ActionImport, Status: StatusOK, Nodes: []NodeResult{}}
 	err = r.importNode(ctx, n, nr, id)
@@ -159,7 +163,8 @@ func (r *runState) importNode(ctx context.Context, n *Node, nr *NodeResult, id s
 	return r.commit(ctx, nr.Address, &store.Resource{
 		Plan: r.plan, Address: nr.Address, Kind: store.NodeResource, Plugin: key, ProviderDecl: r.decl(key), Type: n.Type, SchemaVersion: schema.Version,
 		State: string(state), View: string(jsonOf(after)), Private: rr.Private, DependsOn: r.graph.Deps[nr.Address],
-		Protected: true, // imported objects existed before mcpd: protect them
+		Protected: true,             // imported objects existed before mcpd: protect them
+		Author:    r.author.Label(), // who chose to manage it
 	}, store.Change{Run: r.run, Plan: r.plan, Address: nr.Address, Action: ActionImport, Status: StatusOK, After: jsonOf(after), Output: nr.Diagnostics})
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/rangertaha/mcpd/internal/actor"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -110,7 +111,7 @@ func TestAgentWorkflow(t *testing.T) {
 	// Shorter than the scrubbing floor (so not redacted from the outputs
 	// checked below), hence stored directly, as an agent would, rather
 	// than through secret_set.
-	if err := a.Vault.SetBy(context.Background(), "mcpdtest", "prefix", "> ", "", true); err != nil {
+	if err := a.Vault.Set(actor.With(context.Background(), actor.DefaultAgent), "mcpdtest", "prefix", "> ", ""); err != nil {
 		t.Fatal(err)
 	}
 	c.ok("context_set", map[string]any{"scope": "site", "key": "msg", "value": map[string]any{"text": "hi"}})

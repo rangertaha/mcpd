@@ -124,6 +124,7 @@ func hostFrom(r store.Resource) (Host, error) {
 	default:
 		return Host{}, fmt.Errorf("%s is a %s, not a host (%s, %s or %s)", h.Ref, r.Type, SSHHost, RDPHost, K8sCluster)
 	}
+	h.ssh.Author, h.win.Author, h.k8s.Author = r.Author, r.Author, r.Author
 	return h, nil
 }
 

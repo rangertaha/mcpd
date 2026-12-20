@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/rangertaha/mcpd/internal/actor"
+	"github.com/rangertaha/mcpd/internal/policy"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -32,22 +34,25 @@ func vault(t *testing.T) (*Vault, *store.Store) {
 
 func TestVault(t *testing.T) {
 	v, _ := vault(t)
-	ctx := context.Background()
+	ctx := actor.With(context.Background(), actor.DefaultPerson)
 	if err := v.Set(ctx, "", "token", "global", ""); err != nil {
 		t.Fatal(err)
 	}
 	v.Set(ctx, "gh", "token", "scoped", "for gh")
-	if got, _ := v.Lookup(ctx, "gh", "token"); got != "scoped" {
+	use := func(plugin string) policy.Use {
+		return policy.Use{Requester: actor.DefaultPerson, Author: actor.DefaultPerson, Sink: policy.SinkStoredConfig, SetBy: actor.DefaultPerson, Plugin: plugin}
+	}
+	if got, _ := v.Resolve(ctx, use("gh"), "token"); got != "scoped" {
 		t.Fatalf("scoped lookup %q", got)
 	}
-	if got, _ := v.Lookup(ctx, "other", "token"); got != "global" {
+	if got, _ := v.Resolve(ctx, use("other"), "token"); got != "global" {
 		t.Fatalf("global fallback %q", got)
 	}
-	env, err := v.Env(ctx, store.Plugin{Name: "gh", Env: map[string]string{"A": "secret:token", "B": "plain"}})
+	env, err := v.Env(ctx, store.Plugin{Name: "gh", ConfigBy: "person:default", Env: map[string]string{"A": "secret:token", "B": "plain"}})
 	if err != nil || strings.Join(env, ",") != "A=scoped,B=plain" && strings.Join(env, ",") != "B=plain,A=scoped" {
 		t.Fatalf("env %v %v", env, err)
 	}
-	if _, err := v.Env(ctx, store.Plugin{Name: "gh", Env: map[string]string{"A": "secret:missing"}}); err == nil {
+	if _, err := v.Env(ctx, store.Plugin{Name: "gh", ConfigBy: "person:default", Env: map[string]string{"A": "secret:missing"}}); err == nil {
 		t.Fatal("missing secret accepted")
 	}
 	list, _ := v.List(ctx, "", true)
@@ -67,7 +72,7 @@ func TestVault(t *testing.T) {
 	if err := v.Delete(ctx, "gh", "token"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := v.Lookup(ctx, "gh", "token"); got != "global" {
+	if got, _ := v.Resolve(ctx, use("gh"), "token"); got != "global" {
 		t.Fatalf("after delete %q", got)
 	}
 }

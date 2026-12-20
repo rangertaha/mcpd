@@ -83,7 +83,7 @@ as secret:NAME in env or headers and ${secret.NAME} in plans and provider config
 				return err
 			}
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
-				v, err := a.Vault.Get(ctx, scope, name)
+				v, err := a.Vault.Reveal(ctx, scope, name)
 				if err != nil {
 					return err
 				}

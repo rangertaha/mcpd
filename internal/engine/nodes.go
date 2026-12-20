@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/rangertaha/mcpd/internal/policy"
 	"strings"
 	"time"
 
@@ -128,7 +129,7 @@ func (r *runState) node(ctx context.Context, addr string, byAddr map[string]stor
 		}
 		return fmt.Errorf("%s: %w", addr, err)
 	}
-	cfg, sens, err := r.evalConfig(ctx, n.Config, b, plugin)
+	cfg, sens, err := r.evalConfig(ctx, n.Config, b, policy.Use{Sink: policy.SinkNode, Plugin: plugin})
 	if err != nil {
 		nr.Action = "validate"
 		return err
@@ -487,6 +488,7 @@ func (r *runState) resource(ctx context.Context, nr *NodeResult, prov tfplugin.I
 		Plan: r.plan, Address: nr.Address, Kind: store.NodeResource, Plugin: key, ProviderDecl: r.decl(key), Type: n.Type, SchemaVersion: schema.Version,
 		State: string(state), View: string(jsonOf(after)), Private: res.Private, DependsOn: r.graph.Deps[nr.Address], Tainted: tainted,
 		Protected: protected, Deposed: depRec,
+		Author: r.author.Label(), // this run changed its configuration or target
 	}, c)
 	if err != nil {
 		// The provider made the change but it is not recorded: say what
@@ -848,7 +850,7 @@ func (r *runState) refresh(ctx context.Context, s store.Resource) (err error) {
 func (r *runState) outputs(ctx context.Context) map[string]any {
 	out := map[string]any{}
 	for name, o := range r.spec.Outputs {
-		v, err := Eval(o.Value, r.resolver(ctx, ""))
+		v, err := Eval(o.Value, r.resolver(ctx, policy.Use{Sink: policy.SinkOutput}))
 		if err != nil {
 			r.errorf("output %s: %v", name, err)
 			continue
