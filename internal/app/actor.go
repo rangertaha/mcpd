@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 
 	"github.com/rangertaha/mcpd/internal/actor"
@@ -36,4 +37,11 @@ func (a *App) mayChange(who Actor) error {
 		return ErrReadOnly
 	}
 	return nil
+}
+
+// secretFor resolves a secret for plugin with the rights of whoever ctx
+// says asks (agent rights if nobody): plan configs, provider settings and
+// connection credentials all resolve through it.
+func (a *App) secretFor(ctx context.Context, plugin, ref string) (string, error) {
+	return a.Vault.LookupFor(ctx, actor.From(ctx), plugin, ref)
 }

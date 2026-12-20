@@ -53,7 +53,7 @@ func (a *App) RunPlan(ctx context.Context, who Actor, req RunPlanRequest) (RunPl
 		}
 	}
 	o := engine.Options{Action: req.Action, Variables: req.Inputs, NoRefresh: req.NoRefresh, Parallelism: req.Parallelism,
-		ReadOnly: a.Config.ReadOnly && who.IsAgent()}
+		ReadOnly: a.Config.ReadOnly && !who.IsPerson(), Actor: who}
 	if req.Spec != nil {
 		saved, err := a.SavePlan(ctx, who, SavePlanRequest{Name: req.Name, Spec: req.Spec, Description: req.Description,
 			Mode: SaveUpsert, IfVersion: req.IfVersion, Force: req.Force})

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/zclconf/go-cty/cty"
@@ -340,4 +341,58 @@ func Conform(v cty.Value, ty cty.Type) (cty.Value, error) {
 		return cty.NilVal, fmt.Errorf("want %s: %w", ty.FriendlyName(), err)
 	}
 	return out, nil
+}
+
+// SecretUse is one secret reference in a spec and the provider it is
+// resolved for ("" for none, as in outputs and module inputs).
+type SecretUse struct {
+	Where  string // resource.x, data.y, provider.z, output.o, module.m
+	Plugin string
+	Ref    string // [scope/]name
+}
+
+// SecretUses lists every secret reference in s with the provider scope
+// it resolves in at run time, sorted by Where then Ref.
+func (s *Spec) SecretUses() []SecretUse {
+	var out []SecretUse
+	add := func(where, plugin string, v any) {
+		for _, r := range refsIn(v) {
+			if r.Kind == "secret" {
+				out = append(out, SecretUse{Where: where, Plugin: plugin, Ref: r.Name})
+			}
+		}
+	}
+	pluginOf := func(key string) string {
+		if p, ok := s.Providers[key]; ok && p != nil && p.Plugin != "" {
+			return p.Plugin
+		}
+		return key
+	}
+	for key, p := range s.Providers {
+		if p != nil {
+			add("provider."+key, pluginOf(key), p.Config)
+		}
+	}
+	for kind, nodes := range map[string]map[string]*Node{"resource": s.Resources, "data": s.Data} {
+		for name, n := range nodes {
+			if n != nil {
+				add(kind+"."+name, pluginOf(ProviderKey(n)), n.Config)
+			}
+		}
+	}
+	for name, o := range s.Outputs {
+		add("output."+name, "", o.Value)
+	}
+	for name, m := range s.Modules {
+		if m != nil {
+			add("module."+name, "", m.Inputs)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Where != out[j].Where {
+			return out[i].Where < out[j].Where
+		}
+		return out[i].Ref < out[j].Ref
+	})
+	return out
 }

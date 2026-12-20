@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/rangertaha/mcpd/internal/actor"
 	"github.com/rangertaha/mcpd/internal/secrets"
 	"github.com/rangertaha/mcpd/internal/store"
 )
@@ -104,6 +105,54 @@ func (v *Vault) Lookup(ctx context.Context, plugin, ref string) (string, error) 
 		}
 	}
 	return v.Get(ctx, "", name)
+}
+
+// ErrSecretNotAllowed refuses a secret to a caller that may not read it.
+var ErrSecretNotAllowed = errors.New("not readable by agents")
+
+// MayRead reports whether who may read secret sec on behalf of plugin
+// (the provider whose configuration or connection uses it; "" for none,
+// like plan outputs): people read any secret; anyone else only secrets
+// agents stored, or ones in the asking provider's own scope. A person's
+// secret meant for agent plans belongs in that provider's scope.
+func MayRead(who actor.Actor, plugin string, sec store.Secret) bool {
+	return who.IsPerson() || sec.ByAgent || (plugin != "" && sec.Scope == plugin)
+}
+
+// LookupFor is Lookup for who, refusing what MayRead does not allow.
+func (v *Vault) LookupFor(ctx context.Context, who actor.Actor, plugin, ref string) (string, error) {
+	sec, err := v.Find(ctx, plugin, ref)
+	if err != nil {
+		return "", err
+	}
+	if !MayRead(who, plugin, sec) {
+		return "", fmt.Errorf("secret %s was stored by a person outside provider %q's scope: %w", qualifiedName(sec.Scope, sec.Name), plugin, ErrSecretNotAllowed)
+	}
+	b, err := v.s.Open(sec.Scope, sec.Name, sec.Value)
+	return string(b), err
+}
+
+// Find returns the record Lookup would read for ref on behalf of plugin:
+// the plugin's own scope first, then global; an explicit scope as is.
+func (v *Vault) Find(ctx context.Context, plugin, ref string) (store.Secret, error) {
+	scope, name, err := SplitName(ref)
+	if err != nil {
+		return store.Secret{}, err
+	}
+	if scope == "" && plugin != "" {
+		sec, err := v.st.SecretRecord(ctx, plugin, name)
+		if err == nil || !errors.Is(err, store.ErrNotFound) {
+			return sec, err
+		}
+	}
+	return v.st.SecretRecord(ctx, scope, name)
+}
+
+func qualifiedName(scope, name string) string {
+	if scope == "" {
+		return name
+	}
+	return scope + "/" + name
 }
 
 // Delete removes a secret.

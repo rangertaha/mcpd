@@ -122,7 +122,7 @@ func Open(ctx context.Context, dirs paths.Dirs, o Options) (*App, error) {
 	// Warm providers started with a secret or settings that have since
 	// changed (here or in another process) are not reused.
 	a.Pool.Epoch, a.Pool.Fingerprint = st.SettingsEpoch, a.fingerprint
-	a.Engine = &engine.Engine{Store: st, Providers: a.Pool, Secret: a.Vault.Lookup, Parallelism: cfg.Parallelism, HistoryRuns: cfg.HistoryRuns}
+	a.Engine = &engine.Engine{Store: st, Providers: a.Pool, Secret: a.secretFor, Parallelism: cfg.Parallelism, HistoryRuns: cfg.HistoryRuns}
 	a.Runs = runs.New(a.Engine, runs.Limits{Runs: cfg.MaxConcurrentRuns, Nodes: cfg.MaxParallelNodes})
 	a.Installer = &installer.Installer{Dir: dirs.Plugins(), Cache: dirs.Cache}
 	a.Launcher.VersionPath = a.Installer.VersionPath
@@ -131,7 +131,7 @@ func Open(ctx context.Context, dirs paths.Dirs, o Options) (*App, error) {
 		return nil, fmt.Errorf("connection_idle: %w", err)
 	}
 	a.Connect = connect.New(func(ctx context.Context, name string) (string, error) {
-		return a.Vault.Lookup(ctx, sshprovider.Name, name)
+		return a.secretFor(ctx, sshprovider.Name, name)
 	}, connIdle)
 	a.Connect.Observe = func(op string, d time.Duration, failed bool) {
 		metrics.ConnectOp.WithLabelValues(op).Observe(d.Seconds())
@@ -140,11 +140,11 @@ func Open(ctx context.Context, dirs paths.Dirs, o Options) (*App, error) {
 		}
 	}
 	a.Win = wincon.New(func(ctx context.Context, name string) (string, error) {
-		return a.Vault.Lookup(ctx, rdpprovider.Name, name)
+		return a.secretFor(ctx, rdpprovider.Name, name)
 	}, connIdle)
 	a.Win.Observe = a.Connect.Observe
 	a.K8s = k8scon.New(func(ctx context.Context, name string) (string, error) {
-		return a.Vault.Lookup(ctx, k8sprovider.Name, name)
+		return a.secretFor(ctx, k8sprovider.Name, name)
 	})
 	a.K8s.Observe = a.Connect.Observe
 	res := &resolver{a: a, locks: map[string]*sync.Mutex{}, hashes: map[string]hashed{}}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/zclconf/go-cty/cty"
 
+	"github.com/rangertaha/mcpd/internal/actor"
 	"github.com/rangertaha/mcpd/internal/runtime"
 	"github.com/rangertaha/mcpd/internal/store"
 	"github.com/rangertaha/mcpd/internal/tfplugin"
@@ -42,6 +43,8 @@ type ProviderSource interface {
 type ResolveFunc func(ctx context.Context, plan, plugin string, decl *Provider) (string, error)
 
 // SecretFunc resolves a secret reference on behalf of a plugin.
+// It reads who asks from ctx (actor.From) and refuses what they may not
+// read.
 type SecretFunc func(ctx context.Context, plugin, ref string) (string, error)
 
 // Engine executes plans.
@@ -88,6 +91,9 @@ type Options struct {
 	// ReadOnly runs for a read-only caller, as if ctx were marked with
 	// ReadOnly (for runs started on another context, like queued jobs).
 	ReadOnly bool
+	// Actor is who runs the plan, as if ctx carried it (actor.With):
+	// secrets resolve by its rights. With neither, agent rights apply.
+	Actor actor.Actor
 }
 
 // NodeResult is what happened to one node.
@@ -128,6 +134,9 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 	}
 	if o.ReadOnly {
 		ctx = ReadOnly(ctx)
+	}
+	if o.Actor != (actor.Actor{}) {
+		ctx = actor.With(ctx, o.Actor)
 	}
 	if IsReadOnly(ctx) && o.Action != ActionPlan {
 		return nil, fmt.Errorf("%w: %s changes state; only plan is allowed", ErrReadOnly, o.Action)

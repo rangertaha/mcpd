@@ -18,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/rangertaha/mcpd/internal"
+	"github.com/rangertaha/mcpd/internal/actor"
 	"github.com/rangertaha/mcpd/internal/app"
 	"github.com/rangertaha/mcpd/internal/connect"
 	"github.com/rangertaha/mcpd/internal/engine"
@@ -113,6 +114,7 @@ func tool[In any](s *mcp.Server, name, desc string, k kind, fn func(context.Cont
 		start := time.Now()
 		var out any
 		var err error
+		ctx = actor.With(ctx, app.DefaultAgent) // every tool call is an agent's
 		_, ro := readOnlyServers.Load(s)
 		if ro {
 			ctx = engine.ReadOnly(ctx)

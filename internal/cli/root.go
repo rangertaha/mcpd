@@ -19,6 +19,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/rangertaha/mcpd/internal"
+	"github.com/rangertaha/mcpd/internal/actor"
 	"github.com/rangertaha/mcpd/internal/app"
 	"github.com/rangertaha/mcpd/internal/paths"
 )
@@ -50,7 +51,9 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 //
 //mcpd:stdout
 func runCLIContext(parent context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	// The in-process CLI acts for the person running it; every command
+	// inherits this context.
+	ctx, stop := signal.NotifyContext(actor.With(parent, app.LocalPerson()), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	g := &globals{stdout: stdout, stderr: stderr, stdin: stdin, args: args, ctx: ctx}
 	if wantsProviders(args[1:]) {

@@ -289,7 +289,7 @@ func actionCmd(g *globals, action string) *cli.Command {
 				return err
 			}
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
-				o := engine.Options{Action: action, Variables: vm, NoRefresh: noRefresh, Parallelism: par}
+				o := engine.Options{Action: action, Variables: vm, NoRefresh: noRefresh, Parallelism: par, Actor: app.LocalPerson()}
 				if !yes {
 					// Show what will change and ask first, as for single
 					// resources; apply then does only what was shown.

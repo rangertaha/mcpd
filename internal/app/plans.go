@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/rangertaha/mcpd/internal/engine"
+	"github.com/rangertaha/mcpd/internal/runtime"
 	"github.com/rangertaha/mcpd/internal/store"
 )
 
@@ -68,7 +69,7 @@ type SavePlanResult struct {
 // ValidatePlan checks a plan document as a save would, without saving:
 // modules expanded, sensitive values held only as secrets, a DAG.
 func (a *App) ValidatePlan(ctx context.Context, actor Actor, spec json.RawMessage) (PlanCheck, error) {
-	check, _, err := a.checkPlan(ctx, "", spec, nil)
+	check, _, err := a.checkPlan(ctx, actor, "", spec, nil)
 	return check, err
 }
 
@@ -91,7 +92,7 @@ func (a *App) SavePlan(ctx context.Context, actor Actor, req SavePlanRequest) (S
 	// between, it checks once more; so it does if the plan itself did and
 	// the caller gave no version to hold it to.
 	for try := 1; ; try++ {
-		err := a.savePlanOnce(ctx, req, &res)
+		err := a.savePlanOnce(ctx, actor, req, &res)
 		retry := errors.Is(err, engine.ErrStaleRead) || (errors.Is(err, store.ErrConflict) && req.IfVersion == 0)
 		if err == nil || !retry || try == 2 {
 			return res, err
@@ -103,9 +104,9 @@ func (a *App) SavePlan(ctx context.Context, actor Actor, req SavePlanRequest) (S
 // its write.
 var beforePlanWrite func()
 
-func (a *App) savePlanOnce(ctx context.Context, req SavePlanRequest, res *SavePlanResult) error {
+func (a *App) savePlanOnce(ctx context.Context, who Actor, req SavePlanRequest, res *SavePlanResult) error {
 	rs := engine.NewReadSet()
-	check, spec, err := a.checkPlan(ctx, req.Name, req.Spec, rs)
+	check, spec, err := a.checkPlan(ctx, who, req.Name, req.Spec, rs)
 	if err != nil {
 		return err
 	}
@@ -158,14 +159,17 @@ func (a *App) savePlanOnce(ctx context.Context, req SavePlanRequest, res *SavePl
 	return nil
 }
 
-// checkPlan checks spec as plan name (none: only checked), recording the
-// plans it reads in rs (nil: not recorded).
-func (a *App) checkPlan(ctx context.Context, name string, raw json.RawMessage, rs *engine.ReadSet) (PlanCheck, *engine.Spec, error) {
+// checkPlan checks spec as plan name (none: only checked) for who,
+// recording the plans it reads in rs (nil: not recorded).
+func (a *App) checkPlan(ctx context.Context, who Actor, name string, raw json.RawMessage, rs *engine.ReadSet) (PlanCheck, *engine.Spec, error) {
 	spec, err := a.Engine.PrepareAsRead(ctx, name, raw, rs)
 	if err != nil {
 		return PlanCheck{}, nil, err
 	}
 	if err := a.CheckSpecSecrets(ctx, spec); err != nil {
+		return PlanCheck{}, nil, err
+	}
+	if err := a.checkSecretUse(ctx, who, spec); err != nil {
 		return PlanCheck{}, nil, err
 	}
 	g, err := spec.Graph()
@@ -180,4 +184,31 @@ func (a *App) checkPlan(ctx context.Context, name string, raw json.RawMessage, r
 		levels = [][]string{}
 	}
 	return PlanCheck{Valid: true, Levels: levels, Nodes: len(g.Deps)}, spec, nil
+}
+
+// checkSecretUse refuses, before a plan is saved, secret references who
+// may not read where they are used (runtime.MayRead): the same rule runs
+// apply when they resolve. A secret that does not exist yet is left to
+// run time.
+func (a *App) checkSecretUse(ctx context.Context, who Actor, spec *engine.Spec) error {
+	if who.IsPerson() {
+		return nil
+	}
+	for _, u := range spec.SecretUses() {
+		sec, err := a.Vault.Find(ctx, u.Plugin, u.Ref)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !runtime.MayRead(who, u.Plugin, sec) {
+			scope := u.Plugin
+			if scope == "" {
+				scope = "none"
+			}
+			return fmt.Errorf("%s: ${secret.%s} was stored by a person outside the scope it is used in (%s): %w", u.Where, u.Ref, scope, runtime.ErrSecretNotAllowed)
+		}
+	}
+	return nil
 }

@@ -70,3 +70,10 @@ func (s *Store) DeleteSecret(ctx context.Context, scope, name string) error {
 		return bump(tx, SettingsCounter)
 	})
 }
+
+// SecretRecord returns a secret with its sealed value and who stored it.
+func (s *Store) SecretRecord(ctx context.Context, scope, name string) (Secret, error) {
+	var x Secret
+	err := s.with(ctx).Where("scope = ? AND name = ?", scope, name).Take(&x).Error
+	return x, notFound(err, "secret", qualified(scope, name))
+}
