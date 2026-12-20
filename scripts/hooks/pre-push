@@ -3,7 +3,8 @@
 # pushed code before it leaves this machine. Install with `make hooks`.
 #
 # Refuses:
-#   - a direct push to main or develop (they move only through merged PRs);
+#   - a direct push to main or develop (they move only through merged PRs),
+#     or deleting either;
 #   - a commit with a Co-authored-by trailer, or "generated with";
 #   - a commit whose message contains a word listed in
 #     `git config --get-all hooks.denyword` (local, never committed);
@@ -44,11 +45,12 @@ check_text() {
 
 tips=()
 while read -r local_ref local_sha remote_ref remote_sha; do
-	[[ $local_sha == "$zero" ]] && continue # deleting a branch
 	case $remote_ref in
 	refs/heads/main | refs/heads/develop)
+		[[ $local_sha == "$zero" ]] && fail "deleting ${remote_ref#refs/heads/} is refused"
 		fail "direct push to ${remote_ref#refs/heads/}: it moves only through merged pull requests" ;;
 	esac
+	[[ $local_sha == "$zero" ]] && continue # deleting another branch or tag
 	tag=
 	if [[ $remote_ref == refs/tags/* ]]; then
 		tag=1

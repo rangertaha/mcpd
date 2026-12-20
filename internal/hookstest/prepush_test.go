@@ -157,3 +157,17 @@ func TestPrePushTagMessages(t *testing.T) {
 		t.Fatalf("clean annotated tag: %v\n%s", err, out)
 	}
 }
+
+// Deleting main or develop is refused; deleting another branch is not.
+func TestPrePushDeleteProtected(t *testing.T) {
+	dir, git := repo(t)
+	head := git("rev-parse", "HEAD")
+	for _, ref := range []string{"refs/heads/main", "refs/heads/develop"} {
+		if out, err := pushLine(t, dir, "(delete) "+zero+" "+ref+" "+head); err == nil || !strings.Contains(out, "deleting") {
+			t.Errorf("delete %s: %v\n%s", ref, err, out)
+		}
+	}
+	if out, err := pushLine(t, dir, "(delete) "+zero+" refs/heads/feature/old "+head); err != nil {
+		t.Errorf("delete a feature branch: %v\n%s", err, out)
+	}
+}
