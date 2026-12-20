@@ -80,6 +80,7 @@ func setup(t *testing.T) (*Engine, *store.Store, *source) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	st.ModulesOf = ModulesOf
 	src := &source{}
 	t.Cleanup(func() { src.close(); st.Close() })
 	secrets := map[string]string{"mcpdtest/prefix": "# ", "token": "s3cret"}

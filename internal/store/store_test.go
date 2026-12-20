@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -20,7 +21,33 @@ func open(t *testing.T) *Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	s.ModulesOf = fakeModules
 	return s
+}
+
+// testModules stands in for the engine's spec parser in store tests,
+// which may not import the engine: specs registered here use the listed
+// modules, any other spec uses none.
+var (
+	testModulesMu sync.Mutex
+	testModules   = map[string][]string{}
+)
+
+func usesSpec(mods ...string) string {
+	spec := "uses:" + strings.Join(mods, ",")
+	testModulesMu.Lock()
+	testModules[spec] = mods
+	testModulesMu.Unlock()
+	return spec
+}
+
+func fakeModules(spec string) ([]string, error) {
+	if spec == "unreadable" {
+		return nil, errors.New("plan spec: unreadable")
+	}
+	testModulesMu.Lock()
+	defer testModulesMu.Unlock()
+	return testModules[spec], nil
 }
 
 func TestPlugins(t *testing.T) {
@@ -620,6 +647,7 @@ func TestDatabasePrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.ModulesOf = fakeModules
 	if err := s.CreatePlan(context.Background(), Plan{Name: "p", Spec: "{}"}); err != nil {
 		t.Fatal(err)
 	}

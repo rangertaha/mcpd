@@ -57,7 +57,21 @@ more than once:
   other core packages directly. Calls that remain are listed in
   `internal/lint/boundary_allowlist.txt`. That list is edited by hand and only
   ever shrinks: lower or delete an entry when you move a call into `app`, and
-  never add one.
+  never add one;
+- each data format has one package that parses it: plan specs are read only
+  by `internal/engine`. Other packages, the store included, take what the
+  engine derives (such as `Store.ModulesOf`) and never decode plan-shaped
+  JSON themselves. Parsing is strict and fails closed: a plan file with data
+  after its object, or a key given twice, is refused.
+
+### Database migrations
+
+The store migrates its schema when it opens. Data derived from other rows
+(such as `plan_modules`, the plans each plan uses) is filled in once, and a
+counter marks it done so it never runs twice. This assumes one mcpd version
+writes to a database: an older binary writing plans after an upgrade would
+leave such tables stale, and the mark stops them being refilled.
+Downgrades are not supported.
 
 ## Branches and pull requests
 

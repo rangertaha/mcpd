@@ -39,6 +39,10 @@ func runCLIOut(pass *analysis.Pass) (any, error) {
 			if isStdoutVar(pass.TypesInfo.Uses[x]) {
 				pass.Reportf(x.Pos(), "stdout outside a //mcpd:stdout function: use g.done, g.show, g.table or a //mcpd:stdout renderer")
 			}
+		case *ast.SelectorExpr: // the CLI framework's command writer is stdout
+			if isCommandWriter(pass, x) {
+				pass.Reportf(x.Sel.Pos(), "stdout outside a //mcpd:stdout function: use g.done, g.show, g.table or a //mcpd:stdout renderer")
+			}
 		}
 	})
 	return nil, nil
@@ -75,4 +79,25 @@ func calledFunc(pass *analysis.Pass, call *ast.CallExpr) *types.Func {
 	}
 	f, _ := pass.TypesInfo.Uses[id].(*types.Func)
 	return f
+}
+
+// isCommandWriter reports whether sel is the Writer field of a urfave/cli
+// Command (cmd.Writer, cmd.Root().Writer), which mcpd sets to stdout.
+func isCommandWriter(pass *analysis.Pass, sel *ast.SelectorExpr) bool {
+	if sel.Sel.Name != "Writer" {
+		return false
+	}
+	s, ok := pass.TypesInfo.Selections[sel]
+	if !ok || s.Kind() != types.FieldVal {
+		return false
+	}
+	t := s.Recv()
+	if p, ok := t.(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	n, ok := t.(*types.Named)
+	if !ok || n.Obj().Name() != "Command" || n.Obj().Pkg() == nil {
+		return false
+	}
+	return pkgIs(n.Obj().Pkg().Path(), "/urfave/cli/v3", "/urfave/cli/v2", "/urfave/cli")
 }

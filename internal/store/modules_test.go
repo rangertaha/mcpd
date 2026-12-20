@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -20,13 +21,7 @@ func TestModuleUsers(t *testing.T) {
 		}
 		return u
 	}
-	uses := func(mods ...string) string {
-		parts := make([]string, len(mods))
-		for i, m := range mods {
-			parts[i] = `"` + m + `":{"plan":"` + m + `"}`
-		}
-		return `{"modules":{` + strings.Join(parts, ",") + `}}`
-	}
+	uses := usesSpec
 	for _, p := range []Plan{{Name: "c", Spec: "{}"}, {Name: "d", Spec: "{}"}, {Name: "a", Spec: uses("c")}, {Name: "b", Spec: uses("c", "d")}} {
 		if err := s.CreatePlan(ctx, p); err != nil {
 			t.Fatal(err)
@@ -61,23 +56,45 @@ func TestModuleUsers(t *testing.T) {
 	}
 }
 
-// A database made before plan_modules is filled from its specs on open.
+// BackfillModules fills plan_modules for a database made before it,
+// through ModulesOf; a spec it cannot read records nothing and does not
+// stop the others.
 func TestModuleUsersBackfill(t *testing.T) {
 	ctx := context.Background()
 	s := open(t)
-	if err := s.CreatePlan(ctx, Plan{Name: "c", Spec: "{}"}); err != nil {
-		t.Fatal(err)
+	for _, p := range []Plan{{Name: "c", Spec: "{}"}, {Name: "a", Spec: usesSpec("c")}} {
+		if err := s.CreatePlan(ctx, p); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := s.CreatePlan(ctx, Plan{Name: "a", Spec: `{"modules":{"m":{"plan":"c"}}}`}); err != nil {
-		t.Fatal(err)
-	}
-	// As an older database: no rows, no backfill mark.
+	// As an older database: no rows, no backfill mark, one bad spec.
 	s.db.Exec("DELETE FROM plan_modules")
 	s.db.Exec("DELETE FROM counters WHERE name = ?", modulesBackfill)
-	if err := s.backfillModules(ctx); err != nil {
+	s.db.Exec("INSERT INTO plans (name, spec) VALUES ('bad', 'unreadable')")
+	if err := s.BackfillModules(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.ModuleUsers(ctx, "c"); !slices.Equal(got, []string{"a"}) {
 		t.Fatalf("after backfill: %v", got)
+	}
+}
+
+// Writes fail closed: a spec whose modules cannot be read is refused, and
+// so is any spec when no parser is set, instead of recording no users.
+func TestSpecWritesFailClosed(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	if err := s.CreatePlan(ctx, Plan{Name: "a", Spec: "unreadable"}); err == nil {
+		t.Fatal("unreadable spec saved")
+	}
+	if _, err := s.GetPlan(ctx, "a"); err == nil {
+		t.Fatal("unreadable spec stored")
+	}
+	s.ModulesOf = nil
+	if err := s.CreatePlan(ctx, Plan{Name: "b", Spec: "{}"}); !errors.Is(err, ErrNoParser) {
+		t.Fatalf("no parser: %v", err)
+	}
+	if err := s.BackfillModules(ctx); !errors.Is(err, ErrNoParser) {
+		t.Fatalf("backfill without parser: %v", err)
 	}
 }

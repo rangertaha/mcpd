@@ -98,6 +98,11 @@ func Open(ctx context.Context, dirs paths.Dirs, o Options) (*App, error) {
 		return nil, err
 	}
 	st.Reserved = builtin
+	st.ModulesOf = engine.ModulesOf
+	if err := st.BackfillModules(ctx); err != nil {
+		st.Close()
+		return nil, fmt.Errorf("plan modules: %w", err)
+	}
 	a := &App{Dirs: dirs, Config: cfg, Store: st, Log: log}
 	a.Vault = runtime.NewVault(st, sealer)
 	if err := a.moveOffBuiltinNames(ctx); err != nil {

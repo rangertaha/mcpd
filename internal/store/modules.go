@@ -2,8 +2,8 @@ package store
 
 import (
 	"context"
-	"encoding/json"
-	"sort"
+	"errors"
+	"fmt"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -22,42 +22,41 @@ type PlanModule struct {
 // filled from the specs already stored.
 const modulesBackfill = "plan_modules_v1"
 
-// modulesOf returns the plans spec uses as modules, sorted and without
-// duplicates. A spec that does not parse uses none (it cannot expand).
-func modulesOf(spec string) []string {
-	var s struct {
-		Modules map[string]*struct {
-			Plan string `json:"plan"`
-		} `json:"modules"`
-	}
-	if json.Unmarshal([]byte(spec), &s) != nil {
-		return nil
-	}
-	seen := map[string]bool{}
-	var out []string
-	for _, m := range s.Modules {
-		if m != nil && m.Plan != "" && !seen[m.Plan] {
-			seen[m.Plan] = true
-			out = append(out, m.Plan)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
+// ErrNoParser refuses a spec write when the store was opened without
+// ModulesOf: the plans it uses could not be recorded.
+var ErrNoParser = errors.New("store: no plan spec parser set (Store.ModulesOf)")
 
 // syncModules replaces plan's rows with the modules spec uses (none for
-// a deleted plan, spec ""), inside tx.
-func syncModules(tx *gorm.DB, plan, spec string) error {
+// a deleted plan, spec ""), inside tx. A spec whose modules cannot be
+// read fails the write: it never records "no users".
+func (s *Store) syncModules(tx *gorm.DB, plan, spec string) error {
 	if err := tx.Where("plan = ?", plan).Delete(&PlanModule{}).Error; err != nil {
 		return err
 	}
-	mods := modulesOf(spec)
-	if len(mods) == 0 {
+	if spec == "" {
 		return nil
 	}
-	rows := make([]PlanModule, len(mods))
-	for i, m := range mods {
-		rows[i] = PlanModule{Plan: plan, Module: m}
+	if s.ModulesOf == nil {
+		return ErrNoParser
+	}
+	mods, err := s.ModulesOf(spec)
+	if err != nil {
+		return fmt.Errorf("plan %s: %w", plan, err)
+	}
+	return putModules(tx, plan, mods)
+}
+
+func putModules(tx *gorm.DB, plan string, mods []string) error {
+	seen := map[string]bool{}
+	rows := make([]PlanModule, 0, len(mods))
+	for _, m := range mods {
+		if m != "" && !seen[m] {
+			seen[m] = true
+			rows = append(rows, PlanModule{Plan: plan, Module: m})
+		}
+	}
+	if len(rows) == 0 {
+		return nil
 	}
 	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
 }
@@ -70,9 +69,14 @@ func (s *Store) ModuleUsers(ctx context.Context, name string) ([]string, error) 
 	return out, err
 }
 
-// backfillModules fills plan_modules from the stored specs once, for a
-// database made before the table existed.
-func (s *Store) backfillModules(ctx context.Context) error {
+// BackfillModules fills plan_modules from the stored specs once, for a
+// database made before the table existed, using ModulesOf. A stored spec
+// it cannot read cannot run either (the engine reads it the same way):
+// it records no uses.
+func (s *Store) BackfillModules(ctx context.Context) error {
+	if s.ModulesOf == nil {
+		return ErrNoParser
+	}
 	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
 		var n int64
 		if err := tx.Model(&Counter{}).Where("name = ?", modulesBackfill).Count(&n).Error; err != nil || n > 0 {
@@ -86,7 +90,14 @@ func (s *Store) backfillModules(ctx context.Context) error {
 			return err
 		}
 		for _, p := range plans {
-			if err := syncModules(tx, p.Name, p.Spec); err != nil {
+			mods, err := s.ModulesOf(p.Spec)
+			if err != nil {
+				continue
+			}
+			if err := tx.Where("plan = ?", p.Name).Delete(&PlanModule{}).Error; err != nil {
+				return err
+			}
+			if err := putModules(tx, p.Name, mods); err != nil {
 				return err
 			}
 		}

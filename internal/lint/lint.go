@@ -12,7 +12,7 @@ import (
 )
 
 // Analyzers are the checks mcpdlint runs.
-var Analyzers = []*analysis.Analyzer{CLIOut, ToolWrap, InsecureTLS, Boundary}
+var Analyzers = []*analysis.Analyzer{CLIOut, ToolWrap, InsecureTLS, Boundary, SpecOwner}
 
 // pkgIs reports whether path is, or ends with, one of the suffixes
 // (/internal/cli matches github.com/rangertaha/mcpd/internal/cli).
