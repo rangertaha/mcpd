@@ -82,6 +82,9 @@ type Options struct {
 	// action). An apply refuses to act on a node whose planned action
 	// differs, so nothing runs that the caller did not see.
 	Expect map[string]string
+	// Version, if set, runs the plan only at this version: the run is
+	// refused if the stored plan has moved on, when read or once locked.
+	Version int64
 	// ReadOnly runs for a read-only caller, as if ctx were marked with
 	// ReadOnly (for runs started on another context, like queued jobs).
 	ReadOnly bool
@@ -132,6 +135,9 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 	p, err := e.Store.GetPlan(ctx, name)
 	if err != nil {
 		return nil, err
+	}
+	if o.Version != 0 && p.Version != o.Version {
+		return nil, fmt.Errorf("%w: plan %s is at version %d, not %d", store.ErrPlanChanged, name, p.Version, o.Version)
 	}
 	raw := []byte(p.Spec)
 	if o.Spec != nil {
@@ -192,7 +198,7 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 	case o.Spec == nil:
 		if cur, err := e.Store.GetPlan(ctx, name); err != nil {
 			startErr = err
-		} else if cur.Spec != p.Spec {
+		} else if cur.Spec != p.Spec || (o.Version != 0 && cur.Version != o.Version) {
 			startErr = fmt.Errorf("%w: plan %s changed while the run was starting; run it again", store.ErrPlanChanged, name)
 		}
 	}
