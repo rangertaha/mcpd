@@ -12,6 +12,8 @@ import (
 )
 
 // show prints any value as indented "key: value" text, or JSON with --json.
+//
+//mcpd:stdout
 func (g *globals) show(v any) error {
 	if g.json {
 		return g.printJSON(v)

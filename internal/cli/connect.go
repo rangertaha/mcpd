@@ -132,6 +132,9 @@ func connectorOf(kind string) string {
 	return kind
 }
 
+// session writes to stdout.
+//
+//mcpd:stdout
 func (g *globals) session(ctx context.Context, a *app.App, h app.Host, cmd *cli.Command) error {
 	if c := cmd.String("connector"); c != "" {
 		want := connectors[c]
