@@ -8,7 +8,9 @@ package engine
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"sort"
 	"strings"
@@ -123,14 +125,95 @@ var (
 	pathNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*(/[A-Za-z_][A-Za-z0-9_-]*)*$`)
 )
 
+// ErrTrailing refuses a plan document with anything but whitespace after
+// its one JSON object.
+var ErrTrailing = errors.New("plan spec: data after the plan: give exactly one JSON object")
+
+// ModulesOf returns the plans spec uses as modules, as Parse reads it:
+// the store records them (Store.ModulesOf) without parsing specs itself.
+func ModulesOf(spec string) ([]string, error) {
+	s, err := Parse([]byte(spec))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(s.Modules))
+	for _, m := range s.Modules {
+		if m != nil {
+			out = append(out, m.Plan)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// ErrDuplicateKey refuses a plan document that gives one key twice in an
+// object: decoders disagree on what that means (encoding/json merges
+// objects), so it is never accepted.
+var ErrDuplicateKey = errors.New("plan spec: a key is given twice")
+
+// noDuplicateKeys refuses raw if any object in it repeats a key.
+func noDuplicateKeys(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	type frame struct {
+		obj  bool
+		keys map[string]bool
+		key  bool // the next token in this object is a key
+	}
+	var stack []*frame
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return nil // Decode reports malformed documents
+		}
+		var top *frame
+		if len(stack) > 0 {
+			top = stack[len(stack)-1]
+		}
+		if top != nil && top.obj && top.key {
+			if k, ok := tok.(string); ok {
+				if top.keys[k] {
+					return fmt.Errorf("%w: %q", ErrDuplicateKey, k)
+				}
+				top.keys[k] = true
+				top.key = false
+				continue
+			}
+		}
+		switch tok {
+		case json.Delim('{'):
+			stack = append(stack, &frame{obj: true, keys: map[string]bool{}, key: true})
+			continue
+		case json.Delim('['):
+			stack = append(stack, &frame{})
+			continue
+		case json.Delim('}'), json.Delim(']'):
+			stack = stack[:len(stack)-1]
+		}
+		// A value ended: the next token of an enclosing object is a key.
+		if len(stack) > 0 && stack[len(stack)-1].obj {
+			stack[len(stack)-1].key = true
+		}
+	}
+}
+
 // Parse decodes and validates a plan document.
 func Parse(raw []byte) (*Spec, error) {
+	if err := noDuplicateKeys(raw); err != nil {
+		return nil, err
+	}
 	var s Spec
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	dec.UseNumber()
 	if err := dec.Decode(&s); err != nil {
 		return nil, fmt.Errorf("plan spec: %w", err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, ErrTrailing
 	}
 	if err := s.normalize(); err != nil {
 		return nil, err
