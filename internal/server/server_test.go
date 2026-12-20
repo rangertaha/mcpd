@@ -6,14 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/rangertaha/mcpd/internal/app"
+	"github.com/rangertaha/mcpd/internal/mock"
 	"github.com/rangertaha/mcpd/internal/paths"
 )
 
@@ -24,9 +23,9 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
-	testProvider = filepath.Join(dir, "terraform-provider-mcpdtest")
-	if out, err := exec.Command("go", "build", "-o", testProvider, "../testprovider").CombinedOutput(); err != nil {
-		panic(string(out))
+	if testProvider, err = mock.BuildTFProvider(dir); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 	code := m.Run()
 	os.RemoveAll(dir)

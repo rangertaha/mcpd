@@ -9,11 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/rangertaha/mcpd/internal/installer/regtest"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
@@ -23,6 +21,8 @@ import (
 
 	"github.com/rangertaha/mcpd/internal/engine"
 	"github.com/rangertaha/mcpd/internal/installer"
+	"github.com/rangertaha/mcpd/internal/mock"
+	"github.com/rangertaha/mcpd/internal/mock/registry"
 	"github.com/rangertaha/mcpd/internal/paths"
 	"github.com/rangertaha/mcpd/internal/store"
 )
@@ -30,10 +30,7 @@ import (
 // fakeRegistry serves the test provider as hashicorp/mcpdtest 1.0.0 and 1.1.0.
 func fakeRegistry(t *testing.T) *atomic.Int32 {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "p")
-	if out, err := exec.Command("go", "build", "-o", bin, "../testprovider").CombinedOutput(); err != nil {
-		t.Fatal(string(out))
-	}
+	bin := mock.TFProvider(t)
 	raw, _ := os.ReadFile(bin)
 	zips := map[string][]byte{}
 	for _, v := range []string{"1.0.0", "1.1.0"} {
@@ -51,7 +48,7 @@ func fakeRegistry(t *testing.T) *atomic.Int32 {
 	mux.HandleFunc("/v1/providers/hashicorp/mcpdtest/versions", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintf(w, `{"versions":[{"version":"1.0.0","protocols":["6.0"],"platforms":[%s]},{"version":"1.1.0","protocols":["6.0"],"platforms":[%s]}]}`, plat, plat)
 	})
-	signer := regtest.New(t)
+	signer := registry.New(t)
 	sigs := map[string][2][]byte{}
 	for v, z := range zips {
 		h := sha256.Sum256(z)
@@ -209,10 +206,7 @@ func TestHandInstalledIsNotRegistry(t *testing.T) {
 	fakeRegistry(t)
 	a := open(t)
 	ctx := context.Background()
-	bin := filepath.Join(t.TempDir(), "fork")
-	if out, err := exec.Command("go", "build", "-o", bin, "../testprovider").CombinedOutput(); err != nil {
-		t.Fatal(string(out))
-	}
+	bin := mock.TFProvider(t)
 	if _, err := a.Install(ctx, bin, store.KindTerraform, "mcpdtest"); err != nil {
 		t.Fatal(err)
 	}

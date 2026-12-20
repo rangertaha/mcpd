@@ -2,18 +2,16 @@ package cli
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rangertaha/mcpd/internal/mock"
 )
 
 func buildTestProvider(t *testing.T) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "terraform-provider-mcpdtest")
-	if out, err := exec.Command("go", "build", "-o", bin, "../testprovider").CombinedOutput(); err != nil {
-		t.Fatal(string(out))
-	}
+	bin := mock.TFProvider(t)
 	return bin
 }
 

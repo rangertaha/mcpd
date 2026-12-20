@@ -10,7 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/rangertaha/mcpd/internal/installer/regtest"
+	"github.com/rangertaha/mcpd/internal/mock/registry"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -242,7 +242,7 @@ func TestInstallRegistryAndFallback(t *testing.T) {
 	mux.HandleFunc("/v1/providers/hashicorp/local/versions", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"versions":[{"version":"2.4.0","platforms":[{"os":"linux","arch":"amd64"}]},{"version":"2.5.0","platforms":[{"os":"linux","arch":"amd64"}]},{"version":"2.6.0-beta","platforms":[{"os":"linux","arch":"amd64"}]},{"version":"2.10.0","platforms":[{"os":"darwin","arch":"arm64"}]}]}`)
 	})
-	signer := regtest.New(t)
+	signer := registry.New(t)
 	sums, sig := signer.Sums(t, map[string]string{"p.zip": sum(zipped), "other.zip": strings.Repeat("0", 64)})
 	tamper := false
 	mux.HandleFunc("/v1/providers/hashicorp/local/2.5.0/download/linux/amd64", func(w http.ResponseWriter, r *http.Request) {

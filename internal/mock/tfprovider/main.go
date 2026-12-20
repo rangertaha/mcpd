@@ -1,4 +1,4 @@
-// Command testprovider is a small Terraform provider used by mcpd's tests.
+// Command tfprovider is the mock Terraform provider used by mcpd's tests.
 // It serves protocol 6, or protocol 5 when TESTPROVIDER_PROTOCOL=5.
 //
 // Resource mcpdtest_file writes a file; data source mcpdtest_echo returns

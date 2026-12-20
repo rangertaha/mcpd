@@ -1,6 +1,6 @@
-// Package regtest signs checksum files as a Terraform registry release
+// Package registry signs checksum files as a Terraform registry release
 // does, for tests of registry installs.
-package regtest
+package registry
 
 import (
 	"bytes"

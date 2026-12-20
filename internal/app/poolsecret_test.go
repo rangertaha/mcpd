@@ -2,10 +2,9 @@ package app
 
 import (
 	"context"
-	"os/exec"
-	"path/filepath"
 	"testing"
 
+	"github.com/rangertaha/mcpd/internal/mock"
 	"github.com/rangertaha/mcpd/internal/store"
 )
 
@@ -17,10 +16,7 @@ func TestPoolDropsProviderWithChangedSettings(t *testing.T) {
 	base := t.TempDir()
 	daemon, cli := openAt(t, base), openAt(t, base)
 	ctx := context.Background()
-	bin := filepath.Join(t.TempDir(), "tp")
-	if out, err := exec.Command("go", "build", "-o", bin, "../testprovider").CombinedOutput(); err != nil {
-		t.Fatal(string(out))
-	}
+	bin := mock.TFProvider(t)
 	if _, err := cli.Install(ctx, bin, store.KindTerraform, "mcpdtest"); err != nil {
 		t.Fatal(err)
 	}

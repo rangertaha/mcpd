@@ -2,9 +2,9 @@ package tfplugin
 
 import (
 	"os"
-	"os/exec"
-	"path/filepath"
 	"testing"
+
+	"github.com/rangertaha/mcpd/internal/mock"
 )
 
 var testProvider string
@@ -14,10 +14,9 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
-	testProvider = filepath.Join(dir, "terraform-provider-mcpdtest")
-	out, err := exec.Command("go", "build", "-o", testProvider, "../testprovider").CombinedOutput()
+	testProvider, err = mock.BuildTFProvider(dir)
 	if err != nil {
-		panic(string(out))
+		panic(err)
 	}
 	code := m.Run()
 	os.RemoveAll(dir)
