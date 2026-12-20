@@ -170,3 +170,60 @@ func TestSavePlanConcurrent(t *testing.T) {
 		t.Fatalf("%d saved, version %d", ok, p.Version)
 	}
 }
+
+// A module that changes between a save's checks and its write is checked
+// again: the save never lands against a module it was not checked with.
+func TestSavePlanModuleChangedUnderneath(t *testing.T) {
+	ctx := context.Background()
+	a := open(t)
+	if _, err := a.SavePlan(ctx, DefaultAgent, SavePlanRequest{Name: "c", Mode: SaveCreate,
+		Spec: json.RawMessage(`{"inputs":{"name":{"type":"string"}}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	writes := 0
+	beforePlanWrite = func() {
+		writes++
+		if writes == 1 { // c drops the input b is about to pass it
+			if err := a.Store.UpdatePlan(ctx, store.Plan{Name: "c", Spec: `{}`}); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	defer func() { beforePlanWrite = nil }()
+	_, err := a.SavePlan(ctx, DefaultAgent, SavePlanRequest{Name: "b", Mode: SaveCreate,
+		Spec: json.RawMessage(`{"modules":{"c":{"plan":"c","inputs":{"name":"x"}}}}`)})
+	if err == nil {
+		t.Fatal("b saved against a module it was not checked with")
+	}
+	if _, err := a.Store.GetPlan(ctx, "b"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("b was written: %v", err)
+	}
+}
+
+// A plan that starts using this one between an update's checks and its
+// write is checked too: the update cannot break a user it never saw.
+func TestSavePlanNewUserUnderneath(t *testing.T) {
+	ctx := context.Background()
+	a := open(t)
+	in := `{"inputs":{"name":{"type":"string"}}}`
+	if _, err := a.SavePlan(ctx, DefaultAgent, SavePlanRequest{Name: "c", Mode: SaveCreate, Spec: json.RawMessage(in)}); err != nil {
+		t.Fatal(err)
+	}
+	writes := 0
+	beforePlanWrite = func() {
+		writes++
+		if writes == 1 { // b starts using c's input
+			if err := a.Store.CreatePlan(ctx, store.Plan{Name: "b", Spec: `{"modules":{"c":{"plan":"c","inputs":{"name":"x"}}}}`}); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	defer func() { beforePlanWrite = nil }()
+	_, err := a.SavePlan(ctx, DefaultAgent, SavePlanRequest{Name: "c", Mode: SaveUpdate, Spec: json.RawMessage(`{}`)})
+	if !errors.Is(err, ErrBreaksUsers) || !strings.Contains(err.Error(), "plan b") {
+		t.Fatalf("update breaking a user added in between: %v", err)
+	}
+	if p, _ := a.Store.GetPlan(ctx, "c"); p.Spec != in {
+		t.Fatalf("c was written: %s", p.Spec)
+	}
+}

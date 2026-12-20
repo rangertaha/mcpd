@@ -99,6 +99,10 @@ type Run struct {
 
 // CreatePlan inserts a new plan. It fails if the name is taken.
 func (s *Store) CreatePlan(ctx context.Context, p Plan) error {
+	return s.SavePlanChecked(ctx, p, true, 0, nil)
+}
+
+func (s *Store) createPlan(ctx context.Context, p Plan) error {
 	if p.Status == "" {
 		p.Status = StatusDraft
 	}
@@ -114,6 +118,10 @@ func (s *Store) UpdatePlan(ctx context.Context, p Plan) error {
 // version ifVersion (0: any version), failing with ErrConflict otherwise,
 // so two agents editing one plan cannot silently lose an edit.
 func (s *Store) UpdatePlanIf(ctx context.Context, p Plan, ifVersion int64) error {
+	return s.SavePlanChecked(ctx, p, false, ifVersion, nil)
+}
+
+func (s *Store) updatePlanIf(ctx context.Context, p Plan, ifVersion int64) error {
 	q := s.with(ctx).Model(&Plan{}).Where("name = ?", p.Name)
 	if ifVersion != 0 {
 		q = q.Where("version = ?", ifVersion)
@@ -181,6 +189,9 @@ var ErrPlanManages = errors.New("plan still manages resources")
 func (s *Store) deletePlan(ctx context.Context, name string, force bool) (int, error) {
 	var managed int64
 	err := s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := bump(tx, PlanCounter); err != nil {
+			return err
+		}
 		if err := tx.Model(&Resource{}).Where("plan = ? AND kind = ?", name, NodeResource).Count(&managed).Error; err != nil {
 			return err
 		}
@@ -609,4 +620,31 @@ func (s *Store) SwapSpecLocked(ctx context.Context, name string, run int64, old,
 		return ErrPlanChanged
 	}
 	return nil
+}
+
+// PlanCounter is bumped first in every plan write's transaction, so plan
+// writes run one at a time (a row lock on Postgres, the write lock on
+// SQLite) and a check inside one sees no other write half done.
+const PlanCounter = "plans"
+
+// SavePlanChecked creates the plan (create) or updates it if it is at
+// ifVersion (0: any version), in one transaction after check passes. check
+// reads through the Store it is given, which is that transaction: what it
+// sees cannot change before the write.
+func (s *Store) SavePlanChecked(ctx context.Context, p Plan, create bool, ifVersion int64, check func(*Store) error) error {
+	return s.with(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := bump(tx, PlanCounter); err != nil {
+			return err
+		}
+		ts := &Store{db: tx, Reserved: s.Reserved}
+		if check != nil {
+			if err := check(ts); err != nil {
+				return err
+			}
+		}
+		if create {
+			return ts.createPlan(ctx, p)
+		}
+		return ts.updatePlanIf(ctx, p, ifVersion)
+	})
 }
