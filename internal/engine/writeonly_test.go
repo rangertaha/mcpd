@@ -35,6 +35,7 @@ func TestWriteOnlyNeverStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	st.ModulesOf = ModulesOf
 	src := &source{}
 	t.Cleanup(func() { src.close(); st.Close() })
 	e := &Engine{Store: st, Providers: src, Parallelism: 2, HistoryRuns: 50,

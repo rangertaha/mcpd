@@ -202,7 +202,7 @@ func (s *Store) deletePlan(ctx context.Context, name string, force bool) (int, e
 		if del.Error != nil {
 			return del.Error
 		}
-		if err := syncModules(tx, name, ""); err != nil {
+		if err := s.syncModules(tx, name, ""); err != nil {
 			return err
 		}
 		if del.RowsAffected == 0 {
@@ -234,7 +234,7 @@ func (s *Store) DeletePlaceholder(ctx context.Context, name string) error {
 		if res.Error != nil || res.RowsAffected == 0 {
 			return res.Error
 		}
-		if err := syncModules(tx, name, ""); err != nil {
+		if err := s.syncModules(tx, name, ""); err != nil {
 			return err
 		}
 		for _, m := range []any{&Change{}, &Run{}, &Edge{}, &ProviderLock{}} {
@@ -617,7 +617,7 @@ func (s *Store) SwapSpec(ctx context.Context, name, old, spec string) error {
 		if tx.RowsAffected == 0 {
 			return ErrPlanChanged
 		}
-		return syncModules(db, name, spec)
+		return s.syncModules(db, name, spec)
 	})
 }
 
@@ -637,7 +637,7 @@ func (s *Store) SwapSpecLocked(ctx context.Context, name string, run int64, old,
 		if tx.RowsAffected == 0 {
 			return ErrPlanChanged
 		}
-		return syncModules(db, name, spec)
+		return s.syncModules(db, name, spec)
 	})
 }
 
@@ -658,7 +658,7 @@ func (s *Store) SavePlanChecked(ctx context.Context, p Plan, create bool, ifVers
 		if err := bump(tx, PlanCounter); err != nil {
 			return err
 		}
-		ts := &Store{db: tx, Reserved: s.Reserved}
+		ts := &Store{db: tx, Reserved: s.Reserved, ModulesOf: s.ModulesOf}
 		if check != nil {
 			if err := check(ts); err != nil {
 				return err
@@ -671,6 +671,6 @@ func (s *Store) SavePlanChecked(ctx context.Context, p Plan, create bool, ifVers
 		} else if err := ts.updatePlanIf(ctx, p, ifVersion); err != nil {
 			return err
 		}
-		return syncModules(tx, p.Name, p.Spec)
+		return s.syncModules(tx, p.Name, p.Spec)
 	})
 }

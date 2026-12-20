@@ -74,6 +74,11 @@ func TestPlanWritesBumpCounter(t *testing.T) {
 		},
 		"DeletePlaceholder": func() error { mk("d3", "{}"); return s.DeletePlaceholder(ctx, "d3") },
 		"SwapSpec":          func() error { mk("s1", "{}"); return s.SwapSpec(ctx, "s1", "{}", `{"a":1}`) },
+		"BackfillModules": func() error {
+			mk("b1", "{}")
+			s.db.Exec("DELETE FROM counters WHERE name = ?", modulesBackfill)
+			return s.BackfillModules(ctx)
+		},
 		"SwapSpecLocked": func() error {
 			mk("s2", "{}")
 			if err := s.LockPlan(ctx, "s2", 7); err != nil {

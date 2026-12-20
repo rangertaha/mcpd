@@ -31,6 +31,11 @@ type Store struct {
 	// Reserved reports names no plugin record may take (the built-in
 	// providers): every path that writes a record is refused them.
 	Reserved func(name string) bool
+	// ModulesOf returns the plans a spec uses as modules. The store
+	// never parses plan specs itself (one owner per format: the engine);
+	// whoever opens the store sets this, and a spec is not written
+	// without it.
+	ModulesOf func(spec string) ([]string, error)
 }
 
 // Open opens the database named by dsn and migrates it. A dsn without a
@@ -70,10 +75,6 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 	if err := db.WithContext(ctx).AutoMigrate(&Plugin{}, &Secret{}, &Plan{}, &Resource{}, &Run{}, &Change{}, &Edge{}, &Entry{}, &EntryRevision{}, &ProviderLock{}, &CatalogEntry{}, &Profile{}, &ForwardSet{}, &Counter{}, &PlanModule{}); err != nil {
 		s.Close()
 		return nil, fmt.Errorf("migrate %s: %w", redact(dsn), err)
-	}
-	if err := s.backfillModules(ctx); err != nil {
-		s.Close()
-		return nil, fmt.Errorf("migrate %s: plan modules: %w", redact(dsn), err)
 	}
 	s.optimize()
 	return s, nil
