@@ -46,14 +46,18 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 		fail "direct push to ${remote_ref#refs/heads/}: it moves only through merged pull requests" ;;
 	refs/tags/*) continue ;;
 	esac
-	if [[ $remote_sha == "$zero" ]]; then
+	# A new branch, or a force push over commits this clone does not have:
+	# check everything not already on a remote.
+	if [[ $remote_sha == "$zero" ]] || ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
 		range=("$local_sha" --not --remotes)
 	else
 		range=("$remote_sha..$local_sha")
 	fi
-	while read -r sha; do
-		[[ -n $sha ]] && check_message "$sha"
-	done < <(git rev-list "${range[@]}")
+	# Listed first, so a failure is seen (inside < <(...) it would not be).
+	shas=$(git rev-list "${range[@]}") || fail "cannot list the commits to push"
+	for sha in $shas; do
+		check_message "$sha"
+	done
 	tips+=("$local_sha")
 done
 

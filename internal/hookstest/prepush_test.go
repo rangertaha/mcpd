@@ -55,11 +55,18 @@ func repo(t *testing.T) (string, func(args ...string) string) {
 // push runs the hook as git would for pushing sha to remote ref.
 func push(t *testing.T, dir, ref, sha string, extra ...string) (string, error) {
 	t.Helper()
+	return pushLine(t, dir, "refs/heads/x "+sha+" "+ref+" "+zero, extra...)
+}
+
+// pushLine runs the hook with one line of git's pre-push input:
+// "local_ref local_sha remote_ref remote_sha".
+func pushLine(t *testing.T, dir, line string, extra ...string) (string, error) {
+	t.Helper()
 	hook, _ := filepath.Abs("../../scripts/hooks/pre-push")
 	cmd := exec.Command(hook, "origin", "/dev/null")
 	cmd.Dir = dir
 	cmd.Env = env(append(extra, "GIT_CONFIG_GLOBAL=/dev/null", "TMPDIR="+t.TempDir())...)
-	cmd.Stdin = strings.NewReader("refs/heads/x " + sha + " " + ref + " " + zero + "\n")
+	cmd.Stdin = strings.NewReader(line + "\n")
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -117,5 +124,17 @@ func TestPrePush(t *testing.T) {
 	}
 	if wt := git("worktree", "list"); strings.Count(wt, "\n") != 0 {
 		t.Errorf("worktrees left behind:\n%s", wt)
+	}
+}
+
+// A force push over commits this clone does not have still checks every
+// commit being pushed.
+func TestPrePushForceUnknownRemote(t *testing.T) {
+	dir, git := repo(t)
+	git("commit", "-q", "--allow-empty", "-m", "feat: x\n\nCo-authored-by: Someone <s@example.com>")
+	unknown := "1234567890abcdef1234567890abcdef12345678"
+	out, err := pushLine(t, dir, "refs/heads/x "+git("rev-parse", "HEAD")+" refs/heads/feature/x "+unknown, "FAST=1")
+	if err == nil || !strings.Contains(out, "Co-authored-by") {
+		t.Fatalf("force push over an unknown remote commit: %v\n%s", err, out)
 	}
 }
