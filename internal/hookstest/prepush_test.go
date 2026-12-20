@@ -138,3 +138,22 @@ func TestPrePushForceUnknownRemote(t *testing.T) {
 		t.Fatalf("force push over an unknown remote commit: %v\n%s", err, out)
 	}
 }
+
+// A tag push skips the gate, never the message checks: not for the
+// tagged commit, nor for an annotated tag's own message.
+func TestPrePushTagMessages(t *testing.T) {
+	dir, git := repo(t)
+	clean := git("rev-parse", "HEAD")
+	git("commit", "-q", "--allow-empty", "-m", "feat: x\n\nCo-authored-by: Someone <s@example.com>")
+	if out, err := push(t, dir, "refs/tags/v1.0.0", git("rev-parse", "HEAD")); err == nil || !strings.Contains(out, "Co-authored-by") {
+		t.Fatalf("tag on a commit with a trailer: %v\n%s", err, out)
+	}
+	git("tag", "-a", "v2.0.0", "-m", "release\n\nGenerated with a tool", clean)
+	if out, err := push(t, dir, "refs/tags/v2.0.0", git("rev-parse", "v2.0.0")); err == nil || !strings.Contains(out, "generated with") {
+		t.Fatalf("annotated tag message: %v\n%s", err, out)
+	}
+	git("tag", "-a", "v3.0.0", "-m", "release 3", clean)
+	if out, err := push(t, dir, "refs/tags/v3.0.0", git("rev-parse", "v3.0.0")); err != nil || strings.Contains(out, "CHECK-RAN") {
+		t.Fatalf("clean annotated tag: %v\n%s", err, out)
+	}
+}
