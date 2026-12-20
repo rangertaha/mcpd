@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -73,8 +74,9 @@ func TestSavePlanModes(t *testing.T) {
 	}
 }
 
-// The refusal says how to override in the asker's own terms.
-func TestSavePlanForceHint(t *testing.T) {
+// A refused save is ErrBreaksUsers with the engine's reason; how to
+// override is for each front end to say.
+func TestSavePlanBreaksUsersTyped(t *testing.T) {
 	ctx := context.Background()
 	a := open(t)
 	in := json.RawMessage(`{"inputs":{"name":{"type":"string"}}}`)
@@ -87,16 +89,12 @@ func TestSavePlanForceHint(t *testing.T) {
 		}
 	}
 	breaking := SavePlanRequest{Name: "c", Spec: json.RawMessage(`{}`), Mode: SaveUpdate}
-	_, errAgent := a.SavePlan(ctx, DefaultAgent, breaking)
-	_, errPerson := a.SavePlan(ctx, LocalPerson(), breaking)
-	if errAgent == nil || errPerson == nil {
-		t.Fatalf("breaking update saved: %v / %v", errAgent, errPerson)
+	_, err := a.SavePlan(ctx, DefaultAgent, breaking)
+	if !errors.Is(err, ErrBreaksUsers) || !strings.Contains(err.Error(), "would break plan b") {
+		t.Fatalf("breaking update: %v", err)
 	}
-	if want := "set force"; !contains(errAgent.Error(), want) {
-		t.Errorf("agent hint: %v", errAgent)
-	}
-	if want := "--force"; !contains(errPerson.Error(), want) {
-		t.Errorf("person hint: %v", errPerson)
+	if strings.Contains(err.Error(), "force") {
+		t.Fatalf("the core names a front end's override: %v", err)
 	}
 	breaking.Force = true
 	if _, err := a.SavePlan(ctx, LocalPerson(), breaking); err != nil {
@@ -104,4 +102,71 @@ func TestSavePlanForceHint(t *testing.T) {
 	}
 }
 
-func contains(s, sub string) bool { return strings.Contains(s, sub) }
+// A save that lands between another save's checks and its write is not
+// overwritten unchecked: with no version given, the second save checks
+// again against what it now replaces; with a version given, it fails.
+func TestSavePlanChecksWhatItReplaces(t *testing.T) {
+	ctx := context.Background()
+	a := open(t)
+	if _, err := a.SavePlan(ctx, DefaultAgent, SavePlanRequest{Name: "p", Spec: json.RawMessage(`{}`), Mode: SaveCreate}); err != nil {
+		t.Fatal(err)
+	}
+	writes := 0
+	beforePlanWrite = func() {
+		writes++
+		if writes == 1 { // another save gets in first
+			if err := a.Store.UpdatePlanIf(ctx, store.Plan{Name: "p", Spec: `{"description":"theirs"}`}, 0); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	defer func() { beforePlanWrite = nil }()
+	r, err := a.SavePlan(ctx, DefaultAgent, SavePlanRequest{Name: "p", Spec: json.RawMessage(`{"description":"ours"}`), Mode: SaveUpdate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if writes != 2 {
+		t.Fatalf("checked %d times; the save in between was overwritten unchecked", writes)
+	}
+	p, _ := a.Store.GetPlan(ctx, "p")
+	if p.Spec != `{"description":"ours"}` || p.Version != 3 || r.Version != p.Version {
+		t.Fatalf("plan %+v, result version %d", p, r.Version)
+	}
+	// With a version from the caller, a save in between is a conflict.
+	writes = 0
+	_, err = a.SavePlan(ctx, DefaultAgent, SavePlanRequest{Name: "p", Spec: json.RawMessage(`{}`), Mode: SaveUpdate, IfVersion: 3})
+	if !errors.Is(err, store.ErrConflict) || writes != 1 {
+		t.Fatalf("given version, save in between: %v (%d writes)", err, writes)
+	}
+}
+
+// Concurrent saves each end saved or as a conflict, and every success
+// is one version.
+func TestSavePlanConcurrent(t *testing.T) {
+	ctx := context.Background()
+	a := open(t)
+	if _, err := a.SavePlan(ctx, DefaultAgent, SavePlanRequest{Name: "p", Spec: json.RawMessage(`{}`), Mode: SaveCreate}); err != nil {
+		t.Fatal(err)
+	}
+	const n = 8
+	errs := make(chan error, n)
+	for i := range n {
+		go func() {
+			_, err := a.SavePlan(ctx, DefaultAgent, SavePlanRequest{Name: "p", Mode: SaveUpdate,
+				Spec: json.RawMessage(fmt.Sprintf(`{"description":"%d"}`, i))})
+			errs <- err
+		}()
+	}
+	ok := 0
+	for range n {
+		switch err := <-errs; {
+		case err == nil:
+			ok++
+		case !errors.Is(err, store.ErrConflict):
+			t.Fatal(err)
+		}
+	}
+	if p, _ := a.Store.GetPlan(ctx, "p"); ok == 0 || p.Version != int64(1+ok) {
+		t.Fatalf("%d saved, version %d", ok, p.Version)
+	}
+}

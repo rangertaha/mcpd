@@ -502,3 +502,16 @@ func TestPlanUpdateTakesSpecDescription(t *testing.T) {
 		t.Fatalf("result %v", r)
 	}
 }
+
+// A refused breaking update tells the agent its override.
+func TestBreakingUpdateAgentHint(t *testing.T) {
+	c, _ := start(t)
+	in := map[string]any{"inputs": map[string]any{"name": map[string]any{"type": "string"}}}
+	c.ok("plan_create", map[string]any{"name": "c", "spec": in})
+	c.ok("plan_create", map[string]any{"name": "b", "spec": map[string]any{"modules": map[string]any{
+		"c": map[string]any{"plan": "c", "inputs": map[string]any{"name": "x"}}}}})
+	out, isErr := c.call("plan_update", map[string]any{"name": "c", "spec": map[string]any{}})
+	if !isErr || !strings.Contains(out, "would break plan b") || !strings.Contains(out, "set force") {
+		t.Fatalf("%v %s", isErr, out)
+	}
+}
