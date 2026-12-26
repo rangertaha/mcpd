@@ -12,8 +12,6 @@ import (
 	"strings"
 
 	version "github.com/hashicorp/go-version"
-
-	"github.com/rangertaha/mcpd/internal/store"
 )
 
 type regVersions struct {
@@ -45,10 +43,7 @@ type regDownload struct {
 // override it.
 var RegistryBase = func(host string) string { return "https://" + host + "/v1/providers" }
 
-func (in *Installer) installRegistry(ctx context.Context, src Source, kind, name string) (*Result, error) {
-	if kind != store.KindTerraform {
-		return nil, fmt.Errorf("%s: the registry only serves Terraform providers", src)
-	}
+func (in *Installer) installRegistry(ctx context.Context, src Source, name string) (*Result, error) {
 	base := fmt.Sprintf("%s/%s/%s", RegistryBase(src.Host), src.Owner, src.Repo)
 	goos, goarch := in.platform()
 	version, err := in.ResolveVersion(ctx, src)
@@ -81,7 +76,7 @@ func (in *Installer) installRegistry(ctx context.Context, src Source, kind, name
 	if err != nil {
 		return nil, err
 	}
-	return &Result{Kind: kind, Name: name, Version: "v" + version, Path: bin, Source: Source{Kind: FromRegistry, Host: src.Host, Owner: src.Owner, Repo: src.Repo}.String(), SHA256: binSum}, nil
+	return &Result{Name: name, Version: "v" + version, Path: bin, Source: Source{Kind: FromRegistry, Host: src.Host, Owner: src.Owner, Repo: src.Repo}.String(), SHA256: binSum}, nil
 }
 
 // ResolveVersion picks the newest registry release of src that matches

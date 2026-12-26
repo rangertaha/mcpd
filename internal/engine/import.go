@@ -31,7 +31,7 @@ func (e *Engine) Import(ctx context.Context, plan, name, id string, given map[st
 	if err != nil {
 		return nil, err
 	}
-	spec, err := e.Prepare(ctx, []byte(p.Spec))
+	spec, err := e.PrepareAs(ctx, plan, []byte(p.Spec))
 	if err != nil {
 		return nil, err
 	}

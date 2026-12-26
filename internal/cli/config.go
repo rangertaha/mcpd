@@ -62,7 +62,7 @@ func configCmd(g *globals) *cli.Command {
 				}
 				return g.printJSON(out)
 			}
-			fmt.Fprintln(g.stdout, s.Value(cfg))
+			g.human("%s\n", s.Value(cfg))
 			return nil
 		}),
 	}
@@ -78,8 +78,7 @@ func configCmd(g *globals) *cli.Command {
 			if err := config.Set(g.dirs.ConfigFile(), args[0], args[1]); err != nil {
 				return err
 			}
-			fmt.Fprintf(g.stdout, "%s = %s (restart the daemon to apply)\n", args[0], args[1])
-			return nil
+			return g.done(map[string]any{"key": args[0], "value": args[1]}, "%s = %s (restart the daemon to apply)", args[0], args[1])
 		}),
 	}
 	unset := &cli.Command{
@@ -95,8 +94,7 @@ func configCmd(g *globals) *cli.Command {
 			if def == "" {
 				def = "none"
 			}
-			fmt.Fprintf(g.stdout, "%s back to default (%s)\n", args[0], def)
-			return nil
+			return g.done(map[string]any{"key": args[0], "default": s.Default}, "%s back to default (%s)", args[0], def)
 		}),
 	}
 	cmd.Commands = append(cmd.Commands, list, get, set, unset)

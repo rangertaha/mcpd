@@ -36,6 +36,8 @@ type globals struct {
 }
 
 // Execute runs the command line and returns the exit code.
+//
+//mcpd:stdout
 func Execute() int {
 	return runCLI(os.Args, os.Stdin, os.Stdout, os.Stderr)
 }
@@ -45,6 +47,8 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 // runCLIContext runs the CLI; ending parent acts as Ctrl-C (for tests).
+//
+//mcpd:stdout
 func runCLIContext(parent context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -81,14 +85,17 @@ func (g *globals) execute(ctx context.Context) int {
 // rerun runs the same command line again, after the provider tree changed.
 func (g *globals) rerun(ctx context.Context) int { return g.execute(ctx) }
 
+// newRoot writes to stdout.
+//
+//mcpd:stdout
 func newRoot(g *globals, ctx context.Context) *cli.Command {
 	root := &cli.Command{
 		Name:  "mcpd",
-		Usage: "Model Context Protocol orchestration layer for AI agents and their human operators",
+		Usage: "Terraform provider orchestration for AI agents and their human operators",
 		Description: `A Terraform-compatible control plane for AI agents: run any Terraform provider
-and MCP server through one MCP server and one consistent CLI, with state,
-locks, drift detection, lifecycle protection and encrypted secrets, plus
-shells and port forwarding to connections and compute resources.
+through one MCP server and one consistent CLI, with state, locks, drift
+detection, lifecycle protection and encrypted secrets, plus shells and port
+forwarding to connections and compute resources.
 
 Agents connect over MCP (mcpd serve, or mcpd mcp on stdio) and apply a whole
 plan in one request. People use the same operations from this CLI.`,
@@ -236,6 +243,9 @@ func (g *globals) with(ctx context.Context, fn func(context.Context, *app.App) e
 	return fn(ctx, a)
 }
 
+// printJSON writes to stdout.
+//
+//mcpd:stdout
 func (g *globals) printJSON(v any) error {
 	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Slice && rv.IsNil() {
 		v = []any{} // an empty list, not null
@@ -246,6 +256,8 @@ func (g *globals) printJSON(v any) error {
 }
 
 // table prints rows, or JSON of v with --json.
+//
+//mcpd:stdout
 func (g *globals) table(v any, header []string, rows [][]string) error {
 	if g.json {
 		return g.printJSON(v)
@@ -282,7 +294,7 @@ func versionCmd(g *globals) *cli.Command {
 			if g.json {
 				return g.printJSON(map[string]string{"version": internal.VERSION, "commit": internal.COMMIT, "compiled": internal.COMPILED})
 			}
-			fmt.Fprintf(g.stdout, "mcpd %s (commit %s, built %s)\n", internal.VERSION, internal.COMMIT, internal.COMPILED)
+			g.human("mcpd %s (commit %s, built %s)\n", internal.VERSION, internal.COMMIT, internal.COMPILED)
 			return nil
 		}),
 	}
@@ -303,6 +315,8 @@ func kv(pairs []string) (map[string]string, error) {
 
 // msgs is where messages and prompts for a person go: stdout, or stderr
 // with --json, so stdout holds only the JSON.
+//
+//mcpd:stdout
 func (g *globals) msgs() io.Writer {
 	if g.json {
 		return g.stderr

@@ -14,4 +14,7 @@ func TestRedactURLPathTokens(t *testing.T) {
 	if got := RedactURL("https://mcp.example.com/servers/github-enterprise/mcp"); got != "https://mcp.example.com/servers/github-enterprise/mcp" {
 		t.Fatalf("plain path changed: %s", got)
 	}
+	if got := RedactURL("https://u:p@h/x?a=1"); got != "https://redacted@h/x?a=redacted" {
+		t.Fatalf("user info or query kept: %s", got)
+	}
 }

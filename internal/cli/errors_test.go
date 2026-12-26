@@ -30,7 +30,7 @@ func TestMissingThingsReported(t *testing.T) {
 		{[]string{"run", "show", "999"}, `run "999": not found`},
 		{[]string{"state", "show", "nope"}, `plan "nope": not found`},
 		{[]string{"state", "history", "nope"}, `plan "nope": not found`},
-		{[]string{"plugin", "remove", "mcp"}, "built-in provider"},
+		{[]string{"plugin", "remove", "ssh"}, "built-in provider"},
 		{[]string{"context", "set", "_", "", "x"}, "context key is empty"},
 		{[]string{"context", "set", "_", "two words", "x"}, "no spaces"},
 		{[]string{"secret", "set", "pin", "--value", "123"}, "can't be scrubbed"},
@@ -171,7 +171,7 @@ func TestHelpAndJSONShapes(t *testing.T) {
 	if v := jsonOf("config", "get", "listen").(map[string]any); v["value"] != "127.0.0.1:18111" {
 		t.Errorf("config get: %v", v)
 	}
-	for _, c := range [][]string{{"context", "list"}, {"plugin", "list", "--kind", "mcp"}, {"secret", "list"}, {"forward", "list"}, {"run", "list"}, {"plan", "list"}} {
+	for _, c := range [][]string{{"context", "list"}, {"plugin", "list"}, {"secret", "list"}, {"forward", "list"}, {"run", "list"}, {"plan", "list"}} {
 		if v, ok := jsonOf(c...).([]any); !ok || len(v) != 0 {
 			t.Errorf("mcpd --json %s: %v, want []", strings.Join(c, " "), v)
 		}
@@ -197,5 +197,103 @@ func TestHelpAndJSONShapes(t *testing.T) {
 	listed := jsonOf("context", "list").([]any)[0].(map[string]any)
 	if keys(got) != keys(listed) || got["description"] != "d" || listed["locked"] != false {
 		t.Errorf("context get %v vs list %v", got, listed)
+	}
+}
+
+// plan create and update refuse module cycles and updates that would
+// break plans using this one, unless --force.
+func TestPlanModuleChecks(t *testing.T) {
+	base := t.TempDir()
+	for k, v := range map[string]string{"MCPD_CONFIG_DIR": base + "/c", "MCPD_STATE_DIR": base + "/s", "MCPD_CACHE_DIR": base + "/k",
+		"MCPD_RUNTIME_DIR": base + "/r", "MCPD_SECRET_KEY": "", "CREDENTIALS_DIRECTORY": ""} {
+		t.Setenv(k, v)
+	}
+	mcpd := func(stdin string, args ...string) (int, string) {
+		var out, errb bytes.Buffer
+		code := runCLIContext(context.Background(), append([]string{"mcpd"}, args...), strings.NewReader(stdin), &out, &errb)
+		return code, out.String() + errb.String()
+	}
+	if code, out := mcpd(`{"modules":{"me":{"plan":"self"}}}`, "plan", "create", "self", "-f", "-"); code == 0 || !strings.Contains(out, "uses itself (self > self)") {
+		t.Errorf("self-use: %d %s", code, out)
+	}
+	if code, out := mcpd(`{"inputs":{"name":{"type":"string"}}}`, "plan", "create", "base", "-f", "-"); code != 0 {
+		t.Fatal(out)
+	}
+	if code, out := mcpd(`{"modules":{"b":{"plan":"base","inputs":{"name":"x"}}}}`, "plan", "create", "top", "-f", "-"); code != 0 {
+		t.Fatal(out)
+	}
+	if code, out := mcpd(`{}`, "plan", "update", "base", "-f", "-"); code == 0 || !strings.Contains(out, "would break plan top") || !strings.Contains(out, "--force") {
+		t.Errorf("breaking update: %d %s", code, out)
+	}
+	if code, out := mcpd(`{}`, "plan", "update", "base", "-f", "-", "--force"); code != 0 {
+		t.Errorf("forced update: %s", out)
+	}
+}
+
+// Commands that change something print their result as JSON with --json.
+func TestWriteResultsJSON(t *testing.T) {
+	base := t.TempDir()
+	for k, v := range map[string]string{"MCPD_CONFIG_DIR": base + "/c", "MCPD_STATE_DIR": base + "/s", "MCPD_CACHE_DIR": base + "/k",
+		"MCPD_RUNTIME_DIR": base + "/r", "MCPD_SECRET_KEY": "", "CREDENTIALS_DIRECTORY": ""} {
+		t.Setenv(k, v)
+	}
+	for _, c := range []struct {
+		stdin string
+		args  []string
+		key   string
+	}{
+		{"", []string{"secret", "set", "tok", "--value", "s3cret-value"}, "stored"},
+		{"", []string{"secret", "get", "tok"}, "value"},
+		{"", []string{"secret", "delete", "tok", "--yes"}, "deleted"},
+		{"", []string{"context", "set", "_", "k", "v"}, "version"},
+		{"", []string{"context", "lock", "_", "k"}, "locked"},
+		{"", []string{"context", "delete", "_", "k", "--yes"}, "deleted"},
+		{"", []string{"config", "set", "listen", "127.0.0.1:18222"}, "value"},
+		{"", []string{"config", "unset", "listen"}, "default"},
+		{"{}", []string{"plan", "create", "p", "-f", "-"}, "created"},
+		{"", []string{"plan", "unlock", "p"}, "released_run"},
+		{"", []string{"plan", "delete", "p", "--yes"}, "deleted"},
+	} {
+		var out, errb bytes.Buffer
+		code := runCLIContext(context.Background(), append([]string{"mcpd", "--json"}, c.args...), strings.NewReader(c.stdin), &out, &errb)
+		var v map[string]any
+		if code != 0 || json.Unmarshal(out.Bytes(), &v) != nil {
+			t.Errorf("mcpd --json %s: %d %q %s", strings.Join(c.args, " "), code, out.String(), errb.String())
+			continue
+		}
+		if _, ok := v[c.key]; !ok {
+			t.Errorf("mcpd --json %s: no %q in %v", strings.Join(c.args, " "), c.key, v)
+		}
+	}
+}
+
+// plan validate checks a document as saving it would: a module naming a
+// plan that does not exist, or a module cycle, is an error here too.
+func TestPlanValidateLikeSave(t *testing.T) {
+	base := t.TempDir()
+	for k, v := range map[string]string{"MCPD_CONFIG_DIR": base + "/c", "MCPD_STATE_DIR": base + "/s", "MCPD_CACHE_DIR": base + "/k",
+		"MCPD_RUNTIME_DIR": base + "/r", "MCPD_SECRET_KEY": "", "CREDENTIALS_DIRECTORY": ""} {
+		t.Setenv(k, v)
+	}
+	run := func(stdin string, args ...string) (int, string) {
+		var out, errb bytes.Buffer
+		code := runCLIContext(context.Background(), append([]string{"mcpd"}, args...), strings.NewReader(stdin), &out, &errb)
+		return code, out.String() + errb.String()
+	}
+	missing := `{"modules":{"m":{"plan":"nope"}}}`
+	if code, out := run(missing, "plan", "validate", "-f", "-"); code == 0 {
+		t.Fatalf("validate passed a module of a missing plan: %s", out)
+	}
+	if code, _ := run(missing, "plan", "create", "p", "-f", "-"); code == 0 {
+		t.Fatal("create saved a module of a missing plan")
+	}
+	if code, out := run(`{"resources":{}}`, "plan", "validate", "-f", "-"); code != 0 {
+		t.Fatalf("valid document: %d %s", code, out)
+	}
+	// A refused breaking update names the CLI's override.
+	run(`{"inputs":{"name":{"type":"string"}}}`, "plan", "create", "c", "-f", "-")
+	run(`{"modules":{"c":{"plan":"c","inputs":{"name":"x"}}}}`, "plan", "create", "b", "-f", "-")
+	if code, out := run(`{}`, "plan", "update", "c", "-f", "-"); code == 0 || !strings.Contains(out, "would break plan b") || !strings.Contains(out, "--force") {
+		t.Fatalf("breaking update: %d %s", code, out)
 	}
 }

@@ -1,6 +1,6 @@
 // Package app wires mcpd together: state database, secret vault, plugin
-// installer, warm provider pool, MCP sessions, plan engine and run
-// manager. The daemon, the CLI and stdio MCP sessions all build one.
+// installer, warm provider pool, plan engine and run manager. The daemon,
+// the CLI and stdio MCP sessions all build one.
 package app
 
 import (
@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	neturl "net/url"
 	"os"
 	"sort"
 	"strings"
@@ -25,7 +24,6 @@ import (
 	"github.com/rangertaha/mcpd/internal/installer"
 	"github.com/rangertaha/mcpd/internal/k8scon"
 	"github.com/rangertaha/mcpd/internal/k8sprovider"
-	"github.com/rangertaha/mcpd/internal/mcpprovider"
 	"github.com/rangertaha/mcpd/internal/metrics"
 	"github.com/rangertaha/mcpd/internal/paths"
 	"github.com/rangertaha/mcpd/internal/rdpprovider"
@@ -45,7 +43,6 @@ type App struct {
 	Config    config.Config
 	Store     *store.Store
 	Vault     *runtime.Vault
-	Sessions  *runtime.Sessions
 	Launcher  *runtime.Launcher
 	Pool      *runtime.Pool
 	Engine    *engine.Engine
@@ -98,23 +95,23 @@ func Open(ctx context.Context, dirs paths.Dirs, o Options) (*App, error) {
 		return nil, err
 	}
 	st.Reserved = builtin
+	st.ModulesOf, st.MigrateSpec = engine.ModulesOf, engine.MigrateSpec
+	mig, err := st.MigrateSpecs(ctx)
+	if err != nil {
+		st.Close()
+		return nil, fmt.Errorf("migrating stored plans: %w", err)
+	}
+	if len(mig.Rewritten) > 0 {
+		log.Warn("rewrote stored plans to the form the current parser reads; each still means what it did (mcpd state history PLAN shows the original)", "count", len(mig.Rewritten), "plans", strings.Join(mig.Rewritten, ", "))
+	}
+	if len(mig.Unreadable) > 0 {
+		log.Warn("stored plans can't be read; plan updates and deletes are refused until they are fixed or deleted (mcpd plan check)", "plans", strings.Join(mig.Unreadable, ", "))
+	}
 	a := &App{Dirs: dirs, Config: cfg, Store: st, Log: log}
 	a.Vault = runtime.NewVault(st, sealer)
 	if err := a.moveOffBuiltinNames(ctx); err != nil {
 		st.Close()
 		return nil, err
-	}
-	a.Sessions = runtime.NewSessions(a.Vault, st.GetPlugin)
-	// A rotated or revoked secret must not stay in use, wherever it was
-	// changed (this process, the CLI, another daemon): sessions compare
-	// the store's settings counter before each call.
-	a.Sessions.Epoch = st.SettingsEpoch
-	a.Sessions.StartReaper(o.Idle)
-	a.Sessions.Observe = func(server string, d time.Duration, failed bool) {
-		metrics.MCPCall.WithLabelValues(server).Observe(d.Seconds())
-		if failed {
-			metrics.MCPErrors.WithLabelValues(server).Inc()
-		}
 	}
 	a.Launcher = runtime.NewLauncher(a.Vault, st.GetPlugin)
 	a.Launcher.Logger = hclog.New(&hclog.LoggerOptions{Name: "provider", Level: hclog.Warn, Output: providerLog(o.Stderr)})
@@ -149,7 +146,6 @@ func Open(ctx context.Context, dirs paths.Dirs, o Options) (*App, error) {
 	a.K8s.Observe = a.Connect.Observe
 	res := &resolver{a: a, locks: map[string]*sync.Mutex{}, hashes: map[string]hashed{}}
 	a.Engine.Resolve = res.Resolve
-	a.Engine.DataGuard = a.dataGuard
 	if tok, err := a.Vault.Get(ctx, "", cfg.GitHubTokenSecret); err == nil {
 		a.Installer.GitHubToken = tok
 	} else if v := os.Getenv("GITHUB_TOKEN"); v != "" {
@@ -176,7 +172,7 @@ func builtin(name string) bool {
 }
 
 // builtinNames are the providers mcpd runs in process.
-var builtinNames = []string{mcpprovider.Name, sshprovider.Name, rdpprovider.Name, k8sprovider.Name}
+var builtinNames = []string{sshprovider.Name, rdpprovider.Name, k8sprovider.Name}
 
 // Builtins returns the names of the built-in Terraform providers, sorted.
 func Builtins() []string {
@@ -189,10 +185,8 @@ func Builtins() []string {
 // installed plugin, wrapped to record metrics.
 func (a *App) start(ctx context.Context, plugin string) (tfplugin.Interface, store.Plugin, error) {
 	if builtin(plugin) {
-		var p tfplugin.Interface = mcpprovider.New(a.Sessions)
+		var p tfplugin.Interface = sshprovider.New(a.Connect)
 		switch plugin {
-		case sshprovider.Name:
-			p = sshprovider.New(a.Connect)
 		case rdpprovider.Name:
 			p = rdpprovider.New(a.Win)
 		case k8sprovider.Name:
@@ -224,11 +218,6 @@ func (a *App) fingerprint(ctx context.Context, plugin string) (string, error) {
 
 // Schema returns a plugin's provider schema, starting it if needed.
 func (a *App) Schema(ctx context.Context, plugin string) (*tfplugin.ProviderSchema, error) {
-	if plugin == mcpprovider.Name {
-		if _, err := a.Store.GetPlugin(ctx, plugin); errors.Is(err, store.ErrNotFound) {
-			return mcpprovider.Schema(), nil
-		}
-	}
 	p, _, err := a.start(ctx, plugin)
 	if err != nil {
 		return nil, err
@@ -239,8 +228,8 @@ func (a *App) Schema(ctx context.Context, plugin string) (*tfplugin.ProviderSche
 
 // Install installs a plugin from source and records it. An existing
 // plugin keeps its settings (env, args, config) across upgrades.
-func (a *App) Install(ctx context.Context, source, kind, name string) (store.Plugin, error) {
-	p, _, err := a.InstallCleared(ctx, source, kind, name)
+func (a *App) Install(ctx context.Context, source, name string) (store.Plugin, error) {
+	p, _, err := a.InstallCleared(ctx, source, name)
 	return p, err
 }
 
@@ -252,13 +241,13 @@ type Cleared struct {
 }
 
 // InstallCleared is Install, also reporting what it cleared.
-func (a *App) InstallCleared(ctx context.Context, source, kind, name string) (store.Plugin, Cleared, error) {
+func (a *App) InstallCleared(ctx context.Context, source, name string) (store.Plugin, Cleared, error) {
 	var cleared Cleared
-	p, err := a.install(ctx, source, kind, name, &cleared)
+	p, err := a.install(ctx, source, name, &cleared)
 	return p, cleared, err
 }
 
-func (a *App) install(ctx context.Context, source, kind, name string, cleared *Cleared) (store.Plugin, error) {
+func (a *App) install(ctx context.Context, source, name string, cleared *Cleared) (store.Plugin, error) {
 	src, err := installer.ParseSource(source)
 	if err != nil {
 		return store.Plugin{}, err
@@ -266,8 +255,8 @@ func (a *App) install(ctx context.Context, source, kind, name string, cleared *C
 	if name == "" {
 		name = src.GuessName()
 	}
-	// Any kind: built-ins have no plugin record, so a plugin of their name
-	// would shadow them and take over their profiles.
+	// Built-ins have no plugin record, so a plugin of their name would
+	// shadow them and take over their profiles.
 	if builtinSchema(name) != nil {
 		return store.Plugin{}, fmt.Errorf("plugin name %q is a built-in provider; choose another with --name", name)
 	}
@@ -276,7 +265,7 @@ func (a *App) install(ctx context.Context, source, kind, name string, cleared *C
 		return store.Plugin{}, err
 	}
 	defer unlock()
-	res, err := a.Installer.Install(ctx, src, kind, name)
+	res, err := a.Installer.Install(ctx, src, name)
 	if err != nil {
 		return store.Plugin{}, err
 	}
@@ -308,7 +297,7 @@ func (a *App) install(ctx context.Context, source, kind, name string, cleared *C
 			cleared.Profiles = append(cleared.Profiles, pr.Name)
 		}
 	}
-	p.Kind, p.Source, p.Version, p.Path, p.URL = res.Kind, res.Source, res.Version, res.Path, ""
+	p.Kind, p.Source, p.Version, p.Path, p.URL = store.KindTerraform, res.Source, res.Version, res.Path, ""
 	if err := a.Store.PutPlugin(ctx, p); err != nil {
 		return p, err
 	}
@@ -320,58 +309,11 @@ func (a *App) install(ctx context.Context, source, kind, name string, cleared *C
 		a.Log.Warn("keeping old versions", "plugin", res.Name, "err", err)
 	}
 	a.Reset(p.Name)
-	if p.Kind == store.KindTerraform {
-		// Cache the catalog now, so commands and help never wait for it.
-		if _, err := a.Catalog(ctx, p.Name); err != nil {
-			a.Log.Warn("reading provider schema", "plugin", p.Name, "err", err)
-		}
+	// Cache the catalog now, so commands and help never wait for it.
+	if _, err := a.Catalog(ctx, p.Name); err != nil {
+		a.Log.Warn("reading provider schema", "plugin", p.Name, "err", err)
 	}
 	return a.Store.GetPlugin(ctx, p.Name)
-}
-
-// AddRemote registers a remote MCP server by URL.
-func (a *App) AddRemote(ctx context.Context, name, url, transport string, headers map[string]string) (store.Plugin, error) {
-	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
-		return store.Plugin{}, fmt.Errorf("url %q: want http:// or https://", url)
-	}
-	if builtinSchema(name) != nil {
-		return store.Plugin{}, fmt.Errorf("plugin name %q is a built-in provider; choose another name", name)
-	}
-	if transport != "" && transport != "http" && transport != "sse" {
-		return store.Plugin{}, fmt.Errorf("transport %q: want http or sse", transport)
-	}
-	if u, err := neturl.Parse(url); err != nil {
-		return store.Plugin{}, fmt.Errorf("url %q: %w", RedactURL(url), err)
-	} else if u.User != nil {
-		return store.Plugin{}, fmt.Errorf("url %s carries credentials; keep them in the secrets store and send them as a header (secret:NAME)", RedactURL(url))
-	}
-	p, err := a.Store.GetPlugin(ctx, name)
-	if err != nil {
-		p = store.Plugin{Name: name, Enabled: true}
-	}
-	// Headers carry credentials for one host. Kept only when the plugin
-	// was already remote on the same host: a local server's environment
-	// never becomes headers, and moving to another host drops them,
-	// unless new headers are given.
-	if headers == nil && !SameOrigin(p.URL, url) {
-		headers = map[string]string{}
-	}
-	p.Kind, p.URL, p.Transport, p.Path, p.Source = store.KindMCP, url, transport, "", url
-	if headers != nil {
-		p.Env = headers
-	}
-	if err := a.Store.PutPlugin(ctx, p); err != nil {
-		return p, err
-	}
-	a.Reset(name)
-	return a.Store.GetPlugin(ctx, name)
-}
-
-// SameOrigin reports whether two URLs have the same scheme and host.
-func SameOrigin(a, b string) bool {
-	ua, errA := neturl.Parse(a)
-	ub, errB := neturl.Parse(b)
-	return a != "" && errA == nil && errB == nil && strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
 }
 
 // Remove uninstalls a plugin: its record, binaries and scoped secrets.
@@ -401,17 +343,15 @@ func (a *App) Remove(ctx context.Context, name string) error {
 	return nil
 }
 
-// Reset drops warm sessions and providers of a plugin after a change.
+// Reset drops warm providers of a plugin after a change.
 func (a *App) Reset(name string) {
-	a.Sessions.Reset(name)
 	a.Pool.Forget(name)
 }
 
-// Close stops runs, providers and sessions and closes the database.
+// Close stops runs, providers and connections and closes the database.
 func (a *App) Close() error {
 	a.Runs.Close()
 	a.Pool.Close()
-	a.Sessions.Close()
 	a.Connect.Close()
 	a.Win.Close()
 	a.K8s.Close()

@@ -75,7 +75,7 @@ func TestCLI(t *testing.T) {
 		t.Fatalf("context list %q", out)
 	}
 	// Plugins and schema tables.
-	if out := e.ok("", "plugins", "list"); !strings.Contains(out, "mcp") || !strings.Contains(out, "builtin") {
+	if out := e.ok("", "plugins", "list"); !strings.Contains(out, "ssh") || !strings.Contains(out, "builtin") {
 		t.Fatalf("plugin list %q", out)
 	}
 	if out := e.ok("", "plugin", "schema", "ssh", "ssh_exec"); !strings.Contains(out, "command") || !strings.Contains(out, "required") {

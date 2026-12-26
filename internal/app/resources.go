@@ -14,7 +14,6 @@ import (
 	"github.com/rangertaha/mcpd/internal/catalog"
 	"github.com/rangertaha/mcpd/internal/engine"
 	"github.com/rangertaha/mcpd/internal/k8sprovider"
-	"github.com/rangertaha/mcpd/internal/mcpprovider"
 	"github.com/rangertaha/mcpd/internal/rdpprovider"
 	"github.com/rangertaha/mcpd/internal/sshprovider"
 	"github.com/rangertaha/mcpd/internal/store"
@@ -30,7 +29,7 @@ var resourceNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 // ProviderNames lists the Terraform providers usable from the provider
 // commands: the built-in ones and every installed Terraform plugin.
 func (a *App) ProviderNames(ctx context.Context) ([]string, error) {
-	names := map[string]bool{mcpprovider.Name: true, sshprovider.Name: true, rdpprovider.Name: true, k8sprovider.Name: true}
+	names := map[string]bool{sshprovider.Name: true, rdpprovider.Name: true, k8sprovider.Name: true}
 	ps, err := a.Store.ListPlugins(ctx, store.KindTerraform, "")
 	if err != nil {
 		return nil, err
@@ -48,8 +47,6 @@ func (a *App) ProviderNames(ctx context.Context) ([]string, error) {
 
 func builtinSchema(name string) *tfplugin.ProviderSchema {
 	switch name {
-	case mcpprovider.Name:
-		return mcpprovider.Schema()
 	case sshprovider.Name:
 		return sshprovider.Schema()
 	case rdpprovider.Name:
@@ -69,7 +66,7 @@ func (a *App) catalogKey(ctx context.Context, provider string) (version string, 
 	case err != nil:
 		return "", false, fmt.Errorf("provider %q is not installed (mcpd plugin install SOURCE)", provider)
 	case p.Kind != store.KindTerraform:
-		return "", false, fmt.Errorf("%s is an MCP server, not a Terraform provider; call its tools with mcpd plugin or through agents", provider)
+		return "", false, fmt.Errorf("%s is an MCP server, not a Terraform provider", provider)
 	}
 	v := p.Version
 	if v == "" {
@@ -446,7 +443,7 @@ func (a *App) ResourceChange(ctx context.Context, verb string, r ResourceRequest
 	if err != nil {
 		return nil, err
 	}
-	if _, err := a.Engine.Prepare(ctx, raw); err != nil {
+	if _, err := a.Engine.PrepareAs(ctx, name, raw); err != nil {
 		return nil, err
 	}
 	// Preview against the stored plan without saving the change: a new

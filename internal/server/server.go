@@ -19,7 +19,6 @@ import (
 
 	"github.com/rangertaha/mcpd/internal"
 	"github.com/rangertaha/mcpd/internal/app"
-	"github.com/rangertaha/mcpd/internal/connect"
 	"github.com/rangertaha/mcpd/internal/engine"
 	"github.com/rangertaha/mcpd/internal/installer"
 	"github.com/rangertaha/mcpd/internal/metrics"
@@ -29,7 +28,7 @@ import (
 )
 
 // Instructions are sent to agents when they connect.
-const Instructions = `mcpd runs plans: DAGs of Terraform resources and data sources, including MCP tool calls through the built-in "mcp" provider (resource mcp_call, data sources mcp_read and mcp_tools).
+const Instructions = `mcpd runs plans: DAGs of Terraform resources and data sources.
 
 Work in as few calls as possible:
 - Plans are building blocks: typed inputs and outputs, instructions, prompts. plan_search shows their signatures; a plan uses others under "modules" ({"plan": NAME, "inputs": {...}}) and reads their outputs as ${module.NAME.OUTPUT}. The whole composition runs as one DAG.
@@ -85,17 +84,20 @@ var errReadOnly = errors.New("mcpd is in read-only mode (setting read_only): thi
 var toolNames sync.Map // *mcp.Server -> *sync.Map of names
 
 // openWorld lists the tools that reach outside mcpd: providers, hosts,
-// pods, MCP servers or the network. The rest work on mcpd's own state.
+// pods or the network. The rest work on mcpd's own state.
 var openWorld = map[string]bool{
 	"shell_exec": true, "shell_open": true, "pod_list": true,
 	"file_read": true, "file_write": true, "file_copy": true,
 	"provider_test": true, "resource_get": true, "resource_create": true,
 	"resource_update": true, "resource_delete": true, "resource_import": true,
 	"data_read": true, "plan_run": true, "plan_import": true,
-	"plugin_install": true, "plugin_add_remote": true, "plugin_schema": true,
-	"server_tools": true, "server_call": true,
+	"plugin_install": true, "plugin_schema": true,
 }
 
+// tool registers an agent tool: every tool goes through here, which
+// enforces read_only, records metrics and turns errors into results.
+//
+//mcpd:toolwrapper
 func tool[In any](s *mcp.Server, name, desc string, k kind, fn func(context.Context, *mcp.CallToolRequest, In) (any, error)) {
 	names, _ := toolNames.LoadOrStore(s, &sync.Map{})
 	if _, dup := names.(*sync.Map).LoadOrStore(name, true); dup {
@@ -179,9 +181,10 @@ type planGetIn struct {
 
 type planPutIn struct {
 	Name        string `json:"name" jsonschema:"plan name"`
-	Description string `json:"description,omitempty" jsonschema:"kept when not given"`
+	Description string `json:"description,omitempty" jsonschema:"default: the spec's description, else the plan's current one"`
 	Spec        any    `json:"spec" jsonschema:"plan document: {variables, providers, data, resources, outputs}"`
-	IfVersion   int64  `json:"if_version,omitempty" jsonschema:"only save if the plan is at this version (from plan_get), so another agent's edit is not overwritten"`
+	IfVersion   int64  `json:"if_version,omitempty" jsonschema:"only save if the plan is at this version (from plan_get), so another agent's edit is not overwritten; 0 or omitted: no check"`
+	Force       bool   `json:"force,omitempty" jsonschema:"save even if plans using this one as a module would no longer work with it"`
 }
 
 type planDeleteIn struct {
@@ -195,9 +198,10 @@ type validateIn struct {
 
 type runIn struct {
 	Name        string         `json:"name" jsonschema:"plan name"`
-	Description string         `json:"description,omitempty" jsonschema:"kept when not given"`
+	Description string         `json:"description,omitempty" jsonschema:"default: the spec's description, else the plan's current one"`
 	Spec        any            `json:"spec,omitempty" jsonschema:"plan document; when given, the plan is created or updated first"`
-	IfVersion   int64          `json:"if_version,omitempty" jsonschema:"with spec: only save if the plan is at this version (from plan_get)"`
+	IfVersion   int64          `json:"if_version,omitempty" jsonschema:"with spec: only save if the plan is at this version (from plan_get); 0 or omitted: no check"`
+	Force       bool           `json:"force,omitempty" jsonschema:"with spec: save even if plans using this one as a module would no longer work with it"`
 	Action      string         `json:"action" jsonschema:"plan (preview), apply, destroy or refresh"`
 	Inputs      map[string]any `json:"inputs,omitempty" jsonschema:"values for the plan's inputs (see its signature in plan_get)"`
 	Variables   map[string]any `json:"variables,omitempty" jsonschema:"same as inputs (older name)"`
@@ -249,48 +253,28 @@ type importIn struct {
 }
 
 type pluginListIn struct {
-	Kind  string `json:"kind,omitempty" jsonschema:"terraform or mcp"`
 	Query string `json:"query,omitempty"`
 }
 
 type pluginInstallIn struct {
 	Source string `json:"source" jsonschema:"owner/repo[@tag], tf:namespace/name[@version] or a local path"`
 	Name   string `json:"name,omitempty" jsonschema:"plugin name (default derived from the source)"`
-	Kind   string `json:"kind,omitempty" jsonschema:"terraform or mcp (default guessed)"`
-}
-
-type pluginRemoteIn struct {
-	Name      string            `json:"name"`
-	URL       string            `json:"url" jsonschema:"remote MCP endpoint"`
-	Transport string            `json:"transport,omitempty" jsonschema:"http (Streamable HTTP, default) or sse"`
-	Headers   map[string]string `json:"headers,omitempty" jsonschema:"HTTP headers; values may be secret:NAME"`
 }
 
 type pluginConfigureIn struct {
 	Name    string            `json:"name"`
 	Config  map[string]any    `json:"config,omitempty" jsonschema:"provider configuration; may reference ${secret.NAME}, ${var.X} is not available here"`
-	Env     map[string]string `json:"env,omitempty" jsonschema:"environment (or headers for remote servers); values may be secret:NAME; empty string removes a key"`
+	Env     map[string]string `json:"env,omitempty" jsonschema:"environment; values may be secret:NAME; empty string removes a key"`
 	Args    []string          `json:"args,omitempty"`
 	Enabled *bool             `json:"enabled,omitempty"`
 }
 
 type schemaIn struct {
-	Name   string `json:"name" jsonschema:"plugin name (mcp for the built-in provider)"`
+	Name   string `json:"name" jsonschema:"plugin name, or a built-in provider such as ssh"`
 	Type   string `json:"type,omitempty" jsonschema:"resource or data source type to describe in full; types are listed when empty"`
 	Query  string `json:"query,omitempty" jsonschema:"list only type names containing this text, such as s3 or instance"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"type names per page (default 100, at most 1000)"`
 	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor from the previous page"`
-}
-
-type serverToolsIn struct {
-	Server string `json:"server" jsonschema:"installed MCP server"`
-}
-
-type serverCallIn struct {
-	Server    string         `json:"server"`
-	Tool      string         `json:"tool"`
-	Arguments map[string]any `json:"arguments,omitempty"`
-	MaxOutput int            `json:"max_output,omitempty" jsonschema:"bytes of output to return (default 1 MiB, at most 16 MiB); longer output is cut and marked truncated"`
 }
 
 type secretListIn struct {
@@ -376,111 +360,71 @@ func (h *handlers) register(s *mcp.Server) {
 		})
 	tool(s, "plan_validate", "Check a plan document without saving it. Returns errors, or the execution order as parallel levels.", readOnly,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in validateIn) (any, error) {
-			return h.validate(ctx, in.Spec)
+			raw, err := specJSON(in.Spec)
+			if err != nil {
+				return nil, err
+			}
+			return a.ValidatePlan(ctx, app.DefaultAgent, raw)
 		})
 	tool(s, "plan_create", "Create a plan from a spec. Fails if the name exists (use plan_update or plan_run).", write,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in planPutIn) (any, error) {
-			v, err := h.validate(ctx, in.Spec)
-			if err != nil {
-				return nil, err
-			}
-			raw, _ := specJSON(in.Spec)
-			if err := a.Store.CreatePlan(ctx, store.Plan{Name: in.Name, Description: in.Description, Spec: string(raw)}); err != nil {
-				return nil, err
-			}
-			h.syncPrompts(ctx)
-			return v, nil
+			return h.savePlan(ctx, in, app.SaveCreate)
 		})
 	tool(s, "plan_update", "Replace a plan's spec (and description). Nothing runs until plan_run.", write,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in planPutIn) (any, error) {
-			v, err := h.validate(ctx, in.Spec)
-			if err != nil {
-				return nil, err
-			}
-			raw, _ := specJSON(in.Spec)
-			cur, err := a.Store.GetPlan(ctx, in.Name)
-			if err != nil {
-				return nil, err
-			}
-			if err := a.Store.UpdatePlanIf(ctx, store.Plan{Name: in.Name, Description: keepDesc(in.Description, cur), Spec: string(raw)}, in.IfVersion); err != nil {
-				return nil, err
-			}
-			h.syncPrompts(ctx)
-			if m, ok := v.(map[string]any); ok {
-				if p, err := a.Store.GetPlan(ctx, in.Name); err == nil {
-					m["version"] = p.Version
-				}
-			}
-			return v, nil
+			return h.savePlan(ctx, in, app.SaveUpdate)
 		})
 	tool(s, "plan_delete", "Delete a plan and its history. Refuses while it manages resources unless force is set; run action destroy first to remove them.", destructive,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in planDeleteIn) (any, error) {
-			if !in.Force {
-				users, err := a.Engine.ModuleUsers(ctx, in.Name)
-				if err != nil {
-					return nil, err
-				}
-				if len(users) > 0 {
-					return nil, fmt.Errorf("plan %s is used as a module by %s: their objects could not be planned without it; set force to delete it anyway", in.Name, strings.Join(users, ", "))
-				}
-			}
-			managed, err := a.Store.DeleteUnmanagedPlan(ctx, in.Name, in.Force)
-			if errors.Is(err, store.ErrPlanManages) {
-				return nil, fmt.Errorf("plan %s still manages %d resources; run plan_run with action destroy first, or set force to forget them", in.Name, managed)
-			} else if err != nil {
+			res, err := a.DeletePlan(ctx, app.DefaultAgent, in.Name, in.Force)
+			switch {
+			case errors.Is(err, app.ErrUsedAsModule):
+				return nil, fmt.Errorf("plan %s is used as a module by %s: their objects could not be planned without it; set force to delete it anyway", in.Name, strings.Join(res.Users, ", "))
+			case errors.Is(err, store.ErrPlanManages):
+				return nil, fmt.Errorf("plan %s still manages %d resources; run plan_run with action destroy first, or set force to forget them", in.Name, res.Managed)
+			case err != nil:
 				return nil, err
 			}
 			h.syncPrompts(ctx)
-			return map[string]any{"deleted": in.Name, "forgotten_resources": managed}, nil
+			return res, nil
 		})
 	tool(s, "plan_run", "Run a plan in one request: optionally create or update it from spec, then plan (preview), apply, destroy or refresh. "+
 		"Executes the whole DAG with dependencies and parallelism and returns per-node results, before/after state and outputs. "+
 		"With wait=false returns a job id for run_get, run_wait and run_cancel.", destructive,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in runIn) (any, error) {
-			if in.Action == "" {
-				return nil, errors.New("action is required: plan, apply, destroy or refresh")
-			}
 			if _, ro := readOnlyServers.Load(h.s); ro && (in.Action != engine.ActionPlan || in.Spec != nil) {
 				return nil, fmt.Errorf("%w (read-only mode allows action plan on stored plans only)", errReadOnly)
 			}
+			req := app.RunPlanRequest{Name: in.Name, Action: in.Action, Description: in.Description, IfVersion: in.IfVersion,
+				Force: in.Force, Inputs: in.Inputs, NoRefresh: in.NoRefresh, Parallelism: in.Parallelism,
+				Queue: in.Queue == nil || *in.Queue, Background: in.Wait != nil && !*in.Wait}
+			if req.Inputs == nil {
+				req.Inputs = in.Variables
+			}
 			if in.Spec != nil {
-				if _, err := h.validate(ctx, in.Spec); err != nil {
-					return nil, err
-				}
-				raw, _ := specJSON(in.Spec)
-				p := store.Plan{Name: in.Name, Description: in.Description, Spec: string(raw)}
-				if cur, err := a.Store.GetPlan(ctx, in.Name); errors.Is(err, store.ErrNotFound) {
-					if in.IfVersion > 0 { // read at that version, deleted since: not ours to recreate
-						return nil, fmt.Errorf("plan %q was deleted after version %d was read; re-read it (%w)", in.Name, in.IfVersion, store.ErrConflict)
-					}
-					err = a.Store.CreatePlan(ctx, p)
-					if err != nil {
-						return nil, err
-					}
-				} else if err != nil {
-					return nil, err
-				} else {
-					p.Description = keepDesc(in.Description, cur)
-					if err := a.Store.UpdatePlanIf(ctx, p, in.IfVersion); err != nil {
-						return nil, err
-					}
-				}
-				h.syncPrompts(ctx)
-			}
-			vars := in.Inputs
-			if vars == nil {
-				vars = in.Variables
-			}
-			o := engine.Options{Action: in.Action, Variables: vars, NoRefresh: in.NoRefresh, Parallelism: in.Parallelism, ReadOnly: engine.IsReadOnly(ctx)}
-			queue := in.Queue == nil || *in.Queue
-			if in.Wait != nil && !*in.Wait {
-				j, err := a.Runs.Submit(in.Name, o, queue)
+				raw, err := specJSON(in.Spec)
 				if err != nil {
 					return nil, err
 				}
-				return map[string]any{"job": j.ID, "state": j.State, "plan": j.Plan, "action": j.Action}, nil
+				req.Spec = raw
 			}
-			return a.Runs.Run(ctx, in.Name, o, queue)
+			res, err := a.RunPlan(ctx, app.DefaultAgent, req)
+			if errors.Is(err, app.ErrBreaksUsers) {
+				return nil, fmt.Errorf("%w; set force to save anyway", err)
+			}
+			if res.Saved != nil {
+				h.syncPrompts(ctx)
+			}
+			if err != nil {
+				if res.Report != nil {
+					return res.Report, err
+				}
+				return nil, err
+			}
+			if res.Job != nil {
+				return map[string]any{"job": res.Job.ID, "state": res.Job.State, "plan": res.Job.Plan, "action": res.Job.Action}, nil
+			}
+			return res.Report, nil
 		})
 	tool(s, "plan_import", "Adopt an existing object as a resource already declared in a saved plan (MODULE/NAME inside a module), so the next apply manages it instead of creating a new one. To manage one object on its own, use resource_import.", write,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in importIn) (any, error) {
@@ -605,9 +549,9 @@ func (h *handlers) register(s *mcp.Server) {
 		})
 
 	// --- plugins ---
-	tool(s, "plugin_list", "List installed Terraform providers and MCP servers. The built-in providers ("+strings.Join(app.Builtins(), ", ")+") are always available and not listed.", readOnly,
+	tool(s, "plugin_list", "List installed Terraform providers. The built-in providers ("+strings.Join(app.Builtins(), ", ")+") are always available and not listed.", readOnly,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in pluginListIn) (any, error) {
-			ps, err := a.Store.ListPlugins(ctx, in.Kind, in.Query)
+			ps, err := a.Store.ListPlugins(ctx, "", in.Query)
 			if err != nil {
 				return nil, err
 			}
@@ -617,7 +561,7 @@ func (h *handlers) register(s *mcp.Server) {
 			}
 			return out, nil
 		})
-	tool(s, "plugin_install", "Install or upgrade a Terraform provider or MCP server from a GitHub release, the Terraform Registry or a local path. Checksums are verified.", write,
+	tool(s, "plugin_install", "Install or upgrade a Terraform provider from a GitHub release, the Terraform Registry or a local path. Checksums are verified.", write,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in pluginInstallIn) (any, error) {
 			name := in.Name
 			if name == "" {
@@ -630,21 +574,7 @@ func (h *handlers) register(s *mcp.Server) {
 			if err := h.mutable(ctx, name); err != nil {
 				return nil, err
 			}
-			p, err := a.Install(ctx, in.Source, in.Kind, name)
-			if err != nil {
-				return nil, err
-			}
-			return pluginSummary(p), nil
-		})
-	tool(s, "plugin_add_remote", "Register a remote MCP server by URL (Streamable HTTP or SSE). Header values may be secret:NAME, naming a secret stored for this plugin (NAME/...).", write,
-		func(ctx context.Context, _ *mcp.CallToolRequest, in pluginRemoteIn) (any, error) {
-			if err := h.mutable(ctx, in.Name); err != nil {
-				return nil, err
-			}
-			if err := h.ownSecretsOnly(ctx, in.Name, in.Headers, nil); err != nil {
-				return nil, err
-			}
-			p, err := a.AddRemote(ctx, in.Name, in.URL, in.Transport, in.Headers)
+			p, err := a.Install(ctx, in.Source, name)
 			if err != nil {
 				return nil, err
 			}
@@ -719,31 +649,6 @@ func (h *handlers) register(s *mcp.Server) {
 				return nil, fmt.Errorf("%s has no resource or data source %q", in.Name, in.Type)
 			}
 			return out, nil
-		})
-	tool(s, "server_tools", "List the tools of an installed MCP server.", readOnly,
-		func(ctx context.Context, _ *mcp.CallToolRequest, in serverToolsIn) (any, error) {
-			ts, err := a.Sessions.Tools(ctx, in.Server)
-			if err != nil {
-				return nil, err
-			}
-			out := make([]map[string]any, 0, len(ts))
-			for _, t := range ts {
-				out = append(out, map[string]any{"name": t.Name, "description": t.Description, "input_schema": t.InputSchema})
-			}
-			return out, nil
-		})
-	tool(s, "server_call", "Call a tool on an installed MCP server directly, outside any plan. For calls that should be recorded in state, use a plan with resource mcp_call.", destructive,
-		func(ctx context.Context, _ *mcp.CallToolRequest, in serverCallIn) (any, error) {
-			res, err := a.Sessions.Call(ctx, in.Server, in.Tool, in.Arguments)
-			if err != nil {
-				return nil, err
-			}
-			n := in.MaxOutput
-			if n <= 0 {
-				n = connect.DefaultOutput
-			}
-			res.Limit(min(n, connect.MaxOutput))
-			return res, nil
 		})
 
 	// --- secrets ---
@@ -1021,35 +926,22 @@ func (h *handlers) secretMutable(ctx context.Context, scope, name string) error 
 	return nil
 }
 
-// keepDesc is the description to save: the one given, or the plan's own.
-func keepDesc(given string, cur store.Plan) string {
-	if given == "" {
-		return cur.Description
-	}
-	return given
-}
-
-func (h *handlers) validate(ctx context.Context, v any) (any, error) {
-	raw, err := specJSON(v)
+// savePlan is plan_create, plan_update and plan_run's save: one app call.
+func (h *handlers) savePlan(ctx context.Context, in planPutIn, mode app.SaveMode) (app.SavePlanResult, error) {
+	raw, err := specJSON(in.Spec)
 	if err != nil {
-		return nil, err
+		return app.SavePlanResult{}, err
 	}
-	spec, err := h.a.Engine.Prepare(ctx, raw)
+	res, err := h.a.SavePlan(ctx, app.DefaultAgent, app.SavePlanRequest{Name: in.Name, Spec: raw, Description: in.Description,
+		Mode: mode, IfVersion: in.IfVersion, Force: in.Force})
+	if errors.Is(err, app.ErrBreaksUsers) {
+		return res, fmt.Errorf("%w; set force to save anyway", err)
+	}
 	if err != nil {
-		return nil, err
+		return res, err
 	}
-	if err := h.a.CheckSpecSecrets(ctx, spec); err != nil {
-		return nil, err
-	}
-	g, err := spec.Graph()
-	if err != nil {
-		return nil, err
-	}
-	levels, err := g.Order()
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"valid": true, "levels": levels, "nodes": len(g.Deps)}, nil
+	h.syncPrompts(ctx)
+	return res, nil
 }
 
 func compactRuns(runs []store.Run) []map[string]any {

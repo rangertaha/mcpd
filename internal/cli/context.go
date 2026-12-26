@@ -36,8 +36,7 @@ entries can only be changed from the CLI.`}
 				if err != nil {
 					return err
 				}
-				fmt.Fprintf(g.stdout, "%s.%s at version %d\n", e.Scope, e.Key, e.Version)
-				return nil
+				return g.done(map[string]any{"scope": e.Scope, "key": e.Key, "version": e.Version}, "%s.%s at version %d", e.Scope, e.Key, e.Version)
 			})
 		}),
 	}
@@ -139,10 +138,10 @@ entries can only be changed from the CLI.`}
 					}
 					l := lock
 					_, err = a.Store.PutEntry(ctx, store.Entry{Scope: e.Scope, Key: e.Key, Value: e.Value, Author: "cli"}, store.PutOptions{Human: true, Lock: &l})
-					if err == nil {
-						fmt.Fprintf(g.stdout, "%sed %s.%s\n", use, e.Scope, e.Key)
+					if err != nil {
+						return err
 					}
-					return err
+					return g.done(map[string]any{"scope": e.Scope, "key": e.Key, "locked": lock}, "%sed %s.%s", use, e.Scope, e.Key)
 				})
 			}),
 		}
@@ -165,8 +164,7 @@ entries can only be changed from the CLI.`}
 				if err := a.Store.DeleteEntry(ctx, args[0], args[1], "cli", true); err != nil {
 					return err
 				}
-				fmt.Fprintf(g.stdout, "deleted %s.%s\n", args[0], args[1])
-				return nil
+				return g.done(map[string]any{"scope": args[0], "key": args[1], "deleted": true}, "deleted %s.%s", args[0], args[1])
 			})
 		}),
 	}

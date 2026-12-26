@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# pre-push: checks every commit being pushed and runs the gate on the
+# pushed code before it leaves this machine. Install with `make hooks`.
+#
+# Refuses:
+#   - a direct push to main or develop (they move only through merged PRs),
+#     or deleting either;
+#   - a commit with a Co-authored-by trailer, or "generated with";
+#   - a commit whose message contains a word listed in
+#     `git config --get-all hooks.denyword` (local, never committed);
+#   - a "wip", "fixup!" or "squash!" subject;
+#   - pushed code that fails `make check` (fmt, vet, lint, race x3), or
+#     `make fuzz` unless FAST=1. Tags skip only these two; their commits
+#     and annotated messages are checked like any others.
+set -euo pipefail
+
+zero=0000000000000000000000000000000000000000
+fail() { echo "pre-push: $*" >&2; exit 1; }
+
+denywords=()
+while IFS= read -r w; do [[ -n $w ]] && denywords+=("$w"); done < <(git config --get-all hooks.denyword || true)
+
+check_message() {
+	check_text "$1" "$(git log -1 --format=%B "$1")" "$(git log -1 --format=%s "$1")"
+}
+
+# check_text checks one message (a commit's or an annotated tag's).
+check_text() {
+	local sha=$1 msg=$2 subject=$3
+	if grep -qiE '^co-authored-by:' <<<"$msg"; then
+		fail "$sha has a Co-authored-by trailer"
+	fi
+	if grep -qi 'generated with' <<<"$msg"; then
+		fail "$sha says \"generated with\""
+	fi
+	for w in "${denywords[@]}"; do
+		if grep -qiF -- "$w" <<<"$msg"; then
+			fail "$sha contains a word listed in hooks.denyword"
+		fi
+	done
+	if grep -qiE '^(wip([^[:alnum:]]|$)|fixup!|squash!)' <<<"$subject"; then
+		fail "$sha has a \"$subject\" subject: squash or reword it first"
+	fi
+}
+
+tips=()
+while read -r local_ref local_sha remote_ref remote_sha; do
+	case $remote_ref in
+	refs/heads/main | refs/heads/develop)
+		[[ $local_sha == "$zero" ]] && fail "deleting ${remote_ref#refs/heads/} is refused"
+		fail "direct push to ${remote_ref#refs/heads/}: it moves only through merged pull requests" ;;
+	esac
+	[[ $local_sha == "$zero" ]] && continue # deleting another branch or tag
+	tag=
+	if [[ $remote_ref == refs/tags/* ]]; then
+		tag=1
+		if [[ $(git cat-file -t "$local_sha") == tag ]]; then
+			body=$(git cat-file tag "$local_sha" | sed '1,/^$/d')
+			check_text "${remote_ref#refs/tags/}" "$body" "$(head -1 <<<"$body")"
+		fi
+		local_sha=$(git rev-parse "$local_sha^{commit}")
+		check_message "$local_sha" # the tagged commit, even if already pushed
+	fi
+	# A new branch, or a force push over commits this clone does not have:
+	# check everything not already on a remote.
+	if [[ $remote_sha == "$zero" ]] || ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+		range=("$local_sha" --not --remotes)
+	else
+		range=("$remote_sha..$local_sha")
+	fi
+	# Listed first, so a failure is seen (inside < <(...) it would not be).
+	shas=$(git rev-list "${range[@]}") || fail "cannot list the commits to push"
+	for sha in $shas; do
+		check_message "$sha"
+	done
+	[[ -n $tag ]] || tips+=("$local_sha")
+done
+
+[[ ${#tips[@]} -eq 0 ]] && exit 0
+
+# Run the gate on exactly what is pushed, in a clean worktree, so local
+# uncommitted changes neither hide nor cause a failure.
+for sha in $(printf '%s\n' "${tips[@]}" | sort -u); do
+	dir=$(mktemp -d)
+	trap 'git worktree remove --force "$dir" >/dev/null 2>&1 || rm -rf "$dir"' EXIT
+	git worktree add --detach --quiet "$dir" "$sha"
+	echo "pre-push: make check on ${sha:0:7}" >&2
+	(cd "$dir" && make check) || fail "make check failed on ${sha:0:7}"
+	if [[ ${FAST:-} != 1 ]]; then
+		echo "pre-push: make fuzz on ${sha:0:7} (FAST=1 skips it, never the race tests)" >&2
+		(cd "$dir" && make fuzz) || fail "make fuzz failed on ${sha:0:7}"
+	fi
+	git worktree remove --force "$dir"
+	trap - EXIT
+done

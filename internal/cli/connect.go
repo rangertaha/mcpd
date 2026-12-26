@@ -132,6 +132,9 @@ func connectorOf(kind string) string {
 	return kind
 }
 
+// session writes to stdout.
+//
+//mcpd:stdout
 func (g *globals) session(ctx context.Context, a *app.App, h app.Host, cmd *cli.Command) error {
 	if c := cmd.String("connector"); c != "" {
 		want := connectors[c]
@@ -567,8 +570,7 @@ forces the host.`,
 						if err := a.Store.PutForwardSet(ctx, fs); err != nil {
 							return err
 						}
-						fmt.Fprintf(g.stdout, "updated %s: %s via %s\n", fs.Name, strings.Join(fs.Specs, " "), fs.Target)
-						return nil
+						return g.done(map[string]any{"name": fs.Name, "specs": fs.Specs, "target": fs.Target}, "updated %s: %s via %s", fs.Name, strings.Join(fs.Specs, " "), fs.Target)
 					})
 				}),
 			},
@@ -585,13 +587,17 @@ forces the host.`,
 						if err := g.sure(fwdDelYes, fmt.Sprintf("Delete saved forwards %s?", strings.Join(args, ", "))); err != nil {
 							return err
 						}
+						deleted := []string{}
 						for _, n := range args {
 							if err := a.Store.DeleteForwardSet(ctx, n); err != nil {
+								if len(deleted) > 0 {
+									_ = g.done(map[string]any{"deleted": deleted}, "deleted %s", strings.Join(deleted, "\ndeleted "))
+								}
 								return err
 							}
-							fmt.Fprintf(g.stdout, "deleted %s\n", n)
+							deleted = append(deleted, n)
 						}
-						return nil
+						return g.done(map[string]any{"deleted": deleted}, "deleted %s", strings.Join(deleted, "\ndeleted "))
 					})
 				}),
 			},

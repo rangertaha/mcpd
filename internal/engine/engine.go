@@ -82,6 +82,9 @@ type Options struct {
 	// action). An apply refuses to act on a node whose planned action
 	// differs, so nothing runs that the caller did not see.
 	Expect map[string]string
+	// Version, if set, runs the plan only at this version: the run is
+	// refused if the stored plan has moved on, when read or once locked.
+	Version int64
 	// ReadOnly runs for a read-only caller, as if ctx were marked with
 	// ReadOnly (for runs started on another context, like queued jobs).
 	ReadOnly bool
@@ -117,7 +120,7 @@ type Report struct {
 }
 
 // Execute runs action on the stored plan name.
-func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, error) {
+func (e *Engine) Execute(ctx context.Context, name string, o Options) (_ *Report, err error) {
 	switch o.Action {
 	case ActionPlan, ActionApply, ActionDestroy, ActionRefresh:
 	default:
@@ -133,6 +136,9 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 	if err != nil {
 		return nil, err
 	}
+	if o.Version != 0 && p.Version != o.Version {
+		return nil, fmt.Errorf("%w: plan %s is at version %d, not %d", store.ErrPlanChanged, name, p.Version, o.Version)
+	}
 	raw := []byte(p.Spec)
 	if o.Spec != nil {
 		raw = o.Spec
@@ -142,7 +148,7 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		return nil, err
 	}
 	var fallback string
-	if expanded, err := Expand(ctx, spec, e.loader()); err == nil {
+	if expanded, err := e.expandPlan(ctx, name, spec); err == nil {
 		spec = expanded
 	} else if o.Action == ActionDestroy {
 		// Destroy needs only state (each object's provider declaration is
@@ -192,7 +198,7 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 	case o.Spec == nil:
 		if cur, err := e.Store.GetPlan(ctx, name); err != nil {
 			startErr = err
-		} else if cur.Spec != p.Spec {
+		} else if cur.Spec != p.Spec || (o.Version != 0 && cur.Version != o.Version) {
 			startErr = fmt.Errorf("%w: plan %s changed while the run was starting; run it again", store.ErrPlanChanged, name)
 		}
 	}
@@ -201,7 +207,13 @@ func (e *Engine) Execute(ctx context.Context, name string, o Options) (*Report, 
 		// spec of a change that did not happen.
 		defer func() {
 			if rep.Status != StatusOK && !rep.Changed {
-				_ = e.Store.SwapSpecLocked(context.WithoutCancel(ctx), name, run, string(o.Spec), *o.SwapFrom)
+				if rerr := e.Store.SwapSpecLocked(context.WithoutCancel(ctx), name, run, string(o.Spec), *o.SwapFrom); rerr != nil {
+					// The plan keeps the spec of a change that did not
+					// happen: say so instead of hiding it.
+					msg := fmt.Sprintf("plan %s keeps the new spec: putting the previous one back failed: %v", name, rerr)
+					rep.Errors = append(rep.Errors, msg)
+					err = errors.Join(err, errors.New(msg))
+				}
 			}
 		}()
 	}
@@ -330,28 +342,108 @@ func variables(spec *Spec, given map[string]any) (map[string]cty.Value, error) {
 	return out, nil
 }
 
-// loader loads saved plans for use as modules.
-func (e *Engine) loader() Loader {
-	return func(ctx context.Context, name string) (*Spec, error) {
-		p, err := e.Store.GetPlan(ctx, name)
-		if err != nil {
-			return nil, err
-		}
-		s, err := Parse([]byte(p.Spec))
-		if err != nil {
-			return nil, fmt.Errorf("plan %s: %w", name, err)
-		}
-		return s, nil
-	}
-}
-
 // Prepare parses a spec and expands its modules, as a run would.
 func (e *Engine) Prepare(ctx context.Context, raw []byte) (*Spec, error) {
 	s, err := Parse(raw)
 	if err != nil {
 		return nil, err
 	}
-	return Expand(ctx, s, e.loader())
+	return e.expandPlan(ctx, "", s)
+}
+
+// PrepareAs is Prepare for a spec about to be saved as plan name: the
+// modules see the new spec for that plan, so a module that leads back
+// to it (or the plan using itself) is refused now, not at run time.
+func (e *Engine) PrepareAs(ctx context.Context, name string, raw []byte) (*Spec, error) {
+	return e.PrepareAsRead(ctx, name, raw, nil)
+}
+
+// PrepareAsRead is PrepareAs recording the plans it reads in rs (name
+// none: only checked).
+func (e *Engine) PrepareAsRead(ctx context.Context, name string, raw []byte, rs *ReadSet) (*Spec, error) {
+	s, err := Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	return expandAs(ctx, name, s, e.loaderWith(name, s, rs))
+}
+
+// expandPlan expands spec as plan name (none: a spec only checked): the
+// one entry point that saves, previews, checks and runs all use, so they
+// count depth, find cycles and read modules the same way (name itself is
+// read as spec).
+func (e *Engine) expandPlan(ctx context.Context, name string, spec *Spec) (*Spec, error) {
+	return expandAs(ctx, name, spec, e.loaderWith(name, spec, nil))
+}
+
+// loaderWith is loader, with plan name read as s, recording the plans
+// it reads from the store in rs (nil: not recorded).
+func (e *Engine) loaderWith(name string, s *Spec, rs *ReadSet) Loader {
+	load := loadFrom(e.Store, rs)
+	return func(ctx context.Context, plan string) (*Spec, error) {
+		if plan == name {
+			return s, nil
+		}
+		return load(ctx, plan)
+	}
+}
+
+// ErrWouldBreak marks a CheckUsers error as real breakage: a plan using
+// this one would no longer expand. Other errors (the store, a cancelled
+// context) are returned as they are.
+var ErrWouldBreak = errors.New("would break a plan using it")
+
+type wouldBreak struct{ err error }
+
+func (e wouldBreak) Error() string        { return e.err.Error() }
+func (e wouldBreak) Unwrap() error        { return e.err }
+func (e wouldBreak) Is(target error) bool { return target == ErrWouldBreak }
+
+// CheckUsers checks that every saved plan using plan name as a module,
+// directly or through others, and expanding now, still expands with raw
+// as name's spec.
+func (e *Engine) CheckUsers(ctx context.Context, name string, raw []byte) error {
+	return e.CheckUsersRead(ctx, name, raw, nil)
+}
+
+// CheckUsersRead is CheckUsers recording what it reads in rs: the plans
+// using name, and their specs and modules.
+func (e *Engine) CheckUsersRead(ctx context.Context, name string, raw []byte, rs *ReadSet) error {
+	s, err := Parse(raw)
+	if err != nil {
+		return err
+	}
+	// A dependant counts as broken by this change only if it expands
+	// with name's stored spec and does not with the new one.
+	load, old := e.loaderWith(name, s, rs), loadFrom(e.Store, rs)
+	seen := map[string]bool{name: true}
+	queue := []string{name}
+	for len(queue) > 0 {
+		users, err := e.ModuleUsers(ctx, queue[0])
+		if err != nil {
+			return err
+		}
+		rs.usersOf(queue[0], users)
+		queue = queue[1:]
+		for _, u := range users {
+			if seen[u] {
+				continue
+			}
+			seen[u] = true
+			queue = append(queue, u)
+			us, err := old(ctx, u)
+			if err != nil {
+				continue // cannot be read now: not this change's doing
+			}
+			if _, err := expandAs(ctx, u, us, old); err != nil {
+				continue // already broken (a deleted module, an old cycle)
+			}
+			if _, err := expandAs(ctx, u, us, load); err != nil {
+				return fmt.Errorf("would break plan %s: %w", u, wouldBreak{err})
+			}
+		}
+	}
+	return nil
 }
 
 func edges(spec *Spec, g *Graph) []store.Edge {
@@ -856,7 +948,7 @@ func (e *Engine) TestProvider(ctx context.Context, plan, provider string) error 
 	if err != nil {
 		return err
 	}
-	spec, err := e.Prepare(ctx, []byte(p.Spec))
+	spec, err := e.PrepareAs(ctx, plan, []byte(p.Spec))
 	if err != nil {
 		return err
 	}
@@ -941,25 +1033,9 @@ func unwrapExprs(v any) any {
 
 // ModuleUsers lists the saved plans that use plan name as a module.
 func (e *Engine) ModuleUsers(ctx context.Context, name string) ([]string, error) {
-	plans, err := e.Store.SearchPlans(ctx, "", "")
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, p := range plans {
-		if p.Name == name {
-			continue
-		}
-		spec, err := Parse([]byte(p.Spec))
-		if err != nil {
-			continue
-		}
-		for _, m := range spec.Modules {
-			if m != nil && m.Plan == name {
-				out = append(out, p.Name)
-				break
-			}
-		}
-	}
-	return out, nil
+	return moduleUsers(ctx, e.Store, name)
+}
+
+func moduleUsers(ctx context.Context, st *store.Store, name string) ([]string, error) {
+	return st.ModuleUsers(ctx, name)
 }

@@ -13,19 +13,20 @@ import (
 // Plugin kinds.
 const (
 	KindTerraform = "terraform"
-	KindMCP       = "mcp"
+	// KindMCP marks MCP servers recorded by earlier builds. They can be
+	// listed and removed, but not used.
+	KindMCP = "mcp"
 )
 
-// Plugin is an installed Terraform provider or MCP server.
+// Plugin is an installed Terraform provider.
 type Plugin struct {
 	Name    string `json:"name" gorm:"primaryKey"`
 	Kind    string `json:"kind" gorm:"not null;index"`
 	Source  string `json:"source,omitempty"`  // owner/repo, or a local path
 	Version string `json:"version,omitempty"` // release tag
 	Path    string `json:"path,omitempty"`    // executable
-	URL     string `json:"url,omitempty"`     // remote MCP endpoint, instead of Path
-	// Transport for MCP servers: stdio (Path), http (Streamable HTTP, the
-	// default for URL) or sse (the older HTTP+SSE transport).
+	URL     string `json:"url,omitempty"`     // remote MCP endpoint (KindMCP only)
+	// Transport of the remote MCP endpoint (KindMCP only).
 	Transport string            `json:"transport,omitempty"`
 	Args      []string          `json:"args,omitempty" gorm:"serializer:json"`
 	Env       map[string]string `json:"env,omitempty" gorm:"serializer:json"`    // values may be secret references

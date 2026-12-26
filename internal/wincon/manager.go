@@ -138,7 +138,7 @@ func (m *Manager) Close() {
 // it refuses unless insecure; tofu records what it sees instead.
 func pinConfig(pin string, insecure, tofu bool, seen *string) *tls.Config {
 	return &tls.Config{
-		InsecureSkipVerify: true, // replaced by the pin check below
+		InsecureSkipVerify: true, // mcpd:pinned: replaced by the pin check below
 		MinVersion:         tls.VersionTLS12,
 		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
 			if len(raw) == 0 {

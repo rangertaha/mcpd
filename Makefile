@@ -29,7 +29,7 @@ FUZZERS := catalog:FuzzShorthand cli:FuzzPick connect:FuzzParseForward \
 .DEFAULT_GOAL := help
 
 .PHONY: help all check build install test race cover vet lint fmt fmt-check fuzz \
-	tidy clean run serve version next bump snapshot release-check deb rpm diagrams \
+	tidy clean run serve version next bump snapshot release-check deb rpm diagrams hooks \
 	goreleaser-installed
 
 ## help: show this list of targets
@@ -68,10 +68,11 @@ cover:
 vet:
 	go vet ./...
 
-## lint: run staticcheck
+## lint: run staticcheck and mcpd's own checks (internal/lint)
 lint:
 	@command -v $(STATICCHECK) >/dev/null 2>&1 || { echo "staticcheck not found. Install: go install honnef.co/go/tools/cmd/staticcheck@latest"; exit 1; }
 	$(STATICCHECK) ./...
+	go run ./internal/lint/mcpdlint ./...
 
 ## fmt: format all Go files
 fmt:
@@ -88,6 +89,11 @@ fuzz:
 	  echo "fuzz $$pkg $$name ($(FUZZTIME))"; \
 	  go test -run '^$$' -fuzz "^$$name\$$" -fuzztime $(FUZZTIME) ./internal/$$pkg; \
 	done
+
+## hooks: use scripts/hooks (pre-push runs the gate; see CONTRIBUTING)
+hooks:
+	git config core.hooksPath scripts/hooks
+	@echo "hooks installed from scripts/hooks"
 
 ## tidy: tidy go.mod and go.sum
 tidy:

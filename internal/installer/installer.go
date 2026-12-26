@@ -21,8 +21,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/rangertaha/mcpd/internal/store"
 )
 
 // Installer downloads and unpacks plugins into Dir.
@@ -39,7 +37,6 @@ type Installer struct {
 
 // Result describes an installed plugin binary.
 type Result struct {
-	Kind    string
 	Name    string
 	Version string
 	Path    string
@@ -65,11 +62,8 @@ func (in *Installer) platform() (string, string) {
 	return o, a
 }
 
-// Install installs src as plugin name of kind (empty: guessed).
-func (in *Installer) Install(ctx context.Context, src Source, kind, name string) (*Result, error) {
-	if kind == "" {
-		kind = src.GuessKind()
-	}
+// Install installs src as plugin name (empty: guessed).
+func (in *Installer) Install(ctx context.Context, src Source, name string) (*Result, error) {
 	if name == "" {
 		name = src.GuessName()
 	}
@@ -78,16 +72,16 @@ func (in *Installer) Install(ctx context.Context, src Source, kind, name string)
 	}
 	switch src.Kind {
 	case FromLocal:
-		return in.installLocal(src, kind, name)
+		return in.installLocal(src, name)
 	case FromRegistry:
-		return in.installRegistry(ctx, src, kind, name)
+		return in.installRegistry(ctx, src, name)
 	default:
-		res, err := in.installGitHub(ctx, src, kind, name)
-		if errors.Is(err, errNoAsset) && kind == store.KindTerraform && strings.HasPrefix(src.Repo, "terraform-provider-") {
+		res, err := in.installGitHub(ctx, src, name)
+		if errors.Is(err, errNoAsset) && strings.HasPrefix(src.Repo, "terraform-provider-") {
 			// HashiCorp-style providers publish binaries only to the registry.
 			reg := Source{Kind: FromRegistry, Host: "registry.terraform.io", Owner: src.Owner,
 				Repo: strings.TrimPrefix(src.Repo, "terraform-provider-"), Version: strings.TrimPrefix(src.Version, "v")}
-			return in.installRegistry(ctx, reg, kind, name)
+			return in.installRegistry(ctx, reg, name)
 		}
 		return res, err
 	}
@@ -105,7 +99,7 @@ func nameOK(n string) bool {
 	return true
 }
 
-func (in *Installer) installLocal(src Source, kind, name string) (*Result, error) {
+func (in *Installer) installLocal(src Source, name string) (*Result, error) {
 	p := src.Path
 	if strings.HasPrefix(p, "~/") {
 		home, _ := os.UserHomeDir()
@@ -131,7 +125,7 @@ func (in *Installer) installLocal(src Source, kind, name string) (*Result, error
 	if err != nil {
 		return nil, err
 	}
-	return &Result{Kind: kind, Name: name, Version: "local", Path: dst, Source: p, SHA256: sum}, nil
+	return &Result{Name: name, Version: "local", Path: dst, Source: p, SHA256: sum}, nil
 }
 
 // place copies an executable into Dir/name/version/file atomically.

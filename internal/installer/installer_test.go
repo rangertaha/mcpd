@@ -18,8 +18,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/rangertaha/mcpd/internal/store"
 )
 
 func targz(t *testing.T, files map[string]string) []byte {
@@ -116,19 +114,16 @@ func TestParseSourceAndGuesses(t *testing.T) {
 	if _, err := ParseSource("not a source"); err == nil {
 		t.Error("bad source accepted")
 	}
-	names := map[string][2]string{
-		"github/github-mcp-server":    {"github", store.KindMCP},
-		"o/terraform-provider-aws":    {"aws", store.KindTerraform},
-		"o/mcp-server-fetch":          {"fetch", store.KindMCP},
-		"o/slack-mcp":                 {"slack", store.KindMCP},
-		"tf:hashicorp/random":         {"random", store.KindTerraform},
-		"/x/terraform-provider-k_1.0": {"k", store.KindTerraform},
-		"o/plain":                     {"plain", store.KindMCP},
+	names := map[string]string{
+		"o/terraform-provider-aws":    "aws",
+		"tf:hashicorp/random":         "random",
+		"/x/terraform-provider-k_1.0": "k",
+		"o/plain":                     "plain",
 	}
 	for in, want := range names {
 		s, _ := ParseSource(in)
-		if s.GuessName() != want[0] || s.GuessKind() != want[1] {
-			t.Errorf("%s: %s %s", in, s.GuessName(), s.GuessKind())
+		if s.GuessName() != want {
+			t.Errorf("%s: %s", in, s.GuessName())
 		}
 	}
 	for _, s := range []string{"o/r@v1", "tf:a/b@1", "/p"} {
@@ -156,19 +151,19 @@ func TestPickAsset(t *testing.T) {
 
 func TestInstallGitHub(t *testing.T) {
 	gh := newGH(t)
-	gh.assets["github-mcp-server_Linux_x86_64.tar.gz"] = targz(t, map[string]string{"README.md": "x", "LICENSE": "x", "github-mcp-server": "#!/bin/sh\necho mcp\n"})
-	gh.assets["github-mcp-server_Darwin_arm64.tar.gz"] = []byte("nope")
+	gh.assets["terraform-provider-github_Linux_x86_64.tar.gz"] = targz(t, map[string]string{"README.md": "x", "LICENSE": "x", "terraform-provider-github": "#!/bin/sh\necho provider\n"})
+	gh.assets["terraform-provider-github_Darwin_arm64.tar.gz"] = []byte("nope")
 	in := newInstaller(t, gh)
-	src, _ := ParseSource("github/github-mcp-server")
-	res, err := in.Install(context.Background(), src, "", "")
+	src, _ := ParseSource("github/terraform-provider-github")
+	res, err := in.Install(context.Background(), src, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Name != "github" || res.Kind != store.KindMCP || res.Version != "v1.2.3" || gh.token != "Bearer tok" {
+	if res.Name != "github" || res.Version != "v1.2.3" || gh.token != "Bearer tok" {
 		t.Fatalf("%+v %s", res, gh.token)
 	}
 	b, _ := os.ReadFile(res.Path)
-	if !strings.Contains(string(b), "echo mcp") || filepath.Base(res.Path) != "github-mcp-server" {
+	if !strings.Contains(string(b), "echo provider") || filepath.Base(res.Path) != "terraform-provider-github" {
 		t.Fatalf("installed %s", res.Path)
 	}
 	fi, _ := os.Stat(res.Path)
@@ -176,14 +171,21 @@ func TestInstallGitHub(t *testing.T) {
 		t.Fatal("not executable")
 	}
 
+	// A release without a provider binary, such as an MCP server's, is refused.
+	other := newGH(t)
+	other.assets["x-server_Linux_x86_64.tar.gz"] = targz(t, map[string]string{"x-server": "#!/bin/sh\n"})
+	if _, err := newInstaller(t, other).Install(context.Background(), Source{Kind: FromGitHub, Owner: "o", Repo: "x-server"}, ""); err == nil || !strings.Contains(err.Error(), "no plugin executable") {
+		t.Fatalf("not a provider: %v", err)
+	}
+
 	// A tampered asset fails the checksum.
 	gh.noSums = true
-	gh.assets["x_checksums.txt"] = []byte(strings.Repeat("0", 64) + "  github-mcp-server_Linux_x86_64.tar.gz\n")
+	gh.assets["x_checksums.txt"] = []byte(strings.Repeat("0", 64) + "  terraform-provider-github_Linux_x86_64.tar.gz\n")
 	gh.noSums = false
 	gh.tag = "v1.2.4"
-	orig := gh.assets["github-mcp-server_Linux_x86_64.tar.gz"]
-	gh.srv.Config.Handler = tamper(gh.srv.Config.Handler, "github-mcp-server_Linux_x86_64.tar.gz")
-	if _, err := in.Install(context.Background(), src, "", ""); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+	orig := gh.assets["terraform-provider-github_Linux_x86_64.tar.gz"]
+	gh.srv.Config.Handler = tamper(gh.srv.Config.Handler, "terraform-provider-github_Linux_x86_64.tar.gz")
+	if _, err := in.Install(context.Background(), src, ""); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
 		t.Fatalf("tamper: %v", err)
 	}
 	_ = orig
@@ -219,18 +221,18 @@ func TestInstallGitHubNoSumsAndZip(t *testing.T) {
 	gh.assets["terraform-provider-x_1.2.3_linux_amd64.zip"] = zipOf(t, map[string]string{"CHANGELOG.md": "x", "terraform-provider-x_v1.2.3": "bin"})
 	in := newInstaller(t, gh)
 	src, _ := ParseSource("o/terraform-provider-x")
-	if _, err := in.Install(context.Background(), src, "", ""); err == nil || !strings.Contains(err.Error(), "no checksum") {
+	if _, err := in.Install(context.Background(), src, ""); err == nil || !strings.Contains(err.Error(), "no checksum") {
 		t.Fatalf("want refusal, got %v", err)
 	}
 	in.Insecure = true
-	res, err := in.Install(context.Background(), src, "", "")
-	if err != nil || res.Name != "x" || res.Kind != store.KindTerraform || filepath.Base(res.Path) != "terraform-provider-x_v1.2.3" {
+	res, err := in.Install(context.Background(), src, "")
+	if err != nil || res.Name != "x" || filepath.Base(res.Path) != "terraform-provider-x_v1.2.3" {
 		t.Fatalf("%+v %v", res, err)
 	}
-	if _, err := in.Install(context.Background(), Source{Kind: FromGitHub, Owner: "o", Repo: "r", Version: "v9.9.9"}, "", ""); err == nil {
+	if _, err := in.Install(context.Background(), Source{Kind: FromGitHub, Owner: "o", Repo: "r", Version: "v9.9.9"}, ""); err == nil {
 		t.Fatal("missing tag")
 	}
-	if _, err := in.Install(context.Background(), src, "", "bad name!"); err == nil {
+	if _, err := in.Install(context.Background(), src, "bad name!"); err == nil {
 		t.Fatal("bad name accepted")
 	}
 }
@@ -267,21 +269,17 @@ func TestInstallRegistryAndFallback(t *testing.T) {
 	gh := newGH(t) // no assets: HashiCorp style
 	in := newInstaller(t, gh)
 	src, _ := ParseSource("hashicorp/terraform-provider-local")
-	res, err := in.Install(context.Background(), src, "", "")
+	res, err := in.Install(context.Background(), src, "")
 	if err != nil || res.Version != "v2.5.0" || res.Name != "local" || !strings.HasPrefix(res.Source, "registry.terraform.io/") {
 		t.Fatalf("fallback: %+v %v", res, err)
 	}
 	// Checksums whose signature does not verify are refused.
 	tamper = true
 	in2 := newInstaller(t, gh)
-	if _, err := in2.Install(context.Background(), src, "", "other"); err == nil || !strings.Contains(err.Error(), "signature") {
+	if _, err := in2.Install(context.Background(), src, "other"); err == nil || !strings.Contains(err.Error(), "signature") {
 		t.Fatalf("tampered checksums accepted: %v", err)
 	}
 	tamper = false
-	reg, _ := ParseSource("tf:hashicorp/local@2.5.0")
-	if _, err := in.Install(context.Background(), reg, store.KindMCP, "x"); err == nil {
-		t.Fatal("registry MCP install accepted")
-	}
 	if !semverLess("2.9.0", "2.10.0") || semverLess("2.10.0", "2.9.0") || semverLess("1.0", "1.0") {
 		t.Fatal("semver")
 	}
@@ -292,16 +290,16 @@ func TestInstallLocal(t *testing.T) {
 	in := newInstaller(t, gh)
 	bin := filepath.Join(t.TempDir(), "terraform-provider-demo")
 	os.WriteFile(bin, []byte("x"), 0o755)
-	res, err := in.Install(context.Background(), Source{Kind: FromLocal, Path: bin}, "", "")
-	if err != nil || res.Name != "demo" || res.Kind != store.KindTerraform || res.Version != "local" {
+	res, err := in.Install(context.Background(), Source{Kind: FromLocal, Path: bin}, "")
+	if err != nil || res.Name != "demo" || res.Version != "local" {
 		t.Fatalf("%+v %v", res, err)
 	}
 	plain := filepath.Join(t.TempDir(), "notexec")
 	os.WriteFile(plain, []byte("x"), 0o644)
-	if _, err := in.Install(context.Background(), Source{Kind: FromLocal, Path: plain}, "", ""); err == nil {
+	if _, err := in.Install(context.Background(), Source{Kind: FromLocal, Path: plain}, ""); err == nil {
 		t.Fatal("non-executable accepted")
 	}
-	if _, err := in.Install(context.Background(), Source{Kind: FromLocal, Path: "/nonexistent"}, "", ""); err == nil {
+	if _, err := in.Install(context.Background(), Source{Kind: FromLocal, Path: "/nonexistent"}, ""); err == nil {
 		t.Fatal("missing file accepted")
 	}
 	if parseSums([]byte("short x\n" + strings.Repeat("a", 64) + " *f.zip\n"))["f.zip"] == "" {

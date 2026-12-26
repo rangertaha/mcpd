@@ -47,7 +47,7 @@ nfpms:
     maintainer: Rangertaha
     homepage: https://github.com/rangertaha/mcpd
     license: GPL-3.0-or-later
-    description: Model Context Protocol orchestration layer for AI agents and their human operators.
+    description: Terraform provider orchestration for AI agents and their human operators.
     section: admin
     priority: optional
     bindir: /usr/bin

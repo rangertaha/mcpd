@@ -5,8 +5,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-
-	"github.com/rangertaha/mcpd/internal/store"
 )
 
 // A warm provider started with a secret in its env is not reused once the
@@ -21,7 +19,7 @@ func TestPoolDropsProviderWithChangedSettings(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", bin, "../testprovider").CombinedOutput(); err != nil {
 		t.Fatal(string(out))
 	}
-	if _, err := cli.Install(ctx, bin, store.KindTerraform, "mcpdtest"); err != nil {
+	if _, err := cli.Install(ctx, bin, "mcpdtest"); err != nil {
 		t.Fatal(err)
 	}
 	p, err := cli.Store.GetPlugin(ctx, "mcpdtest")

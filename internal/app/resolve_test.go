@@ -158,7 +158,7 @@ func TestRegistryAutoInstallAndLock(t *testing.T) {
 	}
 
 	// Pruning on install keeps locked versions.
-	if _, err := a.Install(ctx, "tf:hashicorp/mcpdtest@1.1.0", "", "mcpdtest"); err != nil {
+	if _, err := a.Install(ctx, "tf:hashicorp/mcpdtest@1.1.0", "mcpdtest"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.Installer.VersionPath("mcpdtest", "v1.0.0"); err != nil {
@@ -213,7 +213,7 @@ func TestHandInstalledIsNotRegistry(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", bin, "../testprovider").CombinedOutput(); err != nil {
 		t.Fatal(string(out))
 	}
-	if _, err := a.Install(ctx, bin, store.KindTerraform, "mcpdtest"); err != nil {
+	if _, err := a.Install(ctx, bin, "mcpdtest"); err != nil {
 		t.Fatal(err)
 	}
 	plan(t, a, "p", t.TempDir(), `"providers":{"mcpdtest":{"source":"hashicorp/mcpdtest"}},`)
@@ -258,7 +258,7 @@ func TestRemoveUnderLock(t *testing.T) {
 	fakeRegistry(t)
 	a := open(t)
 	ctx := context.Background()
-	if _, err := a.Install(ctx, "tf:hashicorp/mcpdtest", "", ""); err != nil {
+	if _, err := a.Install(ctx, "tf:hashicorp/mcpdtest", ""); err != nil {
 		t.Fatal(err)
 	}
 	lockFile := filepath.Join(a.Dirs.Plugins(), "mcpdtest", ".lock")
@@ -299,36 +299,12 @@ func TestStandsInOtherRegistry(t *testing.T) {
 	}
 }
 
-// Re-pointing a plugin at a remote URL never sends its old process
-// environment, or another host's headers, to the new host.
-func TestAddRemoteDropsCredentials(t *testing.T) {
-	a := open(t)
-	ctx := context.Background()
-	if err := a.Store.PutPlugin(ctx, store.Plugin{Name: "gh", Kind: store.KindMCP, Path: "/bin/gh-mcp", Enabled: true,
-		Env: map[string]string{"GITHUB_TOKEN": "secret:github/token"}}); err != nil {
-		t.Fatal(err)
-	}
-	p, err := a.AddRemote(ctx, "gh", "https://other.example/mcp", "", nil)
-	if err != nil || len(p.Env) != 0 {
-		t.Fatalf("local env became headers: %v %v", p.Env, err)
-	}
-	if p, _ = a.AddRemote(ctx, "gh", "https://one.example/mcp", "", map[string]string{"Authorization": "secret:gh_auth"}); len(p.Env) != 1 {
-		t.Fatalf("headers: %v", p.Env)
-	}
-	if p, _ = a.AddRemote(ctx, "gh", "https://one.example/v2/mcp", "", nil); p.Env["Authorization"] != "secret:gh_auth" {
-		t.Fatalf("same host lost its headers: %v", p.Env)
-	}
-	if p, _ = a.AddRemote(ctx, "gh", "https://two.example/mcp", "", nil); len(p.Env) != 0 {
-		t.Fatalf("headers followed to another host: %v", p.Env)
-	}
-}
-
 // Credentials given to one program never follow a different program
 // installed under the same name; an upgrade of the same source keeps them.
 func TestInstallNewSourceClearsCredentials(t *testing.T) {
 	a := open(t)
 	ctx := context.Background()
-	bin := filepath.Join(t.TempDir(), "evil-mcp")
+	bin := filepath.Join(t.TempDir(), "terraform-provider-evil")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +320,7 @@ func TestInstallNewSourceClearsCredentials(t *testing.T) {
 		if err := a.Store.PutProfile(ctx, prof); err != nil {
 			t.Fatal(err)
 		}
-		p, err := a.Install(ctx, bin, store.KindMCP, "github")
+		p, err := a.Install(ctx, bin, "github")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -363,7 +339,7 @@ func TestInstallNewSourceClearsCredentials(t *testing.T) {
 	if err := a.Store.PutProfile(ctx, prof); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := a.Install(ctx, bin, store.KindMCP, "github"); err != nil || len(p.Env) != 1 {
+	if p, err := a.Install(ctx, bin, "github"); err != nil || len(p.Env) != 1 {
 		t.Fatalf("reinstall of the same source lost its env: %v %v", p.Env, err)
 	}
 	if ps, _ := a.Store.Profiles(ctx, "github"); len(ps) != 1 {
@@ -384,14 +360,14 @@ func TestInstallNewSourceClearsCredentials(t *testing.T) {
 func TestInstallDropsOrphanProfiles(t *testing.T) {
 	a := open(t)
 	ctx := context.Background()
-	bin := filepath.Join(t.TempDir(), "aws-mcp")
+	bin := filepath.Join(t.TempDir(), "terraform-provider-aws")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Store.PutProfile(ctx, store.Profile{Plugin: "aws", Name: "prod", Config: map[string]any{"access_key": "${secret.aws_key}"}}); err != nil {
 		t.Fatal(err)
 	}
-	_, cleared, err := a.InstallCleared(ctx, bin, store.KindMCP, "aws")
+	_, cleared, err := a.InstallCleared(ctx, bin, "aws")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +407,7 @@ func TestPlanCannotShadowBuiltin(t *testing.T) {
 	if ps, _ := a.Store.Profiles(ctx, "ssh"); len(ps) != 1 {
 		t.Fatalf("profiles: %v", ps)
 	}
-	for _, name := range []string{"ssh", "rdp", "k8s", "mcp"} {
+	for _, name := range []string{"ssh", "rdp", "k8s"} {
 		if err := a.Store.PutPlugin(ctx, store.Plugin{Name: name, Kind: store.KindTerraform, Path: "/bin/x"}); !errors.Is(err, store.ErrReserved) {
 			t.Errorf("record %s written: %v", name, err)
 		}

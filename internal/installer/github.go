@@ -7,8 +7,6 @@ import (
 	"os"
 	"regexp"
 	"strings"
-
-	"github.com/rangertaha/mcpd/internal/store"
 )
 
 var errNoAsset = errors.New("no release asset for this platform")
@@ -83,7 +81,7 @@ func (in *Installer) api() string {
 	return "https://api.github.com"
 }
 
-func (in *Installer) installGitHub(ctx context.Context, src Source, kind, name string) (*Result, error) {
+func (in *Installer) installGitHub(ctx context.Context, src Source, name string) (*Result, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/releases/latest", in.api(), src.Owner, src.Repo)
 	if src.Version != "" {
 		url = fmt.Sprintf("%s/repos/%s/%s/releases/tags/%s", in.api(), src.Owner, src.Repo, src.Version)
@@ -129,18 +127,13 @@ func (in *Installer) installGitHub(ctx context.Context, src Source, kind, name s
 		return nil, fmt.Errorf("%s %s publishes no checksum for %s; refusing to install (use --insecure to override)", src, rel.TagName, asset.Name)
 	}
 	pick := func(base string) bool {
-		if kind == store.KindTerraform {
-			return strings.HasPrefix(base, "terraform-provider-")
-		}
-		l := strings.ToLower(base)
-		return !strings.HasSuffix(l, ".md") && !strings.HasPrefix(l, "license") && !strings.HasPrefix(l, "readme") &&
-			!strings.HasSuffix(l, ".txt") && !strings.HasSuffix(l, ".json")
+		return strings.HasPrefix(base, "terraform-provider-")
 	}
 	bin, binSum, err := in.extract(file, asset.Name, name, rel.TagName, pick)
 	if err != nil {
 		return nil, err
 	}
-	return &Result{Kind: kind, Name: name, Version: rel.TagName, Path: bin, Source: Source{Kind: FromGitHub, Owner: src.Owner, Repo: src.Repo}.String(), SHA256: binSum}, nil
+	return &Result{Name: name, Version: rel.TagName, Path: bin, Source: Source{Kind: FromGitHub, Owner: src.Owner, Repo: src.Repo}.String(), SHA256: binSum}, nil
 }
 
 // sumsFile reports whether a release asset is a checksums list (not its
