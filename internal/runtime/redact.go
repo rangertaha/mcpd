@@ -2,7 +2,6 @@ package runtime
 
 import (
 	neturl "net/url"
-	"regexp"
 	"strings"
 )
 
@@ -58,30 +57,4 @@ func tokenLike(seg string) bool {
 		}
 	}
 	return letter && digit
-}
-
-var urlInText = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s"'<>]+`)
-
-// redactedError is an error whose text has its URLs redacted; it still
-// unwraps to the original, for errors.Is.
-type redactedError struct {
-	msg string
-	err error
-}
-
-func (e *redactedError) Error() string { return e.msg }
-func (e *redactedError) Unwrap() error { return e.err }
-
-// redactErr redacts every URL in err's text. A remote MCP server's URL
-// can hold an API key in its query, and HTTP errors print the URL whole.
-func redactErr(err error) error {
-	if err == nil {
-		return nil
-	}
-	msg := err.Error()
-	red := urlInText.ReplaceAllStringFunc(msg, RedactURL)
-	if red == msg {
-		return err
-	}
-	return &redactedError{msg: red, err: err}
 }

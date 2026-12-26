@@ -7,8 +7,7 @@ import (
 	"testing"
 )
 
-// plugin list shows every built-in provider, and only for the terraform
-// kind.
+// plugin list shows every built-in provider.
 func TestPluginListBuiltins(t *testing.T) {
 	base := t.TempDir()
 	for k, v := range map[string]string{"MCPD_CONFIG_DIR": base + "/c", "MCPD_STATE_DIR": base + "/s", "MCPD_CACHE_DIR": base + "/k",
@@ -23,12 +22,9 @@ func TestPluginListBuiltins(t *testing.T) {
 		return out.String()
 	}
 	all := list()
-	for _, n := range []string{"k8s", "mcp", "rdp", "ssh"} {
+	for _, n := range []string{"k8s", "rdp", "ssh"} {
 		if !strings.Contains(all, "\n"+n+" ") {
 			t.Errorf("built-in %s missing:\n%s", n, all)
 		}
-	}
-	if out := list("--kind", "mcp"); strings.Contains(out, "builtin") {
-		t.Errorf("built-ins listed as MCP servers:\n%s", out)
 	}
 }

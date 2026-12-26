@@ -5,13 +5,12 @@
 [![Go](https://img.shields.io/github/go-mod/go-version/rangertaha/mcpd)](go.mod)
 [![License: GPL v3+](https://img.shields.io/github/license/rangertaha/mcpd)](LICENSE)
 
-**Model Context Protocol orchestration layer for AI agents and their human operators.**
+**Terraform provider orchestration for AI agents and their human operators.**
 
-mcpd is a Model Context Protocol orchestration layer for DevOps-focused AI
-agents and the engineers who work with them. It manages infrastructure through
-Terraform providers, giving agents infrastructure-as-memory: state they can
-query instead of rediscovering. It's built to cut the tokens an agent spends
-orchestrating tools and resources.
+mcpd runs Terraform providers for DevOps-focused AI agents and the engineers
+who work with them. Agents reach it over the Model Context Protocol (MCP). It
+gives them infrastructure-as-memory: state they can query instead of
+rediscovering. It's built to cut the tokens an agent spends managing resources.
 
 > Pre-release. Packages are published with each tagged release, starting with
 > v0.0.1.
@@ -21,16 +20,13 @@ orchestrating tools and resources.
 ![mcpd architecture](docs/diagrams/02-architecture.svg)
 
 An agent sends mcpd one request, for example "apply this plan", and mcpd does
-the work: it builds the dependency graph, runs every Terraform provider and
-MCP server call in order (in parallel where it can), and records the result.
-Afterwards the agent reads what exists from mcpd's state instead of calling
+the work: it builds the dependency graph, runs every Terraform provider
+call in order (in parallel where it can), and records the result. Afterwards
+the agent reads what exists from mcpd's state instead of calling
 the cloud again.
 
 - **Terraform providers, unchanged.** Any provider from the Terraform or
   OpenTofu Registry, plugin protocol 5 or 6. Providers are installed on demand.
-- **MCP servers as resources.** Local (stdio) or remote (HTTP) MCP servers are
-  called from plans like any other provider, through the built-in `mcp`
-  provider.
 - **Hosts and clusters.** Built-in `ssh`, `rdp` (WinRM) and `k8s` providers
   keep connections open and give agents shells, commands and file copies on
   the machines a plan manages.
@@ -128,10 +124,9 @@ echo -n "$TOKEN" | mcpd secret set github/token --description "GitHub token"
 mcpd secret set ssh/deploy_key --file ~/.ssh/id_ed25519
 mcpd secret list                          # names only
 
-# Plugins: Terraform providers and MCP servers
+# Plugins: Terraform providers
 mcpd plugin install tf:hashicorp/random               # Terraform Registry
-mcpd plugin install github/github-mcp-server          # GitHub release
-mcpd plugin add tracker https://mcp.example.com/mcp --header Authorization=secret:tracker_auth
+mcpd plugin install hashicorp/terraform-provider-local@v2.5.2   # GitHub
 mcpd plugin list
 
 # Resources of any provider, one flag per attribute

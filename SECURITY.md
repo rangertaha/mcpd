@@ -25,5 +25,4 @@ are in scope:
 - files the service creates readable by other users;
 - the HTTP listener accepting requests without the bearer token.
 
-Problems in a third-party Terraform provider or MCP server belong with that
-project.
+Problems in a third-party Terraform provider belong with that project.

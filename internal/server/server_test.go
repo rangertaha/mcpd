@@ -178,9 +178,9 @@ func TestAgentWorkflow(t *testing.T) {
 	}
 
 	// Schema, refusals and cleanup.
-	sc := c.ok("plugin_schema", map[string]any{"name": "mcp"})
-	if len(sc["resources"].([]any)) != 1 {
-		t.Fatalf("mcp schema %v", sc)
+	sc := c.ok("plugin_schema", map[string]any{"name": "ssh"})
+	if len(sc["resources"].([]any)) == 0 {
+		t.Fatalf("ssh schema %v", sc)
 	}
 	if text, isErr := c.call("plan_delete", map[string]any{"name": "site"}); !isErr || !strings.Contains(text, "still manages 2") {
 		t.Fatalf("delete guard %s", text)

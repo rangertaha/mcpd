@@ -17,8 +17,6 @@ First release.
 - Terraform providers over plugin protocol 5 and 6, installed from the
   Terraform or OpenTofu Registry, GitHub releases or a local path, with
   checksums verified and versions locked per plan.
-- MCP servers, local (stdio) or remote (HTTP), installed and called through
-  the built-in `mcp` provider.
 - Built-in `ssh`, `rdp` (WinRM) and `k8s` providers: hosts and clusters as
   resources, with pooled connections, shells, commands, file copies, port
   forwards and pinned host keys and certificates.

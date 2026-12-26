@@ -14,7 +14,7 @@ type Counter struct {
 }
 
 // SettingsCounter is bumped whenever a secret or a plugin's settings
-// change: running MCP sessions compare it before each call.
+// change: warm providers compare it before each use.
 const SettingsCounter = "settings"
 
 func bump(tx *gorm.DB, name string) error {

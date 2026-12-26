@@ -1,6 +1,5 @@
-// Package metrics measures mcpd for Prometheus. Terraform providers and
-// MCP servers expose no metrics of their own, so mcpd times every call
-// it makes to them.
+// Package metrics measures mcpd for Prometheus. Terraform providers
+// expose no metrics of their own, so mcpd times every call it makes to them.
 package metrics
 
 import (
@@ -32,13 +31,7 @@ var (
 	ProviderStartSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name: "mcpd_provider_start_seconds", Help: "Time to start a provider and load its schema.", Buckets: buckets,
 	}, []string{"plugin"})
-	PoolSize = prometheus.NewGauge(prometheus.GaugeOpts{Name: "mcpd_provider_pool_size", Help: "Warm providers in the pool."})
-	MCPCall  = prometheus.NewHistogramVec(prometheus.HistogramOpts{
-		Name: "mcpd_mcp_call_seconds", Help: "Duration of MCP tool calls to managed servers.", Buckets: buckets,
-	}, []string{"server"})
-	MCPErrors = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "mcpd_mcp_call_errors_total", Help: "MCP tool calls that failed or returned an error result.",
-	}, []string{"server"})
+	PoolSize   = prometheus.NewGauge(prometheus.GaugeOpts{Name: "mcpd_provider_pool_size", Help: "Warm providers in the pool."})
 	RunSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name: "mcpd_run_seconds", Help: "Duration of plan runs.", Buckets: buckets,
 	}, []string{"action", "status"})
@@ -60,7 +53,7 @@ var (
 
 func init() {
 	Registry.MustRegister(ProviderRPC, ProviderErrors, ProviderStarts, ProviderStartSeconds, PoolSize,
-		MCPCall, MCPErrors, RunSeconds, NodeSeconds, RunsActive, AgentTool, ConnectOp, ConnectErrors, Connections,
+		RunSeconds, NodeSeconds, RunsActive, AgentTool, ConnectOp, ConnectErrors, Connections,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 }
 

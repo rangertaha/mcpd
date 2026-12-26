@@ -14,27 +14,26 @@ import (
 )
 
 func pluginCmd(g *globals) *cli.Command {
-	cmd := &cli.Command{Name: "plugin", Aliases: []string{"plugins"}, Usage: "Install and manage Terraform providers and MCP servers"}
+	cmd := &cli.Command{Name: "plugin", Aliases: []string{"plugins"}, Usage: "Install and manage Terraform providers"}
 
-	var kind, name string
+	var name string
 	var insecure bool
 	install := &cli.Command{
 		Name:      "install",
 		ArgsUsage: "SOURCE",
 		Usage:     "Install or upgrade a plugin",
 		Description: `Install or upgrade a plugin. SOURCE is one of:
-  owner/repo[@tag]                GitHub release (MCP servers, providers)
+  owner/repo[@tag]                GitHub release of a provider
   tf:namespace/name[@version]     Terraform Registry provider
   tofu:namespace/name[@version]   OpenTofu Registry provider
   ./path/to/binary                local executable
 Release checksums are verified; --insecure allows releases without them.`,
-		UsageText: `  mcpd plugin install github/github-mcp-server
-  mcpd plugin install tf:hashicorp/aws
+		UsageText: `  mcpd plugin install tf:hashicorp/aws
   mcpd plugin install hashicorp/terraform-provider-local@v2.5.2`,
 		Action: run(exact(1), func(ctx context.Context, cmd *cli.Command, args []string) error {
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
 				a.Installer.Insecure = insecure
-				p, cleared, err := a.InstallCleared(ctx, args[0], kind, name)
+				p, cleared, err := a.InstallCleared(ctx, args[0], name)
 				if err == nil {
 					if note := clearedNote(cleared); note != "" {
 						fmt.Fprintf(g.stderr, "note: %s now comes from %s, so %s; set them again with mcpd plugin configure\n", p.Name, p.Source, note)
@@ -46,55 +45,25 @@ Release checksums are verified; --insecure allows releases without them.`,
 				if g.json {
 					return g.printJSON(p)
 				}
-				return g.done(map[string]any{"name": p.Name, "version": p.Version, "kind": p.Kind, "source": p.Source}, "installed %s %s (%s) from %s", p.Name, p.Version, p.Kind, p.Source)
+				return g.done(map[string]any{"name": p.Name, "version": p.Version, "kind": p.Kind, "source": p.Source}, "installed %s %s from %s", p.Name, p.Version, p.Source)
 			})
 		}),
 	}
-	install.Flags = append(install.Flags, &cli.StringFlag{Name: "kind", Usage: "terraform or mcp (default: guessed from the source)", Destination: &kind})
 	install.Flags = append(install.Flags, &cli.StringFlag{Name: "name", Usage: "plugin name (default: derived from the source)", Destination: &name})
 	install.Flags = append(install.Flags, &cli.BoolFlag{Name: "insecure", Usage: "install even if the release publishes no checksums", Destination: &insecure})
-
-	var transport string
-	var headers []string
-	add := &cli.Command{
-		Name:      "add",
-		ArgsUsage: "NAME URL",
-		Usage:     "Register a remote MCP server",
-		UsageText: `  mcpd plugin add tracker https://mcp.example.com/mcp --header Authorization=secret:tracker_auth`,
-		Action: run(exact(2), func(ctx context.Context, cmd *cli.Command, args []string) error {
-			h, err := kv(headers)
-			if err != nil {
-				return err
-			}
-			if len(headers) == 0 {
-				h = nil
-			}
-			return g.with(ctx, func(ctx context.Context, a *app.App) error {
-				p, err := a.AddRemote(ctx, args[0], args[1], transport, h)
-				if err != nil {
-					return err
-				}
-				return g.done(map[string]any{"name": p.Name, "url": p.URL}, "added %s (%s)", p.Name, p.URL)
-			})
-		}),
-	}
-	add.Flags = append(add.Flags, &cli.StringFlag{Name: "transport", Usage: "http (Streamable HTTP, default) or sse", Destination: &transport})
-	add.Flags = append(add.Flags, &cli.StringSliceFlag{Name: "header", Usage: "HTTP header KEY=VALUE; VALUE may be secret:NAME (repeatable)", Destination: &headers})
 
 	list := &cli.Command{
 		Name:  "list",
 		Usage: "List plugins",
 		Action: run(exact(0), func(ctx context.Context, cmd *cli.Command, _ []string) error {
 			return g.with(ctx, func(ctx context.Context, a *app.App) error {
-				ps, err := a.Store.ListPlugins(ctx, kind, "")
+				ps, err := a.Store.ListPlugins(ctx, "", "")
 				if err != nil {
 					return err
 				}
 				var rows [][]string
-				if kind == "" || kind == store.KindTerraform {
-					for _, n := range app.Builtins() {
-						rows = append(rows, []string{n, store.KindTerraform, "builtin", "-", "yes"})
-					}
+				for _, n := range app.Builtins() {
+					rows = append(rows, []string{n, store.KindTerraform, "builtin", "-", "yes"})
 				}
 				for _, p := range ps {
 					src := p.Source
@@ -107,7 +76,6 @@ Release checksums are verified; --insecure allows releases without them.`,
 			})
 		}),
 	}
-	list.Flags = append(list.Flags, &cli.StringFlag{Name: "kind", Usage: "only terraform or mcp", Destination: &kind})
 
 	show := &cli.Command{
 		Name:      "show",
@@ -131,12 +99,11 @@ Release checksums are verified; --insecure allows releases without them.`,
 		Name:      "configure",
 		ArgsUsage: "NAME",
 		Usage:     "Set a plugin's env, provider config or args",
-		Description: `Set a plugin's environment (or headers for remote MCP servers), provider
-configuration or command arguments. Values may reference secrets:
+		Description: `Set a plugin's environment, provider configuration or command arguments. Values may reference secrets:
 env as secret:NAME, provider config as secret://NAME. An empty value
 (KEY=) removes the key. With --profile, the provider config is saved as
 a named configuration to use with: mcpd p NAME --profile PROFILE ...`,
-		UsageText: `  mcpd plugin configure github --env GITHUB_PERSONAL_ACCESS_TOKEN=secret:gh_token
+		UsageText: `  mcpd plugin configure github --env GITHUB_TOKEN=secret:gh_token
   mcpd plugin configure aws --config region=us-east-1 --config access_key=secret://aws_key
   mcpd plugin configure aws --profile prod --config region=eu-west-1`,
 		Action: run(exact(1), func(ctx context.Context, cmd *cli.Command, args []string) error {
@@ -224,7 +191,7 @@ a named configuration to use with: mcpd p NAME --profile PROFILE ...`,
 			})
 		}),
 	}
-	configure.Flags = append(configure.Flags, &cli.StringSliceFlag{Name: "env", Usage: "KEY=VALUE environment variable or header (repeatable)", Destination: &envs})
+	configure.Flags = append(configure.Flags, &cli.StringSliceFlag{Name: "env", Usage: "KEY=VALUE environment variable (repeatable)", Destination: &envs})
 	configure.Flags = append(configure.Flags, &cli.StringSliceFlag{Name: "config", Usage: "KEY=VALUE provider config attribute (repeatable)", Destination: &cfgs})
 	configure.Flags = append(configure.Flags, &cli.StringSliceFlag{Name: "arg", Usage: "command argument (repeatable; replaces the list)", Destination: &pargs})
 	configure.Flags = append(configure.Flags, &cli.BoolFlag{Name: "clear-args", Usage: "remove all arguments", Destination: &clearArgs})
@@ -289,8 +256,7 @@ a named configuration to use with: mcpd p NAME --profile PROFILE ...`,
 			})
 		}),
 	}
-	cmd.Commands = append(cmd.Commands, install, add, list, show, configure, remove, schema)
-	_ = store.KindMCP
+	cmd.Commands = append(cmd.Commands, install, list, show, configure, remove, schema)
 	return cmd
 }
 

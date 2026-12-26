@@ -1,8 +1,7 @@
 // Package engine executes plans: DAGs of Terraform resources and data
-// sources. MCP servers take part through the built-in "mcp" provider
-// (resource mcp_call, data sources mcp_read and mcp_tools). One request applies a whole plan; the
-// engine orders nodes by their references, runs independent nodes in
-// parallel and records each node as its own transaction.
+// sources. One request applies a whole plan; the engine orders nodes by
+// their references, runs independent nodes in parallel and records each
+// node as its own transaction.
 package engine
 
 import (
@@ -24,7 +23,6 @@ import (
 //	  "providers": {"local": {"plugin": "local", "config": {}}},
 //	  "data":      {"me":   {"type": "http", "config": {"url": "https://..."}}},
 //	  "resources": {"page": {"type": "local_file", "config": {"filename": "${var.dir}/index.html", "content": "..."}}},
-//	  "resources": {"notify": {"type": "mcp_call", "config": {"server": "slack", "tool": "post", "arguments": {"text": "${resource.page.id}"}}}},
 //	  "outputs":   {"path": "${resource.page.filename}"}
 //	}
 type Spec struct {
