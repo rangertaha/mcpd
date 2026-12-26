@@ -148,8 +148,9 @@ bump:
 	git rev-parse -q --verify "refs/tags/$$new" >/dev/null && { echo "tag $$new already exists"; exit 1; }; \
 	echo "Bumping $$latest -> $$new"; \
 	git tag -a "$$new" -m "Release $$new"; \
-	echo "Created tag $$new. Push it to trigger the release workflow:"; \
-	echo "  git push origin $$new"
+	echo "Created tag $$new. Push it, then start the release workflow on it:"; \
+	echo "  git push origin $$new"; \
+	echo "  gh workflow run release.yml --ref $$new -f tag=$$new"
 
 ## diagrams: draw docs/diagrams/*.svg from their sources (Graphviz)
 diagrams:

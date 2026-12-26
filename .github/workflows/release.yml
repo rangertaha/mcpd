@@ -4,8 +4,6 @@ name: Release
 # tar.gz archives, deb and rpm packages and checksums. CI runs first; a
 # tag not reachable from main is refused.
 on:
-  push:
-    tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
       tag:
