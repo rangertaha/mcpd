@@ -30,6 +30,9 @@ the cloud again.
 - **Hosts and clusters.** Built-in `ssh`, `rdp` (WinRM) and `k8s` providers
   keep connections open and give agents shells, commands and file copies on
   the machines a plan manages.
+- **Downloads.** The built-in `file` provider downloads files and folders from
+  websites and stores them on disk, or in S3, Google Cloud Storage or Azure
+  Blob, where other resources can use them.
 - **Plans as building blocks.** Plans have typed inputs and outputs and can be
   composed like modules. Runs are concurrent, cancellable and recorded with
   every change.
@@ -133,6 +136,15 @@ mcpd plugin list
 mcpd p random help
 mcpd p ssh host create --ref web --host 203.0.113.10 --user deploy --private-key-secret deploy_key
 mcpd p ssh host list
+
+# Files and folders from websites, stored in mcpd's state directory
+mcpd p file download create --ref data --url https://example.com/data.csv
+mcpd p file folder create --ref logs --url https://example.com/logs/ --include '*.gz'
+
+# Store them in a bucket instead (--profile NAME before configure keeps both)
+mcpd secret set file/aws_key --file key.txt
+mcpd p file --storage s3 --bucket my-bucket --region us-east-1 \
+  --access-key-id AKIA... --secret-access-key secret://aws_key configure
 
 # Shells on the hosts and clusters plans manage
 mcpd connect web

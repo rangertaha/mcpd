@@ -49,6 +49,10 @@ func (s *Store) DeleteCatalogs(ctx context.Context, plugin string) error {
 	return s.with(ctx).Where("plugin = ?", plugin).Delete(&CatalogEntry{}).Error
 }
 
+// DefaultProfile holds the configuration of a built-in provider, which
+// has no plugin record, and the attribute defaults of any provider.
+const DefaultProfile = "default"
+
 // PutProfile stores a named provider configuration.
 func (s *Store) PutProfile(ctx context.Context, p Profile) error {
 	return s.with(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&p).Error

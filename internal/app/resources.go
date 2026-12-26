@@ -13,6 +13,7 @@ import (
 
 	"github.com/rangertaha/mcpd/internal/catalog"
 	"github.com/rangertaha/mcpd/internal/engine"
+	"github.com/rangertaha/mcpd/internal/fileprovider"
 	"github.com/rangertaha/mcpd/internal/k8sprovider"
 	"github.com/rangertaha/mcpd/internal/rdpprovider"
 	"github.com/rangertaha/mcpd/internal/sshprovider"
@@ -22,14 +23,17 @@ import (
 
 // DefaultProfile is the provider configuration used without --profile:
 // the plugin's own config.
-const DefaultProfile = "default"
+const DefaultProfile = store.DefaultProfile
 
 var resourceNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
 // ProviderNames lists the Terraform providers usable from the provider
 // commands: the built-in ones and every installed Terraform plugin.
 func (a *App) ProviderNames(ctx context.Context) ([]string, error) {
-	names := map[string]bool{sshprovider.Name: true, rdpprovider.Name: true, k8sprovider.Name: true}
+	names := map[string]bool{}
+	for _, n := range builtinNames {
+		names[n] = true
+	}
 	ps, err := a.Store.ListPlugins(ctx, store.KindTerraform, "")
 	if err != nil {
 		return nil, err
@@ -53,6 +57,8 @@ func builtinSchema(name string) *tfplugin.ProviderSchema {
 		return rdpprovider.Schema()
 	case k8sprovider.Name:
 		return k8sprovider.Schema()
+	case fileprovider.Name:
+		return fileprovider.Schema()
 	}
 	return nil
 }
@@ -127,6 +133,12 @@ func (a *App) ProviderConfig(ctx context.Context, provider, profile string, over
 		if p, err := a.Store.GetPlugin(ctx, provider); err == nil {
 			for k, v := range p.Config {
 				cfg[k] = v
+			}
+		} else if builtin(provider) {
+			if p, err := a.Store.GetProfile(ctx, provider, DefaultProfile); err == nil {
+				for k, v := range p.Config {
+					cfg[k] = v
+				}
 			}
 		}
 	} else {

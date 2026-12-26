@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"github.com/rangertaha/mcpd/internal/config"
 	"github.com/rangertaha/mcpd/internal/connect"
 	"github.com/rangertaha/mcpd/internal/engine"
+	"github.com/rangertaha/mcpd/internal/fileprovider"
 	"github.com/rangertaha/mcpd/internal/installer"
 	"github.com/rangertaha/mcpd/internal/k8scon"
 	"github.com/rangertaha/mcpd/internal/k8sprovider"
@@ -172,7 +174,7 @@ func builtin(name string) bool {
 }
 
 // builtinNames are the providers mcpd runs in process.
-var builtinNames = []string{sshprovider.Name, rdpprovider.Name, k8sprovider.Name}
+var builtinNames = []string{sshprovider.Name, rdpprovider.Name, k8sprovider.Name, fileprovider.Name}
 
 // Builtins returns the names of the built-in Terraform providers, sorted.
 func Builtins() []string {
@@ -191,6 +193,10 @@ func (a *App) start(ctx context.Context, plugin string) (tfplugin.Interface, sto
 			p = rdpprovider.New(a.Win)
 		case k8sprovider.Name:
 			p = k8sprovider.New(a.K8s)
+		case fileprovider.Name:
+			d := a.Dirs
+			p = fileprovider.New(fileprovider.Dirs{Files: d.Files(), Spool: filepath.Join(d.Cache, "downloads"),
+				Protected: []string{d.Config, d.State, d.Cache, d.Runtime}})
 		}
 		return metrics.Instrument(plugin, p), store.Plugin{Name: plugin, Kind: store.KindTerraform, Source: "builtin", Enabled: true}, nil
 	}
