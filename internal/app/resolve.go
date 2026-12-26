@@ -162,7 +162,7 @@ func (r *resolver) Resolve(ctx context.Context, plan, plugin string, decl *engin
 			// Locked but not on disk (pruned, new host): fetch that exact version.
 			exact := src
 			exact.Version = l.Version
-			res, err := r.a.Installer.Install(ctx, exact, store.KindTerraform, plugin)
+			res, err := r.a.Installer.Install(ctx, exact, plugin)
 			if err != nil {
 				return "", fmt.Errorf("install locked %s %s: %w", want, l.Version, err)
 			}
@@ -203,7 +203,7 @@ func (r *resolver) Resolve(ctx context.Context, plan, plugin string, decl *engin
 		ver, path = installed.Version, installed.Path
 	} else {
 		r.a.Log.Info("installing provider", "plan", plan, "provider", want, "constraint", src.Version)
-		res, err := r.a.Installer.Install(ctx, src, store.KindTerraform, plugin)
+		res, err := r.a.Installer.Install(ctx, src, plugin)
 		if err != nil {
 			return "", err
 		}

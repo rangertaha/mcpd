@@ -19,7 +19,6 @@ import (
 
 	"github.com/rangertaha/mcpd/internal"
 	"github.com/rangertaha/mcpd/internal/app"
-	"github.com/rangertaha/mcpd/internal/connect"
 	"github.com/rangertaha/mcpd/internal/engine"
 	"github.com/rangertaha/mcpd/internal/installer"
 	"github.com/rangertaha/mcpd/internal/metrics"
@@ -29,7 +28,7 @@ import (
 )
 
 // Instructions are sent to agents when they connect.
-const Instructions = `mcpd runs plans: DAGs of Terraform resources and data sources, including MCP tool calls through the built-in "mcp" provider (resource mcp_call, data sources mcp_read and mcp_tools).
+const Instructions = `mcpd runs plans: DAGs of Terraform resources and data sources.
 
 Work in as few calls as possible:
 - Plans are building blocks: typed inputs and outputs, instructions, prompts. plan_search shows their signatures; a plan uses others under "modules" ({"plan": NAME, "inputs": {...}}) and reads their outputs as ${module.NAME.OUTPUT}. The whole composition runs as one DAG.
@@ -85,15 +84,14 @@ var errReadOnly = errors.New("mcpd is in read-only mode (setting read_only): thi
 var toolNames sync.Map // *mcp.Server -> *sync.Map of names
 
 // openWorld lists the tools that reach outside mcpd: providers, hosts,
-// pods, MCP servers or the network. The rest work on mcpd's own state.
+// pods or the network. The rest work on mcpd's own state.
 var openWorld = map[string]bool{
 	"shell_exec": true, "shell_open": true, "pod_list": true,
 	"file_read": true, "file_write": true, "file_copy": true,
 	"provider_test": true, "resource_get": true, "resource_create": true,
 	"resource_update": true, "resource_delete": true, "resource_import": true,
 	"data_read": true, "plan_run": true, "plan_import": true,
-	"plugin_install": true, "plugin_add_remote": true, "plugin_schema": true,
-	"server_tools": true, "server_call": true,
+	"plugin_install": true, "plugin_schema": true,
 }
 
 // tool registers an agent tool: every tool goes through here, which
@@ -255,48 +253,28 @@ type importIn struct {
 }
 
 type pluginListIn struct {
-	Kind  string `json:"kind,omitempty" jsonschema:"terraform or mcp"`
 	Query string `json:"query,omitempty"`
 }
 
 type pluginInstallIn struct {
 	Source string `json:"source" jsonschema:"owner/repo[@tag], tf:namespace/name[@version] or a local path"`
 	Name   string `json:"name,omitempty" jsonschema:"plugin name (default derived from the source)"`
-	Kind   string `json:"kind,omitempty" jsonschema:"terraform or mcp (default guessed)"`
-}
-
-type pluginRemoteIn struct {
-	Name      string            `json:"name"`
-	URL       string            `json:"url" jsonschema:"remote MCP endpoint"`
-	Transport string            `json:"transport,omitempty" jsonschema:"http (Streamable HTTP, default) or sse"`
-	Headers   map[string]string `json:"headers,omitempty" jsonschema:"HTTP headers; values may be secret:NAME"`
 }
 
 type pluginConfigureIn struct {
 	Name    string            `json:"name"`
 	Config  map[string]any    `json:"config,omitempty" jsonschema:"provider configuration; may reference ${secret.NAME}, ${var.X} is not available here"`
-	Env     map[string]string `json:"env,omitempty" jsonschema:"environment (or headers for remote servers); values may be secret:NAME; empty string removes a key"`
+	Env     map[string]string `json:"env,omitempty" jsonschema:"environment; values may be secret:NAME; empty string removes a key"`
 	Args    []string          `json:"args,omitempty"`
 	Enabled *bool             `json:"enabled,omitempty"`
 }
 
 type schemaIn struct {
-	Name   string `json:"name" jsonschema:"plugin name (mcp for the built-in provider)"`
+	Name   string `json:"name" jsonschema:"plugin name, or a built-in provider such as ssh"`
 	Type   string `json:"type,omitempty" jsonschema:"resource or data source type to describe in full; types are listed when empty"`
 	Query  string `json:"query,omitempty" jsonschema:"list only type names containing this text, such as s3 or instance"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"type names per page (default 100, at most 1000)"`
 	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor from the previous page"`
-}
-
-type serverToolsIn struct {
-	Server string `json:"server" jsonschema:"installed MCP server"`
-}
-
-type serverCallIn struct {
-	Server    string         `json:"server"`
-	Tool      string         `json:"tool"`
-	Arguments map[string]any `json:"arguments,omitempty"`
-	MaxOutput int            `json:"max_output,omitempty" jsonschema:"bytes of output to return (default 1 MiB, at most 16 MiB); longer output is cut and marked truncated"`
 }
 
 type secretListIn struct {
@@ -571,9 +549,9 @@ func (h *handlers) register(s *mcp.Server) {
 		})
 
 	// --- plugins ---
-	tool(s, "plugin_list", "List installed Terraform providers and MCP servers. The built-in providers ("+strings.Join(app.Builtins(), ", ")+") are always available and not listed.", readOnly,
+	tool(s, "plugin_list", "List installed Terraform providers. The built-in providers ("+strings.Join(app.Builtins(), ", ")+") are always available and not listed.", readOnly,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in pluginListIn) (any, error) {
-			ps, err := a.Store.ListPlugins(ctx, in.Kind, in.Query)
+			ps, err := a.Store.ListPlugins(ctx, "", in.Query)
 			if err != nil {
 				return nil, err
 			}
@@ -583,7 +561,7 @@ func (h *handlers) register(s *mcp.Server) {
 			}
 			return out, nil
 		})
-	tool(s, "plugin_install", "Install or upgrade a Terraform provider or MCP server from a GitHub release, the Terraform Registry or a local path. Checksums are verified.", write,
+	tool(s, "plugin_install", "Install or upgrade a Terraform provider from a GitHub release, the Terraform Registry or a local path. Checksums are verified.", write,
 		func(ctx context.Context, _ *mcp.CallToolRequest, in pluginInstallIn) (any, error) {
 			name := in.Name
 			if name == "" {
@@ -596,21 +574,7 @@ func (h *handlers) register(s *mcp.Server) {
 			if err := h.mutable(ctx, name); err != nil {
 				return nil, err
 			}
-			p, err := a.Install(ctx, in.Source, in.Kind, name)
-			if err != nil {
-				return nil, err
-			}
-			return pluginSummary(p), nil
-		})
-	tool(s, "plugin_add_remote", "Register a remote MCP server by URL (Streamable HTTP or SSE). Header values may be secret:NAME, naming a secret stored for this plugin (NAME/...).", write,
-		func(ctx context.Context, _ *mcp.CallToolRequest, in pluginRemoteIn) (any, error) {
-			if err := h.mutable(ctx, in.Name); err != nil {
-				return nil, err
-			}
-			if err := h.ownSecretsOnly(ctx, in.Name, in.Headers, nil); err != nil {
-				return nil, err
-			}
-			p, err := a.AddRemote(ctx, in.Name, in.URL, in.Transport, in.Headers)
+			p, err := a.Install(ctx, in.Source, name)
 			if err != nil {
 				return nil, err
 			}
@@ -685,31 +649,6 @@ func (h *handlers) register(s *mcp.Server) {
 				return nil, fmt.Errorf("%s has no resource or data source %q", in.Name, in.Type)
 			}
 			return out, nil
-		})
-	tool(s, "server_tools", "List the tools of an installed MCP server.", readOnly,
-		func(ctx context.Context, _ *mcp.CallToolRequest, in serverToolsIn) (any, error) {
-			ts, err := a.Sessions.Tools(ctx, in.Server)
-			if err != nil {
-				return nil, err
-			}
-			out := make([]map[string]any, 0, len(ts))
-			for _, t := range ts {
-				out = append(out, map[string]any{"name": t.Name, "description": t.Description, "input_schema": t.InputSchema})
-			}
-			return out, nil
-		})
-	tool(s, "server_call", "Call a tool on an installed MCP server directly, outside any plan. For calls that should be recorded in state, use a plan with resource mcp_call.", destructive,
-		func(ctx context.Context, _ *mcp.CallToolRequest, in serverCallIn) (any, error) {
-			res, err := a.Sessions.Call(ctx, in.Server, in.Tool, in.Arguments)
-			if err != nil {
-				return nil, err
-			}
-			n := in.MaxOutput
-			if n <= 0 {
-				n = connect.DefaultOutput
-			}
-			res.Limit(min(n, connect.MaxOutput))
-			return res, nil
 		})
 
 	// --- secrets ---

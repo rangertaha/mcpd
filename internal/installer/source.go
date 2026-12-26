@@ -1,6 +1,6 @@
-// Package installer installs Terraform providers and MCP servers from
-// GitHub releases, the Terraform Registry or a local path, verifying
-// checksums before anything is put in place.
+// Package installer installs Terraform providers from GitHub releases, the
+// Terraform Registry or a local path, verifying checksums before anything
+// is put in place.
 package installer
 
 import (
@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-
-	"github.com/rangertaha/mcpd/internal/store"
 )
 
 // Source kinds.
@@ -130,21 +128,8 @@ func (s Source) String() string {
 	return out
 }
 
-// GuessKind says whether a source is a Terraform provider or an MCP server.
-func (s Source) GuessKind() string {
-	base := s.Repo
-	if s.Kind == FromLocal {
-		base = filepath.Base(s.Path)
-	}
-	if s.Kind == FromRegistry || strings.HasPrefix(base, "terraform-provider-") {
-		return store.KindTerraform
-	}
-	return store.KindMCP
-}
-
-// GuessName is the default plugin name: the provider type for providers
-// (terraform-provider-aws -> aws), the server's short name for MCP
-// servers (github-mcp-server -> github).
+// GuessName is the default plugin name: the provider type
+// (terraform-provider-aws -> aws).
 func (s Source) GuessName() string {
 	base := s.Repo
 	if s.Kind == FromLocal {
@@ -154,17 +139,5 @@ func (s Source) GuessName() string {
 	if s.Kind == FromRegistry {
 		return base
 	}
-	if n, ok := strings.CutPrefix(base, "terraform-provider-"); ok {
-		return n
-	}
-	for _, affix := range []string{"-mcp-server", "-mcp", "mcp-server-", "mcp-"} {
-		if strings.HasSuffix(affix, "-") {
-			if n, ok := strings.CutPrefix(base, affix); ok && n != "" {
-				return n
-			}
-		} else if n, ok := strings.CutSuffix(base, affix); ok && n != "" {
-			return n
-		}
-	}
-	return base
+	return strings.TrimPrefix(base, "terraform-provider-")
 }

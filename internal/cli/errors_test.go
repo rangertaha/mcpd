@@ -30,7 +30,7 @@ func TestMissingThingsReported(t *testing.T) {
 		{[]string{"run", "show", "999"}, `run "999": not found`},
 		{[]string{"state", "show", "nope"}, `plan "nope": not found`},
 		{[]string{"state", "history", "nope"}, `plan "nope": not found`},
-		{[]string{"plugin", "remove", "mcp"}, "built-in provider"},
+		{[]string{"plugin", "remove", "ssh"}, "built-in provider"},
 		{[]string{"context", "set", "_", "", "x"}, "context key is empty"},
 		{[]string{"context", "set", "_", "two words", "x"}, "no spaces"},
 		{[]string{"secret", "set", "pin", "--value", "123"}, "can't be scrubbed"},
@@ -171,7 +171,7 @@ func TestHelpAndJSONShapes(t *testing.T) {
 	if v := jsonOf("config", "get", "listen").(map[string]any); v["value"] != "127.0.0.1:18111" {
 		t.Errorf("config get: %v", v)
 	}
-	for _, c := range [][]string{{"context", "list"}, {"plugin", "list", "--kind", "mcp"}, {"secret", "list"}, {"forward", "list"}, {"run", "list"}, {"plan", "list"}} {
+	for _, c := range [][]string{{"context", "list"}, {"plugin", "list"}, {"secret", "list"}, {"forward", "list"}, {"run", "list"}, {"plan", "list"}} {
 		if v, ok := jsonOf(c...).([]any); !ok || len(v) != 0 {
 			t.Errorf("mcpd --json %s: %v, want []", strings.Join(c, " "), v)
 		}

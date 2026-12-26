@@ -91,11 +91,11 @@ func (g *globals) rerun(ctx context.Context) int { return g.execute(ctx) }
 func newRoot(g *globals, ctx context.Context) *cli.Command {
 	root := &cli.Command{
 		Name:  "mcpd",
-		Usage: "Model Context Protocol orchestration layer for AI agents and their human operators",
+		Usage: "Terraform provider orchestration for AI agents and their human operators",
 		Description: `A Terraform-compatible control plane for AI agents: run any Terraform provider
-and MCP server through one MCP server and one consistent CLI, with state,
-locks, drift detection, lifecycle protection and encrypted secrets, plus
-shells and port forwarding to connections and compute resources.
+through one MCP server and one consistent CLI, with state, locks, drift
+detection, lifecycle protection and encrypted secrets, plus shells and port
+forwarding to connections and compute resources.
 
 Agents connect over MCP (mcpd serve, or mcpd mcp on stdio) and apply a whole
 plan in one request. People use the same operations from this CLI.`,

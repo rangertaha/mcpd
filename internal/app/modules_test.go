@@ -4,19 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/rangertaha/mcpd/internal/runs"
-	"net/http"
-	"net/http/httptest"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"github.com/zclconf/go-cty/cty"
 	"gorm.io/gorm"
 
+	"github.com/rangertaha/mcpd/internal/engine"
+	"github.com/rangertaha/mcpd/internal/runs"
 	"github.com/rangertaha/mcpd/internal/store"
+	"github.com/rangertaha/mcpd/internal/tfplugin"
 )
 
 // A database made before plan_modules has its users filled in when it
@@ -70,28 +72,24 @@ func TestRunPlanBackgroundRefusesLaterVersion(t *testing.T) {
 	ctx := context.Background()
 	a := open(t)
 	started, release := make(chan struct{}), make(chan struct{})
-	srv := mcp.NewServer(&mcp.Implementation{Name: "hold"}, nil)
-	mcp.AddTool(srv, &mcp.Tool{Name: "hold"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
-		close(started)
-		<-release
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil, nil
-	})
-	hs := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
-	defer hs.Close()
-	defer a.Sessions.Close() // before the server, which waits for open streams
-	if _, err := a.AddRemote(ctx, "holder", hs.URL, "http", nil); err != nil {
+	bin := filepath.Join(t.TempDir(), "terraform-provider-mcpdtest")
+	if out, err := exec.Command("go", "build", "-o", bin, "../testprovider").CombinedOutput(); err != nil {
+		t.Fatal(string(out))
+	}
+	if _, err := a.Install(ctx, bin, ""); err != nil {
 		t.Fatal(err)
 	}
-	// The first run holds the plan inside a tool call.
+	a.Engine.Providers = &heldProviders{ProviderSource: a.Engine.Providers, started: started, release: release}
+	// The first run holds the plan while it waits for its provider.
 	first, err := a.RunPlan(ctx, LocalPerson(), RunPlanRequest{Name: "p", Action: "apply", Background: true,
-		Spec: json.RawMessage(`{"resources":{"h":{"type":"mcp_call","config":{"server":"holder","tool":"hold"}}}}`)})
+		Spec: json.RawMessage(`{"resources":{"h":{"type":"mcpdtest_file","config":{"filename":"` + filepath.Join(t.TempDir(), "h") + `","content":"x"}}}}`)})
 	if err != nil || first.Job == nil {
 		t.Fatalf("first run: %+v %v", first, err)
 	}
 	select {
 	case <-started:
 	case <-time.After(30 * time.Second):
-		t.Fatal("first run never reached the tool")
+		t.Fatal("first run never asked for its provider")
 	}
 	spec := func(v string) json.RawMessage { return json.RawMessage(`{"outputs":{"o":{"value":"` + v + `"}}}`) }
 	res, err := a.RunPlan(ctx, DefaultAgent, RunPlanRequest{Name: "p", Action: "apply", Spec: spec("ours"), Queue: true, Background: true})
@@ -120,4 +118,18 @@ func TestRunPlanBackgroundRefusesLaterVersion(t *testing.T) {
 		}
 		t.Fatalf("queued run after a concurrent update: %v (outputs %v)", err, outs)
 	}
+}
+
+// heldProviders closes started when a run first asks for a provider, and
+// hands none out until release is closed.
+type heldProviders struct {
+	engine.ProviderSource
+	once             sync.Once
+	started, release chan struct{}
+}
+
+func (h *heldProviders) Acquire(ctx context.Context, plugin string, config func(*tfplugin.ProviderSchema) (cty.Value, error)) (tfplugin.Interface, store.Plugin, func(), error) {
+	h.once.Do(func() { close(h.started) })
+	<-h.release
+	return h.ProviderSource.Acquire(ctx, plugin, config)
 }

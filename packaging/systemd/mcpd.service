@@ -1,5 +1,5 @@
 [Unit]
-Description=mcpd: Model Context Protocol orchestration layer for AI agents
+Description=mcpd: Terraform provider orchestration for AI agents
 Documentation=https://github.com/rangertaha/mcpd
 After=network-online.target
 Wants=network-online.target
@@ -30,8 +30,7 @@ ConfigurationDirectoryMode=0700
 # it elsewhere, as a systemd credential, uncomment and point at the file:
 #LoadCredential=secret.key:/etc/credstore/mcpd.secret.key
 
-# Hardening. Providers and MCP servers run as children of mcpd and get the
-# same sandbox: they can write to the directories above and a private /tmp.
+# Hardening. Providers run as children of mcpd and get the same sandbox: they can write to the directories above and a private /tmp.
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

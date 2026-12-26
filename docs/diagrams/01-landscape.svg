@@ -1,155 +1,130 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
-<svg role="img" aria-labelledby="01-landscape-title 01-landscape-desc" width="773pt" height="504pt"
- viewBox="0.00 0.00 773.00 504.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<svg role="img" aria-labelledby="01-landscape-title 01-landscape-desc" width="773pt" height="396pt"
+ viewBox="0.00 0.00 773.00 396.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
 <title id="01-landscape-title">Without and with mcpd</title>
-<desc id="01-landscape-desc">Left, an agent talks to many MCP servers and cloud APIs directly, each with its own tools, credentials and no shared state. Right, the agent talks to mcpd alone, which runs the Terraform providers and MCP servers behind one MCP server, with state, locks and sealed secrets.</desc>
-<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 500)">
+<desc id="01-landscape-desc">Left, an agent talks to many cloud APIs and hosts directly, each with its own tools, credentials and no shared state. Right, the agent talks to mcpd alone, which runs the Terraform providers behind one MCP server, with state, locks and sealed secrets.</desc>
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 392)">
 <title>landscape</title>
 <g id="clust1" class="cluster">
 <title>cluster_without</title>
-<path fill="none" stroke="#9ca3af" stroke-dasharray="5,2" d="M20,-8C20,-8 521.38,-8 521.38,-8 527.38,-8 533.38,-14 533.38,-20 533.38,-20 533.38,-286 533.38,-286 533.38,-292 527.38,-298 521.38,-298 521.38,-298 20,-298 20,-298 14,-298 8,-292 8,-286 8,-286 8,-20 8,-20 8,-14 14,-8 20,-8"/>
-<text xml:space="preserve" text-anchor="middle" x="270.69" y="-282.6" font-family="Helvetica,sans-Serif" font-size="12.00" fill="#6b7280">Without mcpd</text>
+<path fill="none" stroke="#9ca3af" stroke-dasharray="5,2" d="M20,-8C20,-8 515,-8 515,-8 521,-8 527,-14 527,-20 527,-20 527,-232 527,-232 527,-238 521,-244 515,-244 515,-244 20,-244 20,-244 14,-244 8,-238 8,-232 8,-232 8,-20 8,-20 8,-14 14,-8 20,-8"/>
+<text xml:space="preserve" text-anchor="middle" x="267.5" y="-228.6" font-family="Helvetica,sans-Serif" font-size="12.00" fill="#6b7280">Without mcpd</text>
 </g>
 <g id="clust3" class="cluster">
 <title>cluster_with</title>
-<path fill="none" stroke="#9ca3af" stroke-dasharray="5,2" d="M102.5,-306C102.5,-306 745,-306 745,-306 751,-306 757,-312 757,-318 757,-318 757,-476 757,-476 757,-482 751,-488 745,-488 745,-488 102.5,-488 102.5,-488 96.5,-488 90.5,-482 90.5,-476 90.5,-476 90.5,-318 90.5,-318 90.5,-312 96.5,-306 102.5,-306"/>
-<text xml:space="preserve" text-anchor="middle" x="423.75" y="-472.6" font-family="Helvetica,sans-Serif" font-size="12.00" fill="#6b7280">With mcpd</text>
+<path fill="none" stroke="#9ca3af" stroke-dasharray="5,2" d="M102.5,-252C102.5,-252 745,-252 745,-252 751,-252 757,-258 757,-264 757,-264 757,-368 757,-368 757,-374 751,-380 745,-380 745,-380 102.5,-380 102.5,-380 96.5,-380 90.5,-374 90.5,-368 90.5,-368 90.5,-264 90.5,-264 90.5,-258 96.5,-252 102.5,-252"/>
+<text xml:space="preserve" text-anchor="middle" x="423.75" y="-364.6" font-family="Helvetica,sans-Serif" font-size="12.00" fill="#6b7280">With mcpd</text>
 </g>
 <!-- a1 -->
 <g id="node1" class="node">
 <title>a1</title>
-<path fill="#dbeafe" stroke="#3b82f6" stroke-width="1.4" d="M148.25,-160C148.25,-160 110.5,-160 110.5,-160 104.5,-160 98.5,-154 98.5,-148 98.5,-148 98.5,-136 98.5,-136 98.5,-130 104.5,-124 110.5,-124 110.5,-124 148.25,-124 148.25,-124 154.25,-124 160.25,-130 160.25,-136 160.25,-136 160.25,-148 160.25,-148 160.25,-154 154.25,-160 148.25,-160"/>
-<text xml:space="preserve" text-anchor="middle" x="129.38" y="-138.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#1e3a8a">AI agent</text>
+<path fill="#dbeafe" stroke="#3b82f6" stroke-width="1.4" d="M148.25,-122C148.25,-122 110.5,-122 110.5,-122 104.5,-122 98.5,-116 98.5,-110 98.5,-110 98.5,-98 98.5,-98 98.5,-92 104.5,-86 110.5,-86 110.5,-86 148.25,-86 148.25,-86 154.25,-86 160.25,-92 160.25,-98 160.25,-98 160.25,-110 160.25,-110 160.25,-116 154.25,-122 148.25,-122"/>
+<text xml:space="preserve" text-anchor="middle" x="129.38" y="-100.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#1e3a8a">AI agent</text>
 </g>
 <!-- s1 -->
 <g id="node2" class="node">
 <title>s1</title>
-<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M513.38,-52C513.38,-52 447.12,-52 447.12,-52 441.12,-52 435.12,-46 435.12,-40 435.12,-40 435.12,-28 435.12,-28 435.12,-22 441.12,-16 447.12,-16 447.12,-16 513.38,-16 513.38,-16 519.38,-16 525.38,-22 525.38,-28 525.38,-28 525.38,-40 525.38,-40 525.38,-46 519.38,-52 513.38,-52"/>
-<text xml:space="preserve" text-anchor="middle" x="480.25" y="-30.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">MCP server A</text>
+<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M507,-52C507,-52 453.5,-52 453.5,-52 447.5,-52 441.5,-46 441.5,-40 441.5,-40 441.5,-28 441.5,-28 441.5,-22 447.5,-16 453.5,-16 453.5,-16 507,-16 507,-16 513,-16 519,-22 519,-28 519,-28 519,-40 519,-40 519,-46 513,-52 507,-52"/>
+<text xml:space="preserve" text-anchor="middle" x="480.25" y="-30.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">cloud API A</text>
 </g>
 <!-- a1&#45;&gt;s1 -->
 <g id="edge1" class="edge">
 <title>a1&#45;&gt;s1</title>
-<path fill="none" stroke="#6b7280" d="M160.72,-131.03C206.35,-114.72 295.51,-83.58 372.5,-61 390.08,-55.84 409.45,-50.77 426.82,-46.43"/>
-<polygon fill="#6b7280" stroke="#6b7280" points="426.97,-48.92 433.17,-44.85 425.79,-44.16 426.97,-48.92"/>
+<path fill="none" stroke="#6b7280" d="M160.73,-97.91C221.86,-85.64 360.18,-57.89 432.78,-43.32"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="433.01,-45.78 439.39,-42 432.04,-40.97 433.01,-45.78"/>
 </g>
 <!-- s2 -->
 <g id="node3" class="node">
 <title>s2</title>
-<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M513.38,-106C513.38,-106 447.12,-106 447.12,-106 441.12,-106 435.12,-100 435.12,-94 435.12,-94 435.12,-82 435.12,-82 435.12,-76 441.12,-70 447.12,-70 447.12,-70 513.38,-70 513.38,-70 519.38,-70 525.38,-76 525.38,-82 525.38,-82 525.38,-94 525.38,-94 525.38,-100 519.38,-106 513.38,-106"/>
-<text xml:space="preserve" text-anchor="middle" x="480.25" y="-84.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">MCP server B</text>
+<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M507,-106C507,-106 453.5,-106 453.5,-106 447.5,-106 441.5,-100 441.5,-94 441.5,-94 441.5,-82 441.5,-82 441.5,-76 447.5,-70 453.5,-70 453.5,-70 507,-70 507,-70 513,-70 519,-76 519,-82 519,-82 519,-94 519,-94 519,-100 513,-106 507,-106"/>
+<text xml:space="preserve" text-anchor="middle" x="480.25" y="-84.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">cloud API B</text>
 </g>
 <!-- a1&#45;&gt;s2 -->
 <g id="edge2" class="edge">
 <title>a1&#45;&gt;s2</title>
-<path fill="none" stroke="#6b7280" d="M160.73,-137.3C220.11,-128.11 352.3,-107.65 426.36,-96.19"/>
-<polygon fill="#6b7280" stroke="#6b7280" points="426.62,-98.63 433.16,-95.13 425.87,-93.78 426.62,-98.63"/>
+<path fill="none" stroke="#6b7280" d="M160.73,-102.61C221.86,-99.8 360.18,-93.46 432.78,-90.13"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="432.48,-92.6 439.36,-89.83 432.25,-87.7 432.48,-92.6"/>
 </g>
 <!-- s3 -->
 <g id="node4" class="node">
 <title>s3</title>
-<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M513.38,-160C513.38,-160 447.12,-160 447.12,-160 441.12,-160 435.12,-154 435.12,-148 435.12,-148 435.12,-136 435.12,-136 435.12,-130 441.12,-124 447.12,-124 447.12,-124 513.38,-124 513.38,-124 519.38,-124 525.38,-130 525.38,-136 525.38,-136 525.38,-148 525.38,-148 525.38,-154 519.38,-160 513.38,-160"/>
-<text xml:space="preserve" text-anchor="middle" x="480.25" y="-138.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">MCP server C</text>
+<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M507,-160C507,-160 453.5,-160 453.5,-160 447.5,-160 441.5,-154 441.5,-148 441.5,-148 441.5,-136 441.5,-136 441.5,-130 447.5,-124 453.5,-124 453.5,-124 507,-124 507,-124 513,-124 519,-130 519,-136 519,-136 519,-148 519,-148 519,-154 513,-160 507,-160"/>
+<text xml:space="preserve" text-anchor="middle" x="480.25" y="-138.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">cloud API C</text>
 </g>
 <!-- a1&#45;&gt;s3 -->
 <g id="edge3" class="edge">
 <title>a1&#45;&gt;s3</title>
-<path fill="none" stroke="#6b7280" d="M160.73,-142C220.11,-142 352.3,-142 426.36,-142"/>
-<polygon fill="#6b7280" stroke="#6b7280" points="426.15,-144.45 433.15,-142 426.15,-139.55 426.15,-144.45"/>
-</g>
-<!-- c1 -->
-<g id="node5" class="node">
-<title>c1</title>
-<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M501.38,-214C501.38,-214 459.12,-214 459.12,-214 453.12,-214 447.12,-208 447.12,-202 447.12,-202 447.12,-190 447.12,-190 447.12,-184 453.12,-178 459.12,-178 459.12,-178 501.38,-178 501.38,-178 507.38,-178 513.38,-184 513.38,-190 513.38,-190 513.38,-202 513.38,-202 513.38,-208 507.38,-214 501.38,-214"/>
-<text xml:space="preserve" text-anchor="middle" x="480.25" y="-192.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">cloud API</text>
-</g>
-<!-- a1&#45;&gt;c1 -->
-<g id="edge4" class="edge">
-<title>a1&#45;&gt;c1</title>
-<path fill="none" stroke="#6b7280" d="M160.73,-146.7C223.41,-156.4 367.24,-178.66 438.17,-189.64"/>
-<polygon fill="#6b7280" stroke="#6b7280" points="437.66,-192.04 444.95,-190.69 438.41,-187.2 437.66,-192.04"/>
+<path fill="none" stroke="#6b7280" d="M160.73,-107.31C221.86,-113.96 360.18,-129.03 432.78,-136.94"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="432.14,-139.33 439.37,-137.66 432.67,-134.46 432.14,-139.33"/>
 </g>
 <!-- h1 -->
-<g id="node6" class="node">
+<g id="node5" class="node">
 <title>h1</title>
-<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M507,-268C507,-268 453.5,-268 453.5,-268 447.5,-268 441.5,-262 441.5,-256 441.5,-256 441.5,-244 441.5,-244 441.5,-238 447.5,-232 453.5,-232 453.5,-232 507,-232 507,-232 513,-232 519,-238 519,-244 519,-244 519,-256 519,-256 519,-262 513,-268 507,-268"/>
-<text xml:space="preserve" text-anchor="middle" x="480.25" y="-246.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">hosts (ssh)</text>
+<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M507,-214C507,-214 453.5,-214 453.5,-214 447.5,-214 441.5,-208 441.5,-202 441.5,-202 441.5,-190 441.5,-190 441.5,-184 447.5,-178 453.5,-178 453.5,-178 507,-178 507,-178 513,-178 519,-184 519,-190 519,-190 519,-202 519,-202 519,-208 513,-214 507,-214"/>
+<text xml:space="preserve" text-anchor="middle" x="480.25" y="-192.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">hosts (ssh)</text>
 </g>
 <!-- a1&#45;&gt;h1 -->
-<g id="edge5" class="edge">
+<g id="edge4" class="edge">
 <title>a1&#45;&gt;h1</title>
-<path fill="none" stroke="#6b7280" d="M160.72,-152.97C206.35,-169.28 295.51,-200.42 372.5,-223 392.15,-228.76 414.06,-234.43 432.88,-239.08"/>
-<polygon fill="#6b7280" stroke="#6b7280" points="432.17,-241.42 439.55,-240.71 433.33,-236.66 432.17,-241.42"/>
+<path fill="none" stroke="#6b7280" d="M160.91,-112.35C206.8,-124.86 296.27,-149.13 372.5,-169 392.32,-174.17 414.25,-179.74 433.05,-184.47"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="432.32,-186.81 439.71,-186.14 433.51,-182.06 432.32,-186.81"/>
 </g>
 <!-- note1 -->
-<g id="node7" class="node">
+<g id="node6" class="node">
 <title>note1</title>
-<polygon fill="#fee2e2" stroke="#dc2626" stroke-width="1.4" points="236.75,-246.25 16,-246.25 16,-197.75 242.75,-197.75 242.75,-240.25 236.75,-246.25"/>
-<polyline fill="none" stroke="#dc2626" stroke-width="1.4" points="236.75,-246.25 236.75,-240.25"/>
-<polyline fill="none" stroke="#dc2626" stroke-width="1.4" points="242.75,-240.25 236.75,-240.25"/>
-<text xml:space="preserve" text-anchor="middle" x="129.38" y="-231.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">every tool listed to the agent</text>
-<text xml:space="preserve" text-anchor="middle" x="129.38" y="-218.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">credentials in each client</text>
-<text xml:space="preserve" text-anchor="middle" x="129.38" y="-204.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">no shared state: rediscover each time</text>
+<polygon fill="#fee2e2" stroke="#dc2626" stroke-width="1.4" points="236.75,-199 16,-199 16,-163 242.75,-163 242.75,-193 236.75,-199"/>
+<polyline fill="none" stroke="#dc2626" stroke-width="1.4" points="236.75,-199 236.75,-193"/>
+<polyline fill="none" stroke="#dc2626" stroke-width="1.4" points="242.75,-193 236.75,-193"/>
+<text xml:space="preserve" text-anchor="middle" x="129.38" y="-184.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">credentials in each client</text>
+<text xml:space="preserve" text-anchor="middle" x="129.38" y="-170.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#7f1d1d">no shared state: rediscover each time</text>
 </g>
 <!-- a2 -->
-<g id="node8" class="node">
+<g id="node7" class="node">
 <title>a2</title>
-<path fill="#dbeafe" stroke="#3b82f6" stroke-width="1.4" d="M148.25,-404C148.25,-404 110.5,-404 110.5,-404 104.5,-404 98.5,-398 98.5,-392 98.5,-392 98.5,-380 98.5,-380 98.5,-374 104.5,-368 110.5,-368 110.5,-368 148.25,-368 148.25,-368 154.25,-368 160.25,-374 160.25,-380 160.25,-380 160.25,-392 160.25,-392 160.25,-398 154.25,-404 148.25,-404"/>
-<text xml:space="preserve" text-anchor="middle" x="129.38" y="-382.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#1e3a8a">AI agent</text>
+<path fill="#dbeafe" stroke="#3b82f6" stroke-width="1.4" d="M148.25,-302C148.25,-302 110.5,-302 110.5,-302 104.5,-302 98.5,-296 98.5,-290 98.5,-290 98.5,-278 98.5,-278 98.5,-272 104.5,-266 110.5,-266 110.5,-266 148.25,-266 148.25,-266 154.25,-266 160.25,-272 160.25,-278 160.25,-278 160.25,-290 160.25,-290 160.25,-296 154.25,-302 148.25,-302"/>
+<text xml:space="preserve" text-anchor="middle" x="129.38" y="-280.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#1e3a8a">AI agent</text>
 </g>
 <!-- m -->
-<g id="node9" class="node">
+<g id="node8" class="node">
 <title>m</title>
-<path fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.4" d="M576,-410.25C576,-410.25 384.5,-410.25 384.5,-410.25 378.5,-410.25 372.5,-404.25 372.5,-398.25 372.5,-398.25 372.5,-373.75 372.5,-373.75 372.5,-367.75 378.5,-361.75 384.5,-361.75 384.5,-361.75 576,-361.75 576,-361.75 582,-361.75 588,-367.75 588,-373.75 588,-373.75 588,-398.25 588,-398.25 588,-404.25 582,-410.25 576,-410.25"/>
-<text xml:space="preserve" text-anchor="middle" x="480.25" y="-395.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">mcpd</text>
-<text xml:space="preserve" text-anchor="middle" x="480.25" y="-382.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">one MCP server</text>
-<text xml:space="preserve" text-anchor="middle" x="480.25" y="-368.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">plans · state · locks · sealed secrets</text>
+<path fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.4" d="M576,-308.25C576,-308.25 384.5,-308.25 384.5,-308.25 378.5,-308.25 372.5,-302.25 372.5,-296.25 372.5,-296.25 372.5,-271.75 372.5,-271.75 372.5,-265.75 378.5,-259.75 384.5,-259.75 384.5,-259.75 576,-259.75 576,-259.75 582,-259.75 588,-265.75 588,-271.75 588,-271.75 588,-296.25 588,-296.25 588,-302.25 582,-308.25 576,-308.25"/>
+<text xml:space="preserve" text-anchor="middle" x="480.25" y="-293.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">mcpd</text>
+<text xml:space="preserve" text-anchor="middle" x="480.25" y="-280.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">one MCP server</text>
+<text xml:space="preserve" text-anchor="middle" x="480.25" y="-266.8" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#4c1d95">plans · state · locks · sealed secrets</text>
 </g>
 <!-- a2&#45;&gt;m -->
-<g id="edge6" class="edge">
+<g id="edge5" class="edge">
 <title>a2&#45;&gt;m</title>
-<path fill="none" stroke="#6b7280" d="M160.73,-386C205.66,-386 292.29,-386 363.87,-386"/>
-<polygon fill="#6b7280" stroke="#6b7280" points="363.57,-388.45 370.57,-386 363.57,-383.55 363.57,-388.45"/>
-<text xml:space="preserve" text-anchor="middle" x="307.62" y="-399.95" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#6b7280">search, then</text>
-<text xml:space="preserve" text-anchor="middle" x="307.62" y="-388.7" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#6b7280">one plan per change</text>
+<path fill="none" stroke="#6b7280" d="M160.73,-284C205.66,-284 292.29,-284 363.87,-284"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="363.57,-286.45 370.57,-284 363.57,-281.55 363.57,-286.45"/>
+<text xml:space="preserve" text-anchor="middle" x="307.62" y="-297.95" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#6b7280">search, then</text>
+<text xml:space="preserve" text-anchor="middle" x="307.62" y="-286.7" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#6b7280">one plan per change</text>
 </g>
 <!-- t -->
-<g id="node10" class="node">
+<g id="node9" class="node">
 <title>t</title>
-<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M737,-350C737,-350 637,-350 637,-350 631,-350 625,-344 625,-338 625,-338 625,-326 625,-326 625,-320 631,-314 637,-314 637,-314 737,-314 737,-314 743,-314 749,-320 749,-326 749,-326 749,-338 749,-338 749,-344 743,-350 737,-350"/>
-<text xml:space="preserve" text-anchor="middle" x="687" y="-328.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">Terraform providers</text>
+<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M737,-296C737,-296 637,-296 637,-296 631,-296 625,-290 625,-284 625,-284 625,-272 625,-272 625,-266 631,-260 637,-260 637,-260 737,-260 737,-260 743,-260 749,-266 749,-272 749,-272 749,-284 749,-284 749,-290 743,-296 737,-296"/>
+<text xml:space="preserve" text-anchor="middle" x="687" y="-274.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">Terraform providers</text>
 </g>
 <!-- m&#45;&gt;t -->
-<g id="edge7" class="edge">
+<g id="edge6" class="edge">
 <title>m&#45;&gt;t</title>
-<path fill="none" stroke="#6b7280" d="M575.83,-361.05C589.54,-357.44 603.44,-353.77 616.53,-350.32"/>
-<polygon fill="#6b7280" stroke="#6b7280" points="616.97,-352.74 623.11,-348.59 615.72,-348 616.97,-352.74"/>
-</g>
-<!-- s -->
-<g id="node11" class="node">
-<title>s</title>
-<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M717.5,-404C717.5,-404 656.5,-404 656.5,-404 650.5,-404 644.5,-398 644.5,-392 644.5,-392 644.5,-380 644.5,-380 644.5,-374 650.5,-368 656.5,-368 656.5,-368 717.5,-368 717.5,-368 723.5,-368 729.5,-374 729.5,-380 729.5,-380 729.5,-392 729.5,-392 729.5,-398 723.5,-404 717.5,-404"/>
-<text xml:space="preserve" text-anchor="middle" x="687" y="-382.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">MCP servers</text>
-</g>
-<!-- m&#45;&gt;s -->
-<g id="edge8" class="edge">
-<title>m&#45;&gt;s</title>
-<path fill="none" stroke="#6b7280" d="M588.42,-386C604.92,-386 621.26,-386 635.7,-386"/>
-<polygon fill="#6b7280" stroke="#6b7280" points="635.47,-388.45 642.47,-386 635.47,-383.55 635.47,-388.45"/>
+<path fill="none" stroke="#6b7280" d="M588.42,-280.86C597.81,-280.58 607.14,-280.31 616.1,-280.05"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="616.13,-282.5 623.06,-279.84 615.99,-277.6 616.13,-282.5"/>
 </g>
 <!-- h -->
-<g id="node12" class="node">
+<g id="node10" class="node">
 <title>h</title>
-<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M716.75,-458C716.75,-458 657.25,-458 657.25,-458 651.25,-458 645.25,-452 645.25,-446 645.25,-446 645.25,-434 645.25,-434 645.25,-428 651.25,-422 657.25,-422 657.25,-422 716.75,-422 716.75,-422 722.75,-422 728.75,-428 728.75,-434 728.75,-434 728.75,-446 728.75,-446 728.75,-452 722.75,-458 716.75,-458"/>
-<text xml:space="preserve" text-anchor="middle" x="687" y="-436.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">hosts · pods</text>
+<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M716.75,-350C716.75,-350 657.25,-350 657.25,-350 651.25,-350 645.25,-344 645.25,-338 645.25,-338 645.25,-326 645.25,-326 645.25,-320 651.25,-314 657.25,-314 657.25,-314 716.75,-314 716.75,-314 722.75,-314 728.75,-320 728.75,-326 728.75,-326 728.75,-338 728.75,-338 728.75,-344 722.75,-350 716.75,-350"/>
+<text xml:space="preserve" text-anchor="middle" x="687" y="-328.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">hosts · pods</text>
 </g>
 <!-- m&#45;&gt;h -->
-<g id="edge9" class="edge">
+<g id="edge7" class="edge">
 <title>m&#45;&gt;h</title>
-<path fill="none" stroke="#6b7280" d="M575.83,-410.95C596.82,-416.48 618.25,-422.13 636.56,-426.96"/>
-<polygon fill="#6b7280" stroke="#6b7280" points="635.89,-429.32 643.28,-428.73 637.14,-424.58 635.89,-429.32"/>
+<path fill="none" stroke="#6b7280" d="M587.52,-308.91C604.78,-312.96 621.88,-316.97 636.88,-320.48"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="636.13,-322.82 643.5,-322.04 637.25,-318.05 636.13,-322.82"/>
 </g>
 </g>
 </svg>

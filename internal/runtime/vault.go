@@ -1,5 +1,5 @@
-// Package runtime connects mcpd to its plugins: it resolves secrets,
-// starts Terraform providers and keeps sessions with MCP servers.
+// Package runtime connects mcpd to its plugins: it resolves secrets and
+// starts Terraform providers.
 package runtime
 
 import (
@@ -116,7 +116,7 @@ func (v *Vault) List(ctx context.Context, scope string, all bool) ([]store.Secre
 	return v.st.ListSecrets(ctx, scope, all)
 }
 
-// SecretPrefix marks a plugin env value or header that names a secret.
+// SecretPrefix marks a plugin env value that names a secret.
 const SecretPrefix = "secret:"
 
 // Env resolves a plugin's env map into KEY=VALUE pairs, replacing

@@ -14,7 +14,7 @@ func secretCmd(g *globals) *cli.Command {
 	cmd := &cli.Command{Name: "secret", Aliases: []string{"secrets"}, Usage: "Manage credentials for plugins (encrypted at rest)",
 		Description: `Secrets are encrypted at rest and never returned to agents. Name a secret
 plugin/name to scope it to one plugin; a bare name is global. Plugins use them
-as secret:NAME in env or headers and ${secret.NAME} in plans and provider config.`}
+as secret:NAME in env and ${secret.NAME} in plans and provider config.`}
 
 	var value, file, desc string
 	set := &cli.Command{

@@ -72,9 +72,6 @@ internal/server/server.go (*runs.Manager).Cancel 1
 internal/server/server.go (*runs.Manager).Get 1
 internal/server/server.go (*runs.Manager).List 1
 internal/server/server.go (*runs.Manager).Wait 1
-internal/server/server.go (*runtime.Sessions).Call 1
-internal/server/server.go (*runtime.Sessions).Tools 1
-internal/server/server.go (*runtime.ToolResult).Limit 1
 internal/server/server.go (*runtime.Vault).Delete 1
 internal/server/server.go (*runtime.Vault).List 1
 internal/server/server.go (*runtime.Vault).SetBy 1

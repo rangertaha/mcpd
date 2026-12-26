@@ -25,7 +25,7 @@ func TestToolAnnotations(t *testing.T) {
 			t.Errorf("%s: openWorldHint %v", tl.Name, *a.OpenWorldHint)
 		}
 		switch tl.Name {
-		case "server_call", "secret_set", "secret_delete", "plugin_configure", "resource_update", "resource_delete", "shell_exec", "file_write":
+		case "secret_set", "secret_delete", "plugin_configure", "resource_update", "resource_delete", "shell_exec", "file_write":
 			if a.ReadOnlyHint || a.DestructiveHint == nil || !*a.DestructiveHint {
 				t.Errorf("%s is not marked destructive", tl.Name)
 			}
@@ -36,7 +36,7 @@ func TestToolAnnotations(t *testing.T) {
 			t.Errorf("openWorld names %s, which is not a tool", name)
 		}
 	}
-	for _, name := range []string{"server_call", "shell_exec", "plan_run", "data_read"} {
+	for _, name := range []string{"shell_exec", "plan_run", "data_read"} {
 		if !openWorld[name] {
 			t.Errorf("%s is not open-world", name)
 		}

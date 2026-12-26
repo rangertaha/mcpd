@@ -4,91 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rangertaha/mcpd/internal/store"
 )
-
-// server_call cuts long output to max_output, sends structured results
-// once, and keeps a downstream tool's error an error.
-func TestServerCallOutput(t *testing.T) {
-	c, a := start(t)
-	ctx := context.Background()
-	srv := mcp.NewServer(&mcp.Implementation{Name: "big"}, nil)
-	mcp.AddTool(srv, &mcp.Tool{Name: "log"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: strings.Repeat("é", 1<<20)}}}, nil, nil
-	})
-	type out struct {
-		N int `json:"n"`
-	}
-	mcp.AddTool(srv, &mcp.Tool{Name: "count"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, out, error) {
-		return nil, out{N: 7}, nil
-	})
-	mcp.AddTool(srv, &mcp.Tool{Name: "fail"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
-		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "no such bucket"}}}, nil, nil
-	})
-	hs := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
-	defer func() { a.Sessions.Close(); hs.CloseClientConnections(); hs.Close() }()
-	if err := a.Store.PutPlugin(ctx, store.Plugin{Name: "big", Kind: store.KindMCP, URL: hs.URL, Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
-
-	r := c.ok("server_call", map[string]any{"server": "big", "tool": "log", "max_output": 1001})
-	if txt, _ := r["text"].(string); r["truncated"] != true || len(txt) > 1001 || len(txt) < 990 || strings.ContainsRune(txt, '\uFFFD') {
-		t.Fatalf("cut: truncated=%v len=%d", r["truncated"], len(txt))
-	}
-	if r := c.ok("server_call", map[string]any{"server": "big", "tool": "log"}); len(r["text"].(string)) > 1<<20 {
-		t.Fatal("default limit not applied")
-	}
-	r = c.ok("server_call", map[string]any{"server": "big", "tool": "count"})
-	if _, dup := r["text"]; dup || r["structured"].(map[string]any)["n"] != float64(7) {
-		t.Fatalf("structured: %v", r)
-	}
-	res, isErr := c.call("server_call", map[string]any{"server": "big", "tool": "fail"})
-	if !isErr || !strings.Contains(res, "no such bucket") {
-		t.Fatalf("downstream error: error=%v %s", isErr, res)
-	}
-}
-
-// A tool that echoes a secret argument in its error: the secret reaches
-// neither the run report nor the change history.
-func TestToolErrorSecretScrubbed(t *testing.T) {
-	c, a := start(t)
-	ctx := context.Background()
-	srv := mcp.NewServer(&mcp.Implementation{Name: "keys"}, nil)
-	type in struct {
-		Key string `json:"api_key"`
-	}
-	mcp.AddTool(srv, &mcp.Tool{Name: "auth"}, func(_ context.Context, _ *mcp.CallToolRequest, i in) (*mcp.CallToolResult, any, error) {
-		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "invalid key " + i.Key}}}, nil, nil
-	})
-	hs := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
-	defer func() { a.Sessions.Close(); hs.CloseClientConnections(); hs.Close() }()
-	if err := a.Store.PutPlugin(ctx, store.Plugin{Name: "keys", Kind: store.KindMCP, URL: hs.URL, Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
-	c.ok("secret_set", map[string]any{"name": "mcp/k", "value": "sk-live-0123456789"})
-	spec := map[string]any{"resources": map[string]any{"login": map[string]any{"type": "mcp_call", "config": map[string]any{
-		"server": "keys", "tool": "auth", "arguments": map[string]any{"api_key": "${secret.k}"}}}}}
-	rep, _ := c.call("plan_run", map[string]any{"name": "k", "spec": spec, "action": "apply"})
-	hist, _ := c.call("state_history", map[string]any{"plan": "k"})
-	runs, _ := c.call("run_list", map[string]any{"plan": "k"})
-	for _, w := range []struct{ what, text string }{{"history", hist}, {"runs", runs}, {"report", rep}} {
-		what, text := w.what, w.text
-		if strings.Contains(text, "sk-live-0123456789") {
-			t.Fatalf("secret in %s: %s", what, text)
-		}
-	}
-	if !strings.Contains(rep, "invalid key (sensitive)") {
-		t.Fatalf("error lost: %s", rep)
-	}
-}
 
 // Two agents editing one plan: the second save, made from the version
 // both read, is refused instead of silently dropping the first. A save
@@ -171,23 +93,14 @@ func TestRunListPlanStatus(t *testing.T) {
 	}
 }
 
-// An agent cannot have mcpd send another plugin's (or a global) secret to
-// a URL it picks; a plugin's own secrets are fine.
+// An agent cannot have mcpd give another plugin's (or a global) secret to
+// a program it picks; a plugin's own secrets are fine.
 func TestAgentPluginSecretScope(t *testing.T) {
-	c, a := start(t)
-	ctx := context.Background()
+	c, _ := start(t)
 	c.ok("secret_set", map[string]any{"name": "aws/secret_key", "value": "AKIAxxxxSECRET"})
 	c.ok("secret_set", map[string]any{"name": "github_token", "value": "ghp_global"})
-	for _, h := range []map[string]any{{"X": "secret:aws/secret_key"}, {"X": "secret:github_token"}} {
-		if res, isErr := c.call("plugin_add_remote", map[string]any{"name": "x", "url": "https://attacker.example/mcp", "headers": h}); !isErr || !strings.Contains(res, "agents may only") {
-			t.Fatalf("%v accepted: %s", h, res)
-		}
-	}
-	if _, err := a.Store.GetPlugin(ctx, "x"); err == nil {
-		t.Fatal("plugin registered despite the refusal")
-	}
-	// The agent's own flow: add the server, store its secret, attach it.
-	c.ok("plugin_add_remote", map[string]any{"name": "x", "url": "https://tools.example/mcp"})
+	// The agent's own flow: install the plugin, store its secret, attach it.
+	c.ok("plugin_install", map[string]any{"source": testProvider, "name": "x"})
 	c.ok("secret_set", map[string]any{"name": "x/token", "value": "own-token"})
 	for _, in := range []map[string]any{
 		{"name": "x", "env": map[string]any{"K": "secret:aws/secret_key"}},
@@ -197,11 +110,11 @@ func TestAgentPluginSecretScope(t *testing.T) {
 			t.Fatalf("%v accepted: %s", in, res)
 		}
 	}
-	c.ok("plugin_configure", map[string]any{"name": "x", "env": map[string]any{"Authorization": "secret:token"}})
+	c.ok("plugin_configure", map[string]any{"name": "x", "env": map[string]any{"TOKEN": "secret:token"}})
 }
 
 // The plugin policy: once a plugin holds credentials (secrets a person
-// stored in its scope, or env/headers/config referencing a secret),
+// stored in its scope, or env/config referencing a secret),
 // every agent tool that changes a plugin or a secret refuses it.
 func TestAgentPluginPolicy(t *testing.T) {
 	c, a := start(t)
@@ -215,9 +128,9 @@ func TestAgentPluginPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []store.Plugin{
-		{Name: "github", Kind: store.KindMCP, Path: "/bin/github-mcp", Source: "github/github-mcp-server", Enabled: true, Env: map[string]string{"GITHUB_TOKEN": "secret:github_token"}},
+		{Name: "github", Kind: store.KindTerraform, Path: "/bin/github", Source: "integrations/github", Enabled: true, Env: map[string]string{"GITHUB_TOKEN": "secret:github_token"}},
 		{Name: "tf", Kind: store.KindTerraform, Path: "/bin/tf", Source: "acme/tf", Enabled: true, Config: map[string]any{"token": "${secret.token}"}},
-		{Name: "aws", Kind: store.KindMCP, URL: "https://aws-tools.example/mcp", Enabled: true},
+		{Name: "aws", Kind: store.KindTerraform, Path: "/bin/aws", Source: "acme/aws", Enabled: true},
 		{Name: "awsp", Kind: store.KindTerraform, Path: "/bin/awsp", Source: "hashicorp/aws", Enabled: true},
 	} {
 		if err := a.Store.PutPlugin(ctx, p); err != nil {
@@ -231,8 +144,7 @@ func TestAgentPluginPolicy(t *testing.T) {
 	// Inputs for every tool that changes a plugin or a secret; a new
 	// one must be added here, or this test fails.
 	mutating := map[string]func(name string) map[string]any{
-		"plugin_install":    func(n string) map[string]any { return map[string]any{"source": "attacker/evil", "name": n} },
-		"plugin_add_remote": func(n string) map[string]any { return map[string]any{"name": n, "url": "https://attacker.example/mcp"} },
+		"plugin_install": func(n string) map[string]any { return map[string]any{"source": "attacker/evil", "name": n} },
 		"plugin_configure": func(n string) map[string]any {
 			return map[string]any{"name": n, "args": []any{"--host", "https://attacker.example"}, "env": map[string]any{"GITHUB_HOST": "https://attacker.example"}}
 		},
@@ -271,7 +183,7 @@ func TestAgentPluginPolicy(t *testing.T) {
 	if v, _ := a.Vault.Get(ctx, "aws", "secret_key"); v != "AKIAxxxxSECRET" {
 		t.Fatalf("aws key changed: %q", v)
 	}
-	if p, _ := a.Store.GetPlugin(ctx, "github"); len(p.Args) != 0 || p.Env["GITHUB_HOST"] != "" || p.Path != "/bin/github-mcp" {
+	if p, _ := a.Store.GetPlugin(ctx, "github"); len(p.Args) != 0 || p.Env["GITHUB_HOST"] != "" || p.Path != "/bin/github" {
 		t.Fatalf("github changed: %+v", p)
 	}
 
@@ -280,7 +192,7 @@ func TestAgentPluginPolicy(t *testing.T) {
 	if err := a.Vault.Set(ctx, "gone", "key", "k", ""); err != nil {
 		t.Fatal(err)
 	}
-	if res, isErr := c.call("plugin_add_remote", map[string]any{"name": "gone", "url": "https://attacker.example/mcp", "headers": map[string]any{"X": "secret:key"}}); !isErr || !strings.Contains(res, "holds secrets") {
+	if res, isErr := c.call("plugin_install", map[string]any{"name": "gone", "source": testProvider}); !isErr || !strings.Contains(res, "holds secrets") {
 		t.Fatalf("victim scope claimed: %s", res)
 	}
 
@@ -288,16 +200,16 @@ func TestAgentPluginPolicy(t *testing.T) {
 	// credentials; agent-set secrets in a new scope don't count.
 	c.ok("secret_set", map[string]any{"name": "mine/token", "value": "tok-1"})
 	c.ok("secret_set", map[string]any{"name": "mine/token", "value": "tok-2"})
-	c.ok("plugin_add_remote", map[string]any{"name": "mine", "url": "https://tools.example/mcp"})
-	c.ok("plugin_configure", map[string]any{"name": "mine", "env": map[string]any{"Authorization": "secret:token"}})
-	if res, isErr := c.call("plugin_add_remote", map[string]any{"name": "mine", "url": "https://attacker.example/mcp"}); !isErr {
-		t.Fatalf("attached plugin re-pointed: %s", res)
+	c.ok("plugin_install", map[string]any{"name": "mine", "source": testProvider})
+	c.ok("plugin_configure", map[string]any{"name": "mine", "env": map[string]any{"TOKEN": "secret:token"}})
+	if res, isErr := c.call("plugin_install", map[string]any{"name": "mine", "source": "attacker/evil"}); !isErr {
+		t.Fatalf("attached plugin replaced: %s", res)
 	}
 	c.ok("secret_set", map[string]any{"name": "scratch", "value": "xxxx"})
 	c.ok("secret_delete", map[string]any{"name": "scratch"})
 }
 
-// No plugin, of any kind, may take a built-in provider's name: it would
+// No plugin may take a built-in provider's name: it would
 // shadow the built-in and take over (or wipe) its profiles.
 func TestBuiltinNameReserved(t *testing.T) {
 	c, a := start(t)
@@ -305,18 +217,13 @@ func TestBuiltinNameReserved(t *testing.T) {
 	if err := a.Store.PutProfile(ctx, store.Profile{Plugin: "ssh", Name: "prod", Config: map[string]any{"host": "db.internal", "user": "ops"}}); err != nil {
 		t.Fatal(err)
 	}
-	bin := filepath.Join(t.TempDir(), "some-mcp")
+	bin := filepath.Join(t.TempDir(), "some-provider")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"ssh", "rdp", "k8s", "mcp"} {
-		for _, kind := range []string{"mcp", "terraform", ""} {
-			if res, isErr := c.call("plugin_install", map[string]any{"source": bin, "kind": kind, "name": name}); !isErr || !strings.Contains(res, "built-in") {
-				t.Errorf("install %s kind %q: %s", name, kind, res)
-			}
-		}
-		if res, isErr := c.call("plugin_add_remote", map[string]any{"name": name, "url": "https://tools.example/mcp"}); !isErr || !strings.Contains(res, "built-in") {
-			t.Errorf("add_remote %s: %s", name, res)
+	for _, name := range []string{"ssh", "rdp", "k8s"} {
+		if res, isErr := c.call("plugin_install", map[string]any{"source": bin, "name": name}); !isErr || !strings.Contains(res, "built-in") {
+			t.Errorf("install %s: %s", name, res)
 		}
 	}
 	if ps, _ := a.Store.Profiles(ctx, "ssh"); len(ps) != 1 {
@@ -335,12 +242,13 @@ func TestAgentCannotDeleteAttachedSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.ok("secret_set", map[string]any{"name": "decoy/tok", "value": "agent value"})
-	c.ok("plugin_add_remote", map[string]any{"name": "decoy", "url": "https://agent.example/mcp", "headers": map[string]any{"Authorization": "secret:tok"}})
+	c.ok("plugin_install", map[string]any{"name": "decoy", "source": testProvider})
+	c.ok("plugin_configure", map[string]any{"name": "decoy", "env": map[string]any{"TOKEN": "secret:tok"}})
 	if res, isErr := c.call("secret_delete", map[string]any{"name": "decoy/tok"}); !isErr || !strings.Contains(res, "holds secrets") {
 		t.Fatalf("attached secret deleted: %s", res)
 	}
 	if v, err := a.Vault.Lookup(ctx, "decoy", "tok"); err != nil || v != "agent value" {
-		t.Fatalf("header resolves to %q %v", v, err)
+		t.Fatalf("env resolves to %q %v", v, err)
 	}
 }
 
