@@ -29,6 +29,9 @@ type Dirs struct {
 // Plugins is where installed plugin binaries live.
 func (d Dirs) Plugins() string { return filepath.Join(d.State, "plugins") }
 
+// Files is where the file provider stores downloads by default.
+func (d Dirs) Files() string { return filepath.Join(d.State, "files") }
+
 // Database is the path of the state database.
 func (d Dirs) Database() string { return filepath.Join(d.State, "mcpd.db") }
 

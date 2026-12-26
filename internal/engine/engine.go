@@ -601,6 +601,8 @@ func (r *runState) provider(ctx context.Context, key string) (tfplugin.Interface
 		if !hasCfg {
 			if stored, err := r.e.Store.GetPlugin(ctx, plugin); err == nil {
 				cfg = stored.Config
+			} else if pr, err := r.e.Store.GetProfile(ctx, plugin, store.DefaultProfile); err == nil {
+				cfg = pr.Config // a built-in
 			}
 		}
 		pe.plugin = plugin

@@ -4,7 +4,7 @@
 <svg role="img" aria-labelledby="02-architecture-title 02-architecture-desc" width="498pt" height="625pt"
  viewBox="0.00 0.00 498.00 625.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
 <title id="02-architecture-title">mcpd architecture</title>
-<desc id="02-architecture-desc">Agents reach mcpd over MCP (Unix socket, HTTP with a bearer token, or stdio) and people use the CLI. Both call the same app layer: the run manager and DAG engine, the provider pool, the installer and the connection managers for SSH, WinRM and Kubernetes. State, history, plans, context and sealed secrets live in one SQLite database. Behind mcpd run Terraform providers (protocol 5 and 6), the built-in ssh, rdp and k8s providers and the hosts and pods it connects to.</desc>
+<desc id="02-architecture-desc">Agents reach mcpd over MCP (Unix socket, HTTP with a bearer token, or stdio) and people use the CLI. Both call the same app layer: the run manager and DAG engine, the provider pool, the installer and the connection managers for SSH, WinRM and Kubernetes. State, history, plans, context and sealed secrets live in one SQLite database. Behind mcpd run Terraform providers (protocol 5 and 6), the built-in ssh, rdp, k8s and file providers and the hosts and pods it connects to.</desc>
 <g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 621.19)">
 <title>architecture</title>
 <g id="clust1" class="cluster">
@@ -174,9 +174,9 @@
 <!-- bi -->
 <g id="node13" class="node">
 <title>bi</title>
-<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M339.5,-105C339.5,-105 254.5,-105 254.5,-105 248.5,-105 242.5,-99 242.5,-93 242.5,-93 242.5,-81 242.5,-81 242.5,-75 248.5,-69 254.5,-69 254.5,-69 339.5,-69 339.5,-69 345.5,-69 351.5,-75 351.5,-81 351.5,-81 351.5,-93 351.5,-93 351.5,-99 345.5,-105 339.5,-105"/>
+<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M345.88,-105C345.88,-105 248.12,-105 248.12,-105 242.12,-105 236.12,-99 236.12,-93 236.12,-93 236.12,-81 236.12,-81 236.12,-75 242.12,-69 248.12,-69 248.12,-69 345.88,-69 345.88,-69 351.88,-69 357.88,-75 357.88,-81 357.88,-81 357.88,-93 357.88,-93 357.88,-99 351.88,-105 345.88,-105"/>
 <text xml:space="preserve" text-anchor="middle" x="297" y="-90.05" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">built&#45;in providers</text>
-<text xml:space="preserve" text-anchor="middle" x="297" y="-76.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">ssh · rdp · k8s</text>
+<text xml:space="preserve" text-anchor="middle" x="297" y="-76.55" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">ssh · rdp · k8s · file</text>
 </g>
 <!-- pool&#45;&gt;bi -->
 <g id="edge13" class="edge">
@@ -187,20 +187,20 @@
 <!-- hosts -->
 <g id="node14" class="node">
 <title>hosts</title>
-<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M403.75,-36C403.75,-36 344.25,-36 344.25,-36 338.25,-36 332.25,-30 332.25,-24 332.25,-24 332.25,-12 332.25,-12 332.25,-6 338.25,0 344.25,0 344.25,0 403.75,0 403.75,0 409.75,0 415.75,-6 415.75,-12 415.75,-12 415.75,-24 415.75,-24 415.75,-30 409.75,-36 403.75,-36"/>
-<text xml:space="preserve" text-anchor="middle" x="374" y="-14.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">hosts · pods</text>
+<path fill="#dcfce7" stroke="#16a34a" stroke-width="1.4" d="M400.75,-36C400.75,-36 341.25,-36 341.25,-36 335.25,-36 329.25,-30 329.25,-24 329.25,-24 329.25,-12 329.25,-12 329.25,-6 335.25,0 341.25,0 341.25,0 400.75,0 400.75,0 406.75,0 412.75,-6 412.75,-12 412.75,-12 412.75,-24 412.75,-24 412.75,-30 406.75,-36 400.75,-36"/>
+<text xml:space="preserve" text-anchor="middle" x="371" y="-14.3" font-family="Helvetica,sans-Serif" font-size="11.00" fill="#14532d">hosts · pods</text>
 </g>
 <!-- conn&#45;&gt;hosts -->
 <g id="edge14" class="edge">
 <title>conn&#45;&gt;hosts</title>
-<path fill="none" stroke="#6b7280" d="M419,-299.36C419,-282.17 419,-255.25 419,-231.94 419,-231.94 419,-231.94 419,-86 419,-69.8 409.83,-54.57 399.76,-42.74"/>
-<polygon fill="#6b7280" stroke="#6b7280" points="401.66,-41.19 395.15,-37.65 398.03,-44.48 401.66,-41.19"/>
+<path fill="none" stroke="#6b7280" d="M419,-299.36C419,-282.17 419,-255.25 419,-231.94 419,-231.94 419,-231.94 419,-86 419,-69.43 409.18,-54.14 398.42,-42.36"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="400.44,-40.93 393.81,-37.62 396.93,-44.35 400.44,-40.93"/>
 </g>
 <!-- bi&#45;&gt;hosts -->
 <g id="edge15" class="edge">
 <title>bi&#45;&gt;hosts</title>
-<path fill="none" stroke="#6b7280" stroke-dasharray="5,2" d="M317.23,-68.4C326.51,-60.32 337.64,-50.63 347.58,-41.99"/>
-<polygon fill="#6b7280" stroke="#6b7280" points="349.09,-43.92 352.76,-37.48 345.87,-40.23 349.09,-43.92"/>
+<path fill="none" stroke="#6b7280" stroke-dasharray="5,2" d="M316.44,-68.4C325.37,-60.32 336.06,-50.63 345.61,-41.99"/>
+<polygon fill="#6b7280" stroke="#6b7280" points="347.02,-44.02 350.57,-37.5 343.73,-40.38 347.02,-44.02"/>
 </g>
 </g>
 </svg>

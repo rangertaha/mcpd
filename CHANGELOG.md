@@ -20,6 +20,9 @@ First release.
 - Built-in `ssh`, `rdp` (WinRM) and `k8s` providers: hosts and clusters as
   resources, with pooled connections, shells, commands, file copies, port
   forwards and pinned host keys and certificates.
+- Built-in `file` provider: files (`file_download`) and folders of links
+  (`file_folder`) downloaded from websites, with checksums and size limits, and
+  stored on disk or in S3, Google Cloud Storage or Azure Blob.
 - MCP server for agents over stdio, a Unix socket and HTTP with a bearer
   token: plans, runs, resources, state, context, plugins, secrets, shells and
   files.

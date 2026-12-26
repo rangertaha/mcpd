@@ -193,10 +193,12 @@ apply to every type that has the attribute, unless a flag sets it:
 				}
 			}
 			if len(cfg) > 0 {
-				if profile == app.DefaultProfile {
+				// A built-in has no plugin record: its own configuration is
+				// the default profile.
+				if profile == app.DefaultProfile && !builtinName(name) {
 					p, err := a.Store.GetPlugin(ctx, name)
 					if err != nil {
-						return fmt.Errorf("built-in provider %s has no stored settings; use --profile", name)
+						return err
 					}
 					if p.Config == nil {
 						p.Config = map[string]any{}
