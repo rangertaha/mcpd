@@ -22,7 +22,7 @@ func TestPluginListBuiltins(t *testing.T) {
 		return out.String()
 	}
 	all := list()
-	for _, n := range []string{"file", "k8s", "rdp", "ssh"} {
+	for _, n := range []string{"csv", "dataframe", "file", "k8s", "rdp", "sqlite", "ssh", "unpack"} {
 		if !strings.Contains(all, "\n"+n+" ") {
 			t.Errorf("built-in %s missing:\n%s", n, all)
 		}

@@ -407,7 +407,7 @@ func TestPlanCannotShadowBuiltin(t *testing.T) {
 	if ps, _ := a.Store.Profiles(ctx, "ssh"); len(ps) != 1 {
 		t.Fatalf("profiles: %v", ps)
 	}
-	for _, name := range []string{"ssh", "rdp", "k8s", "file"} {
+	for _, name := range []string{"ssh", "rdp", "k8s", "file", "unpack", "csv", "dataframe", "sqlite"} {
 		if err := a.Store.PutPlugin(ctx, store.Plugin{Name: name, Kind: store.KindTerraform, Path: "/bin/x"}); !errors.Is(err, store.ErrReserved) {
 			t.Errorf("record %s written: %v", name, err)
 		}

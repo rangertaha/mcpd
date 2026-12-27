@@ -21,6 +21,7 @@ import (
 
 	"github.com/rangertaha/mcpd/internal/config"
 	"github.com/rangertaha/mcpd/internal/connect"
+	"github.com/rangertaha/mcpd/internal/dataprovider"
 	"github.com/rangertaha/mcpd/internal/engine"
 	"github.com/rangertaha/mcpd/internal/fileprovider"
 	"github.com/rangertaha/mcpd/internal/installer"
@@ -174,7 +175,7 @@ func builtin(name string) bool {
 }
 
 // builtinNames are the providers mcpd runs in process.
-var builtinNames = []string{sshprovider.Name, rdpprovider.Name, k8sprovider.Name, fileprovider.Name}
+var builtinNames = append([]string{sshprovider.Name, rdpprovider.Name, k8sprovider.Name, fileprovider.Name}, dataprovider.Names...)
 
 // Builtins returns the names of the built-in Terraform providers, sorted.
 func Builtins() []string {
@@ -187,6 +188,10 @@ func Builtins() []string {
 // installed plugin, wrapped to record metrics.
 func (a *App) start(ctx context.Context, plugin string) (tfplugin.Interface, store.Plugin, error) {
 	if builtin(plugin) {
+		own := []string{a.Dirs.Config, a.Dirs.State, a.Dirs.Cache, a.Dirs.Runtime}
+		if db := store.DatabaseFile(a.Config.Database); db != "" {
+			own = append(own, db, db+"-wal") // it may be outside the state directory
+		}
 		var p tfplugin.Interface = sshprovider.New(a.Connect)
 		switch plugin {
 		case rdpprovider.Name:
@@ -194,9 +199,9 @@ func (a *App) start(ctx context.Context, plugin string) (tfplugin.Interface, sto
 		case k8sprovider.Name:
 			p = k8sprovider.New(a.K8s)
 		case fileprovider.Name:
-			d := a.Dirs
-			p = fileprovider.New(fileprovider.Dirs{Files: d.Files(), Spool: filepath.Join(d.Cache, "downloads"),
-				Protected: []string{d.Config, d.State, d.Cache, d.Runtime}})
+			p = fileprovider.New(fileprovider.Dirs{Files: a.Dirs.Files(), Spool: filepath.Join(a.Dirs.Cache, "downloads"), Protected: own})
+		case dataprovider.Unpack, dataprovider.CSV, dataprovider.Dataframe, dataprovider.SQLite:
+			p = dataprovider.New(plugin, dataprovider.Dirs{Files: a.Dirs.Files(), Protected: own})
 		}
 		return metrics.Instrument(plugin, p), store.Plugin{Name: plugin, Kind: store.KindTerraform, Source: "builtin", Enabled: true}, nil
 	}

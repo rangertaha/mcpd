@@ -14,6 +14,7 @@ import (
 
 	"github.com/zclconf/go-cty/cty"
 
+	"github.com/rangertaha/mcpd/internal/provkit"
 	"github.com/rangertaha/mcpd/internal/tfplugin"
 )
 
@@ -144,9 +145,9 @@ func TestDownload(t *testing.T) {
 	srv := site(t, pages)
 	cfg := map[string]cty.Value{"url": s(srv.URL + "/pub/data.csv"), "sha256": s(sum("a,b\n1,2\n"))}
 	st := x.must(download, cty.NilVal, cfg)
-	p := str(st, "path")
-	if p != filepath.Join(x.dirs.Files, "data.csv") || str(st, "location") != "file://"+p {
-		t.Fatalf("path %s location %s", p, str(st, "location"))
+	p := provkit.Str(st, "path")
+	if p != filepath.Join(x.dirs.Files, "data.csv") || provkit.Str(st, "location") != "file://"+p {
+		t.Fatalf("path %s location %s", p, provkit.Str(st, "location"))
 	}
 	content(t, p, "a,b\n1,2\n")
 
@@ -177,19 +178,19 @@ func TestDownload(t *testing.T) {
 
 	// Read back for later steps.
 	res, err := x.p.ReadData(context.Background(), "file_content", object(x.p.schema.DataSources["file_content"].Block, map[string]cty.Value{"name": s("in/x.csv")}))
-	if err != nil || str(res.State, "content") != "new" {
+	if err != nil || provkit.Str(res.State, "content") != "new" {
 		t.Fatalf("%#v %v", res.State, err)
 	}
 
 	// A changed file is downloaded again; a missing one is recreated.
-	if err := os.WriteFile(str(st, "path"), []byte("truncated?"), 0o600); err != nil {
+	if err := os.WriteFile(provkit.Str(st, "path"), []byte("truncated?"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if st = x.read(download, st); isTrue(st, "intact") {
+	if st = x.read(download, st); provkit.IsTrue(st, "intact") {
 		t.Fatal("change not noticed")
 	}
 	st = x.must(download, st, map[string]cty.Value{"url": cfg["url"], "name": s("in/x.csv"), "triggers": st.GetAttr("triggers")})
-	content(t, str(st, "path"), "new")
+	content(t, provkit.Str(st, "path"), "new")
 	x.must(download, st, nil)
 	if _, err := os.Stat(filepath.Join(x.dirs.Files, "in")); !os.IsNotExist(err) {
 		t.Fatalf("folder left behind: %v", err)
@@ -251,7 +252,7 @@ func TestHeadersStayWithSite(t *testing.T) {
 func names(st cty.Value) string {
 	var out []string
 	for _, f := range st.GetAttr("files").AsValueSlice() {
-		out = append(out, str(f, "name"))
+		out = append(out, provkit.Str(f, "name"))
 	}
 	return strings.Join(out, " ")
 }
@@ -275,7 +276,7 @@ func TestFolder(t *testing.T) {
 	if got := names(st); got != "a.csv b c.csv sub/d.txt sub/page.html sub/i.png" {
 		t.Fatalf("files: %s", got)
 	}
-	if sk := strs(st, "skipped"); len(sk) != 1 || !strings.Contains(sk[0], "gone.csv: 404") {
+	if sk := provkit.Strs(st, "skipped"); len(sk) != 1 || !strings.Contains(sk[0], "gone.csv: 404") {
 		t.Fatalf("skipped: %v", sk)
 	}
 	root := filepath.Join(x.dirs.Files, "data")
@@ -286,7 +287,7 @@ func TestFolder(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, "a.csv")); err != nil {
 		t.Fatal(err)
 	}
-	if st = x.read(folder, st); isTrue(st, "intact") {
+	if st = x.read(folder, st); provkit.IsTrue(st, "intact") {
 		t.Fatal("loss not noticed")
 	}
 	st = x.must(folder, st, cfg)
@@ -373,5 +374,75 @@ func TestSettings(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%v: %v, want %q", c.cfg, err, c.want)
 		}
+	}
+}
+
+// With detect_changes every plan compares the website's file with the
+// stored one by hash.
+func TestDetectChanges(t *testing.T) {
+	x := open(t, nil)
+	ctx := context.Background()
+	pages := map[string]string{"/f": "one"}
+	srv := site(t, pages)
+	b := x.p.schema.Resources[download].Block
+	cfg := map[string]cty.Value{"url": s(srv.URL + "/f"), "detect_changes": cty.True}
+	plan := func(st cty.Value, vals map[string]cty.Value) (tfplugin.PlanResult, error) {
+		return x.p.Plan(ctx, download, st, object(b, vals), nil)
+	}
+	st := x.must(download, cty.NilVal, cfg)
+	if provkit.Str(st, "sha256") != sum("one") || !st.GetAttr("previous_sha256").IsNull() {
+		t.Fatalf("created: %#v", st)
+	}
+	if pl, err := plan(st, cfg); err != nil || !pl.Planned.RawEquals(st) || len(pl.Diagnostics) > 0 {
+		t.Fatalf("unchanged file: %#v %v", pl, err)
+	}
+
+	pages["/f"] = "two"
+	// Not looked for unless asked.
+	quiet := map[string]cty.Value{"url": cfg["url"]}
+	if pl, err := plan(st, quiet); err != nil || !pl.Planned.GetAttr("id").IsKnown() {
+		t.Fatalf("without detect_changes: %#v %v", pl, err)
+	}
+	pl, err := plan(st, cfg)
+	if err != nil || provkit.Str(pl.Planned, "sha256") != sum("two") || !strings.Contains(pl.Diagnostics.String(), sum("one")+" is now "+sum("two")) {
+		t.Fatalf("changed file: %#v %v", pl, err)
+	}
+	content(t, provkit.Str(st, "path"), "one") // a plan only looks
+	if pl.Planned.GetAttr("path").IsKnown() {
+		t.Fatal("steps that read the file would read it before it changes")
+	}
+
+	// What the plan saw is what is stored, or nothing.
+	pages["/f"] = "three"
+	_, err = x.p.Apply(ctx, download, st, pl.Planned, cty.NilVal, nil)
+	x.refused(err, "has sha256")
+	content(t, provkit.Str(st, "path"), "one")
+	st = x.must(download, st, cfg)
+	content(t, provkit.Str(st, "path"), "three")
+	if provkit.Str(st, "sha256") != sum("three") || provkit.Str(st, "previous_sha256") != sum("one") {
+		t.Fatalf("updated: %#v", st)
+	}
+
+	// A pinned hash is not moved.
+	pages["/f"] = "four"
+	_, err = plan(st, map[string]cty.Value{"url": cfg["url"], "detect_changes": cty.True, "sha256": s(sum("three"))})
+	x.refused(err, "changed on the website")
+
+	// A website that is down fails the check, but not a destroy.
+	delete(pages, "/f")
+	_, err = plan(st, cfg)
+	x.refused(err, "check for changes")
+	if x.read(download, st).IsNull() {
+		t.Fatal("stored file forgotten")
+	}
+	x.must(download, st, nil)
+}
+
+// State written before an attribute was added still loads.
+func TestOlderState(t *testing.T) {
+	x := open(t, nil)
+	res, err := x.p.Upgrade(context.Background(), download, 0, []byte(`{"url":"http://x/f","name":"f","sha256":"ab"}`))
+	if err != nil || !res.State.GetAttr("previous_sha256").IsNull() || provkit.Str(res.State, "name") != "f" {
+		t.Fatalf("%#v %v", res.State, err)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/rangertaha/mcpd/internal/catalog"
+	"github.com/rangertaha/mcpd/internal/dataprovider"
 	"github.com/rangertaha/mcpd/internal/engine"
 	"github.com/rangertaha/mcpd/internal/fileprovider"
 	"github.com/rangertaha/mcpd/internal/k8sprovider"
@@ -59,6 +60,8 @@ func builtinSchema(name string) *tfplugin.ProviderSchema {
 		return k8sprovider.Schema()
 	case fileprovider.Name:
 		return fileprovider.Schema()
+	case dataprovider.Unpack, dataprovider.CSV, dataprovider.Dataframe, dataprovider.SQLite:
+		return dataprovider.Schema(name)
 	}
 	return nil
 }

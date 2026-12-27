@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	goruntime "runtime"
 	"strings"
 	"syscall"
@@ -97,6 +98,19 @@ func sqlitePath(dsn string) (path, query string, ok bool) {
 	}
 	path, query, _ = strings.Cut(rest, "?")
 	return path, query, true
+}
+
+// DatabaseFile is the absolute path of the file dsn names, or "".
+func DatabaseFile(dsn string) string {
+	path, _, ok := sqlitePath(dsn)
+	if !ok || path == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return ""
+	}
+	return abs
 }
 
 // private keeps the database files from other users: it creates the

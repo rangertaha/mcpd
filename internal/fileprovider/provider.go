@@ -30,6 +30,7 @@ import (
 	"gocloud.dev/blob"
 	"golang.org/x/net/http/httpguts"
 
+	"github.com/rangertaha/mcpd/internal/provkit"
 	"github.com/rangertaha/mcpd/internal/tfplugin"
 )
 
@@ -61,23 +62,6 @@ type Provider struct {
 // New returns the provider; Configure opens its storage.
 func New(d Dirs) *Provider { return &Provider{dirs: d, schema: Schema()} }
 
-func attr(t cty.Type, use, desc string) *tfplugin.Attribute {
-	a := &tfplugin.Attribute{Type: t, TypeName: t.FriendlyName(), Description: desc}
-	switch use {
-	case "required":
-		a.Required = true
-	case "optional":
-		a.Optional = true
-	case "sensitive":
-		a.Optional, a.Sensitive = true, true
-	case "computed":
-		a.Computed = true
-	case "optional+computed":
-		a.Optional, a.Computed = true, true
-	}
-	return a
-}
-
 var fileType = cty.Object(map[string]cty.Type{"name": cty.String, "url": cty.String, "location": cty.String,
 	"path": cty.String, "size": cty.Number, "sha256": cty.String})
 
@@ -85,17 +69,17 @@ var entryType = cty.Object(map[string]cty.Type{"name": cty.String, "location": c
 
 func resourceAttrs(more map[string]*tfplugin.Attribute) map[string]*tfplugin.Attribute {
 	m := map[string]*tfplugin.Attribute{
-		"headers":         attr(cty.Map(cty.String), "sensitive", "Request headers, such as Authorization. Sent only to the site in url, not to others it redirects to."),
-		"triggers":        attr(cty.Map(cty.String), "optional", "Any change downloads again. A change on the website alone is not noticed."),
-		"max_size":        attr(cty.Number, "optional", "Most bytes to download in all (default 5 GiB)."),
-		"timeout":         attr(cty.String, "optional", "Time limit, such as 10m (default 1h)."),
-		"keep_on_destroy": attr(cty.Bool, "optional", "Leave what was stored in place when the resource is destroyed."),
-		"id":              attr(cty.String, "computed", "Same as location."),
-		"storage":         attr(cty.String, "computed", "The storage it is in."),
-		"location":        attr(cty.String, "computed", "URL in the storage: file://, s3://, gs:// or https://."),
-		"path":            attr(cty.String, "computed", "Path on this machine, with local storage."),
-		"size":            attr(cty.Number, "computed", "Size in bytes."),
-		"intact":          attr(cty.Bool, "computed", "False when a stored file is missing or its size changed; the next apply downloads again."),
+		"headers":         provkit.Attr(cty.Map(cty.String), "sensitive", "Request headers, such as Authorization. Sent only to the site in url, not to others it redirects to."),
+		"triggers":        provkit.Attr(cty.Map(cty.String), "optional", "Any change downloads again."),
+		"max_size":        provkit.Attr(cty.Number, "optional", "Most bytes to download in all (default 5 GiB)."),
+		"timeout":         provkit.Attr(cty.String, "optional", "Time limit, such as 10m (default 1h)."),
+		"keep_on_destroy": provkit.Attr(cty.Bool, "optional", "Leave what was stored in place when the resource is destroyed."),
+		"id":              provkit.Attr(cty.String, "computed", "Same as location."),
+		"storage":         provkit.Attr(cty.String, "computed", "The storage it is in."),
+		"location":        provkit.Attr(cty.String, "computed", "URL in the storage: file://, s3://, gs:// or https://."),
+		"path":            provkit.Attr(cty.String, "computed", "Path on this machine, with local storage."),
+		"size":            provkit.Attr(cty.Number, "computed", "Size in bytes."),
+		"intact":          provkit.Attr(cty.Bool, "computed", "False when a stored file is missing or its size changed; the next apply downloads again."),
 	}
 	for k, a := range more {
 		m[k] = a
@@ -107,49 +91,51 @@ func resourceAttrs(more map[string]*tfplugin.Attribute) map[string]*tfplugin.Att
 func Schema() *tfplugin.ProviderSchema {
 	return &tfplugin.ProviderSchema{
 		Provider: &tfplugin.Schema{Block: &tfplugin.Block{Description: "Where downloads are stored.", Attributes: map[string]*tfplugin.Attribute{
-			"storage":           attr(cty.String, "optional", "local (default), s3, gcs or azure."),
-			"directory":         attr(cty.String, "optional", "local: absolute path of the directory (default: files in mcpd's state directory)."),
-			"bucket":            attr(cty.String, "optional", "s3, gcs: the bucket. azure: the container. It must exist."),
-			"prefix":            attr(cty.String, "optional", "Folder in the bucket to store under."),
-			"region":            attr(cty.String, "optional", "s3: region (default: the AWS configuration's)."),
-			"endpoint":          attr(cty.String, "optional", "s3: URL of an S3-compatible server, such as MinIO. azure: URL of the blob service."),
-			"access_key_id":     attr(cty.String, "optional", "s3: access key (default: the AWS credentials of the machine)."),
-			"secret_access_key": attr(cty.String, "sensitive", "s3: secret key."),
-			"session_token":     attr(cty.String, "sensitive", "s3: session token of temporary credentials."),
-			"credentials_json":  attr(cty.String, "sensitive", "gcs: service account key (default: the Google credentials of the machine)."),
-			"account_name":      attr(cty.String, "optional", "azure: storage account."),
-			"account_key":       attr(cty.String, "sensitive", "azure: account key (default: the Azure identity of the machine)."),
-			"sas_token":         attr(cty.String, "sensitive", "azure: SAS token, instead of account_key."),
+			"storage":           provkit.Attr(cty.String, "optional", "local (default), s3, gcs or azure."),
+			"directory":         provkit.Attr(cty.String, "optional", "local: absolute path of the directory (default: files in mcpd's state directory)."),
+			"bucket":            provkit.Attr(cty.String, "optional", "s3, gcs: the bucket. azure: the container. It must exist."),
+			"prefix":            provkit.Attr(cty.String, "optional", "Folder in the bucket to store under."),
+			"region":            provkit.Attr(cty.String, "optional", "s3: region (default: the AWS configuration's)."),
+			"endpoint":          provkit.Attr(cty.String, "optional", "s3: URL of an S3-compatible server, such as MinIO. azure: URL of the blob service."),
+			"access_key_id":     provkit.Attr(cty.String, "optional", "s3: access key (default: the AWS credentials of the machine)."),
+			"secret_access_key": provkit.Attr(cty.String, "sensitive", "s3: secret key."),
+			"session_token":     provkit.Attr(cty.String, "sensitive", "s3: session token of temporary credentials."),
+			"credentials_json":  provkit.Attr(cty.String, "sensitive", "gcs: service account key (default: the Google credentials of the machine)."),
+			"account_name":      provkit.Attr(cty.String, "optional", "azure: storage account."),
+			"account_key":       provkit.Attr(cty.String, "sensitive", "azure: account key (default: the Azure identity of the machine)."),
+			"sas_token":         provkit.Attr(cty.String, "sensitive", "azure: SAS token, instead of account_key."),
 		}}},
 		Resources: map[string]*tfplugin.Schema{
-			download: {Block: &tfplugin.Block{Description: "A file downloaded from a website and stored.", Attributes: resourceAttrs(map[string]*tfplugin.Attribute{
-				"url":          attr(cty.String, "required", "http or https address of the file."),
-				"name":         attr(cty.String, "optional+computed", "Name to store it under, folders allowed (default: the last part of url)."),
-				"sha256":       attr(cty.String, "optional+computed", "SHA-256 of the file. When given, a download that differs is refused."),
-				"content_type": attr(cty.String, "computed", "Content type the website gave."),
+			download: {Block: &tfplugin.Block{Description: "A file downloaded from a website and stored. A change on the website is noticed only with detect_changes.", Attributes: resourceAttrs(map[string]*tfplugin.Attribute{
+				"url":             provkit.Attr(cty.String, "required", "http or https address of the file."),
+				"name":            provkit.Attr(cty.String, "optional+computed", "Name to store it under, folders allowed (default: the last part of url)."),
+				"sha256":          provkit.Attr(cty.String, "optional+computed", "SHA-256 of the file. When given, a download that differs is refused."),
+				"detect_changes":  provkit.Attr(cty.Bool, "optional", "On every plan, download the file at url and compare its SHA-256 with the stored one; when they differ, the apply stores the new file."),
+				"previous_sha256": provkit.Attr(cty.String, "computed", "SHA-256 of the content before the last change, if it has changed."),
+				"content_type":    provkit.Attr(cty.String, "computed", "Content type the website gave."),
 			})}},
-			folder: {Block: &tfplugin.Block{Description: "A folder downloaded from a website: every file linked below a URL, such as a directory listing.", Attributes: resourceAttrs(map[string]*tfplugin.Attribute{
-				"url":           attr(cty.String, "required", "http or https address of the folder. Only links below it are followed."),
-				"name":          attr(cty.String, "optional+computed", "Folder to store under (default: the last part of url, or its host)."),
-				"include":       attr(cty.List(cty.String), "optional", "Store only files matching one of these patterns, such as *.csv or 2026/*.csv."),
-				"exclude":       attr(cty.List(cty.String), "optional", "Skip files matching one of these patterns."),
-				"depth":         attr(cty.Number, "optional", "How many links deep to follow (default 5)."),
-				"max_files":     attr(cty.Number, "optional", "Fail when there are more files than this (default 1000)."),
-				"save_listings": attr(cty.Bool, "optional", "Also store the pages of folders, as index.html."),
-				"files":         attr(cty.List(fileType), "computed", "The files stored."),
-				"skipped":       attr(cty.List(cty.String), "computed", "Links that did not work, with the answer."),
+			folder: {Block: &tfplugin.Block{Description: "A folder downloaded from a website: every file linked below a URL, such as a directory listing. A change on the website alone is not noticed.", Attributes: resourceAttrs(map[string]*tfplugin.Attribute{
+				"url":           provkit.Attr(cty.String, "required", "http or https address of the folder. Only links below it are followed."),
+				"name":          provkit.Attr(cty.String, "optional+computed", "Folder to store under (default: the last part of url, or its host)."),
+				"include":       provkit.Attr(cty.List(cty.String), "optional", "Store only files matching one of these patterns, such as *.csv or 2026/*.csv."),
+				"exclude":       provkit.Attr(cty.List(cty.String), "optional", "Skip files matching one of these patterns."),
+				"depth":         provkit.Attr(cty.Number, "optional", "How many links deep to follow (default 5)."),
+				"max_files":     provkit.Attr(cty.Number, "optional", "Fail when there are more files than this (default 1000)."),
+				"save_listings": provkit.Attr(cty.Bool, "optional", "Also store the pages of folders, as index.html."),
+				"files":         provkit.Attr(cty.List(fileType), "computed", "The files stored."),
+				"skipped":       provkit.Attr(cty.List(cty.String), "computed", "Links that did not work, with the answer."),
 			})}},
 		},
 		DataSources: map[string]*tfplugin.Schema{
 			"file_content": {Block: &tfplugin.Block{Description: "Reads a stored file of up to 1 MiB.", Attributes: map[string]*tfplugin.Attribute{
-				"name":           attr(cty.String, "required", "Name in the storage: ${resource.NAME.name} of a file_download."),
-				"content":        attr(cty.String, "computed", "Content as text, when it is valid UTF-8."),
-				"content_base64": attr(cty.String, "computed", "Content, base64 encoded."),
-				"size":           attr(cty.Number, "computed", "Size in bytes."),
+				"name":           provkit.Attr(cty.String, "required", "Location in the storage, ${resource.NAME.location} of a file_download, or just the name. A plan reads a location only once the download is done."),
+				"content":        provkit.Attr(cty.String, "computed", "Content as text, when it is valid UTF-8."),
+				"content_base64": provkit.Attr(cty.String, "computed", "Content, base64 encoded."),
+				"size":           provkit.Attr(cty.Number, "computed", "Size in bytes."),
 			}}},
 			"file_list": {Block: &tfplugin.Block{Description: "Lists stored files.", Attributes: map[string]*tfplugin.Attribute{
-				"folder": attr(cty.String, "optional", "Only files in this folder (default: all)."),
-				"files":  attr(cty.List(entryType), "computed", "The files."),
+				"folder": provkit.Attr(cty.String, "optional", "Only files in this folder (default: all)."),
+				"files":  provkit.Attr(cty.List(entryType), "computed", "The files."),
 			}}},
 		},
 	}
@@ -168,9 +154,9 @@ func settingsOf(cfg cty.Value) settings {
 		"access_key_id": &s.accessKeyID, "secret_access_key": &s.secretAccessKey, "session_token": &s.sessionToken,
 		"credentials_json": &s.credentialsJSON, "account_name": &s.accountName, "account_key": &s.accountKey, "sas_token": &s.sasToken,
 	} {
-		*dst = str(cfg, k)
+		*dst = provkit.Str(cfg, k)
 	}
-	if v := str(cfg, "storage"); v != "" {
+	if v := provkit.Str(cfg, "storage"); v != "" {
 		s.storage = v
 	}
 	return s
@@ -199,67 +185,6 @@ func (p *Provider) Close() {
 	}
 }
 
-func str(v cty.Value, n string) string {
-	a := v.GetAttr(n)
-	if a.IsNull() || !a.IsKnown() {
-		return ""
-	}
-	return a.AsString()
-}
-
-func isTrue(v cty.Value, n string) bool {
-	a := v.GetAttr(n)
-	return !a.IsNull() && a.IsKnown() && a.True()
-}
-
-func strs(v cty.Value, n string) []string {
-	a := v.GetAttr(n)
-	if a.IsNull() || !a.IsWhollyKnown() {
-		return nil
-	}
-	var out []string
-	for _, e := range a.AsValueSlice() {
-		if !e.IsNull() {
-			out = append(out, e.AsString())
-		}
-	}
-	return out
-}
-
-func number(v cty.Value, n string, def int64) (int64, error) {
-	a := v.GetAttr(n)
-	if a.IsNull() || !a.IsKnown() {
-		return def, nil
-	}
-	i, acc := a.AsBigFloat().Int64()
-	if acc != 0 || i < 1 {
-		return 0, fmt.Errorf("%s: want a whole number of at least 1", n)
-	}
-	return i, nil
-}
-
-func set(v cty.Value, vals map[string]cty.Value) cty.Value {
-	m := v.AsValueMap()
-	for k, x := range vals {
-		m[k] = x
-	}
-	return cty.ObjectVal(m)
-}
-
-func orNull(s string) cty.Value {
-	if s == "" {
-		return cty.NullVal(cty.String)
-	}
-	return cty.StringVal(s)
-}
-
-func listOf(t cty.Type, vals []cty.Value) cty.Value {
-	if len(vals) == 0 {
-		return cty.ListValEmpty(t)
-	}
-	return cty.ListVal(vals)
-}
-
 // defaultName is the name a resource stores under unless given one.
 func defaultName(typ string, u *url.URL) (string, error) {
 	name := path.Base(u.Path)
@@ -270,7 +195,7 @@ func defaultName(typ string, u *url.URL) (string, error) {
 	} else if strings.HasSuffix(u.Path, "/") || u.Path == "" {
 		return "", errors.New("url does not end in a file name; give a name")
 	}
-	return name, checkName(name)
+	return name, provkit.CheckName(name)
 }
 
 // request is a resource's configuration, checked.
@@ -287,7 +212,7 @@ type request struct {
 var sha256RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func requestOf(typ string, cfg cty.Value) (r request, err error) {
-	if r.url, err = parseURL(str(cfg, "url")); err != nil {
+	if r.url, err = parseURL(provkit.Str(cfg, "url")); err != nil {
 		return r, err
 	}
 	if typ == folder {
@@ -298,10 +223,10 @@ func requestOf(typ string, cfg cty.Value) (r request, err error) {
 			r.url = r.url.JoinPath("/")
 		}
 	}
-	if r.name = str(cfg, "name"); r.name == "" {
+	if r.name = provkit.Str(cfg, "name"); r.name == "" {
 		r.name, err = defaultName(typ, r.url)
 	} else {
-		err = checkName(r.name)
+		err = provkit.CheckName(r.name)
 	}
 	if err != nil {
 		return r, err
@@ -318,30 +243,30 @@ func requestOf(typ string, cfg cty.Value) (r request, err error) {
 			r.headers[k] = v.AsString()
 		}
 	}
-	if r.maxSize, err = number(cfg, "max_size", defaultMaxSize); err != nil {
+	if r.maxSize, err = provkit.Number(cfg, "max_size", defaultMaxSize); err != nil {
 		return r, err
 	}
 	r.timeout = defaultTimeout
-	if t := str(cfg, "timeout"); t != "" {
+	if t := provkit.Str(cfg, "timeout"); t != "" {
 		if r.timeout, err = time.ParseDuration(t); err != nil || r.timeout <= 0 {
 			return r, fmt.Errorf("timeout %q: want a duration such as 10m", t)
 		}
 	}
 	if typ == download {
-		if r.sha256 = str(cfg, "sha256"); r.sha256 != "" && !sha256RE.MatchString(r.sha256) {
+		if r.sha256 = provkit.Str(cfg, "sha256"); r.sha256 != "" && !sha256RE.MatchString(r.sha256) {
 			return r, errors.New("sha256: want 64 lowercase hex digits")
 		}
 		return r, nil
 	}
-	depth, err := number(cfg, "depth", defaultDepth)
+	depth, err := provkit.Number(cfg, "depth", defaultDepth)
 	if err != nil {
 		return r, err
 	}
-	files, err := number(cfg, "max_files", defaultMaxFiles)
+	files, err := provkit.Number(cfg, "max_files", defaultMaxFiles)
 	if err != nil {
 		return r, err
 	}
-	r.crawl = crawl{include: strs(cfg, "include"), exclude: strs(cfg, "exclude"), depth: int(depth), maxFiles: int(files), listings: isTrue(cfg, "save_listings")}
+	r.crawl = crawl{include: provkit.Strs(cfg, "include"), exclude: provkit.Strs(cfg, "exclude"), depth: int(depth), maxFiles: int(files), listings: provkit.IsTrue(cfg, "save_listings")}
 	for _, pat := range append(append([]string(nil), r.crawl.include...), r.crawl.exclude...) {
 		if _, err := path.Match(pat, ""); err != nil {
 			return r, fmt.Errorf("pattern %q: %w", pat, err)
@@ -390,7 +315,7 @@ var inputs = map[string][]string{
 
 // Plan plans a change. Moving to another storage replaces the resource;
 // anything else that changes the files updates them in place.
-func (p *Provider) Plan(_ context.Context, typ string, prior, config cty.Value, _ []byte) (tfplugin.PlanResult, error) {
+func (p *Provider) Plan(ctx context.Context, typ string, prior, config cty.Value, _ []byte) (tfplugin.PlanResult, error) {
 	b, err := p.block(typ)
 	if err != nil {
 		return tfplugin.PlanResult{}, err
@@ -411,13 +336,26 @@ func (p *Provider) Plan(_ context.Context, typ string, prior, config cty.Value, 
 	}
 	again := prior.IsNull()
 	if !again {
-		again = !isTrue(prior, "intact") || !prior.GetAttr("name").RawEquals(name) || str(prior, "storage") != p.st.base
+		again = !provkit.IsTrue(prior, "intact") || !prior.GetAttr("name").RawEquals(name) || provkit.Str(prior, "storage") != p.st.base
 		for _, k := range inputs[typ] {
 			again = again || !prior.GetAttr(k).RawEquals(config.GetAttr(k))
 		}
 		if typ == download {
 			sum := config.GetAttr("sha256")
 			again = again || !sum.IsNull() && !sum.RawEquals(prior.GetAttr("sha256"))
+		}
+	}
+	var diags tfplugin.Diagnostics
+	found := "" // hash of a changed file on the website
+	if !again && typ == download && provkit.IsTrue(config, "detect_changes") {
+		// Here and not in Read, so a website that is down does not get in
+		// the way of destroying what was stored.
+		if found, err = p.changed(ctx, config, provkit.Str(prior, "sha256")); err != nil {
+			return tfplugin.PlanResult{}, err
+		}
+		if found != "" {
+			again = true
+			diags = tfplugin.Diagnostics{{Summary: fmt.Sprintf("the file changed on the website: sha256 %s is now %s", provkit.Str(prior, "sha256"), found)}}
 		}
 	}
 	vals := map[string]cty.Value{}
@@ -431,11 +369,51 @@ func (p *Provider) Plan(_ context.Context, typ string, prior, config cty.Value, 
 		}
 	}
 	vals["name"], vals["storage"] = name, cty.StringVal(p.st.base)
-	res := tfplugin.PlanResult{Planned: set(config, vals)}
-	if !prior.IsNull() && str(prior, "storage") != p.st.base {
+	if found != "" {
+		vals["sha256"] = cty.StringVal(found) // apply stores this version or fails
+	}
+	res := tfplugin.PlanResult{Planned: provkit.Set(config, vals), Diagnostics: diags}
+	if !prior.IsNull() && provkit.Str(prior, "storage") != p.st.base {
 		res.RequiresReplace = [][]string{{"storage"}}
 	}
 	return res, nil
+}
+
+// changed downloads the file config names and returns its hash if it is
+// not stored, the hash of the file mcpd has.
+func (p *Provider) changed(ctx context.Context, config cty.Value, stored string) (string, error) {
+	r, err := requestOf(download, config)
+	if err != nil {
+		return "", err
+	}
+	spool, err := p.spool()
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(spool)
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+	f := newFetcher(r.url, spool, r.headers, r.maxSize)
+	defer f.client.CloseIdleConnections()
+	got, _, err := f.get(ctx, r.url)
+	if err != nil {
+		return "", fmt.Errorf("check for changes: %w", err)
+	}
+	if got.sha256 == stored {
+		return "", nil
+	}
+	if r.sha256 != "" {
+		return "", fmt.Errorf("the file changed on the website: %s has sha256 %s, not %s", got.url, got.sha256, r.sha256)
+	}
+	return got.sha256, nil
+}
+
+// spool makes a directory for one download.
+func (p *Provider) spool() (string, error) {
+	if err := os.MkdirAll(p.dirs.Spool, 0o700); err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(p.dirs.Spool, "download-*")
 }
 
 // namesIn returns what state v has stored, with sizes.
@@ -446,12 +424,12 @@ func namesIn(typ string, v cty.Value) map[string]int64 {
 	}
 	if typ == download {
 		n, _ := v.GetAttr("size").AsBigFloat().Int64()
-		out[str(v, "name")] = n
+		out[provkit.Str(v, "name")] = n
 		return out
 	}
 	for _, f := range v.GetAttr("files").AsValueSlice() {
 		n, _ := f.GetAttr("size").AsBigFloat().Int64()
-		out[str(v, "name")+"/"+str(f, "name")] = n
+		out[provkit.Str(v, "name")+"/"+provkit.Str(f, "name")] = n
 	}
 	return out
 }
@@ -472,11 +450,11 @@ func (p *Provider) Apply(ctx context.Context, typ string, prior, planned, _ cty.
 	}
 	if planned.IsNull() {
 		res := tfplugin.StateResult{State: cty.NullVal(b.ImpliedType())}
-		if prior.IsNull() || isTrue(prior, "keep_on_destroy") {
+		if prior.IsNull() || provkit.IsTrue(prior, "keep_on_destroy") {
 			return res, nil
 		}
-		if str(prior, "storage") != p.st.base {
-			res.Diagnostics = tfplugin.Diagnostics{{Summary: fmt.Sprintf("%s is not in the storage configured now (%s), so it was left in place", str(prior, "location"), p.st.base)}}
+		if provkit.Str(prior, "storage") != p.st.base {
+			res.Diagnostics = tfplugin.Diagnostics{{Summary: fmt.Sprintf("%s is not in the storage configured now (%s), so it was left in place", provkit.Str(prior, "location"), p.st.base)}}
 			return res, nil
 		}
 		if err := p.st.remove(ctx, keys(namesIn(typ, prior))); err != nil {
@@ -491,10 +469,7 @@ func (p *Provider) Apply(ctx context.Context, typ string, prior, planned, _ cty.
 	if err != nil {
 		return tfplugin.StateResult{}, err
 	}
-	if err := os.MkdirAll(p.dirs.Spool, 0o700); err != nil {
-		return tfplugin.StateResult{}, err
-	}
-	spool, err := os.MkdirTemp(p.dirs.Spool, "download-*")
+	spool, err := p.spool()
 	if err != nil {
 		return tfplugin.StateResult{}, err
 	}
@@ -535,7 +510,7 @@ func (p *Provider) Apply(ctx context.Context, typ string, prior, planned, _ cty.
 			rel := x.name
 			x.name = r.name + "/" + rel
 			list[i] = cty.ObjectVal(map[string]cty.Value{"name": cty.StringVal(rel), "url": cty.StringVal(x.url), "location": cty.StringVal(p.st.location(x.name)),
-				"path": orNull(p.st.localPath(x.name)), "size": cty.NumberIntVal(x.size), "sha256": cty.StringVal(x.sha256)})
+				"path": provkit.OrNull(p.st.localPath(x.name)), "size": cty.NumberIntVal(x.size), "sha256": cty.StringVal(x.sha256)})
 		}
 	}
 	old := namesIn(typ, prior)
@@ -544,7 +519,7 @@ func (p *Provider) Apply(ctx context.Context, typ string, prior, planned, _ cty.
 			return tfplugin.StateResult{}, err
 		}
 		// Some old files may be overwritten: have the next apply redo it.
-		return tfplugin.StateResult{State: set(prior, map[string]cty.Value{"intact": cty.False})}, err
+		return tfplugin.StateResult{State: provkit.Set(prior, map[string]cty.Value{"intact": cty.False})}, err
 	}
 	var diags tfplugin.Diagnostics
 	for _, x := range files {
@@ -555,21 +530,28 @@ func (p *Provider) Apply(ctx context.Context, typ string, prior, planned, _ cty.
 	}
 
 	loc := p.st.location(r.name)
-	vals := map[string]cty.Value{"id": cty.StringVal(loc), "location": cty.StringVal(loc), "path": orNull(p.st.localPath(r.name)),
+	vals := map[string]cty.Value{"id": cty.StringVal(loc), "location": cty.StringVal(loc), "path": provkit.OrNull(p.st.localPath(r.name)),
 		"name": cty.StringVal(r.name), "storage": cty.StringVal(p.st.base), "size": cty.NumberIntVal(size), "intact": cty.True}
 	if typ == download {
-		vals["sha256"], vals["content_type"] = cty.StringVal(files[0].sha256), orNull(files[0].contentType)
+		vals["sha256"], vals["content_type"] = cty.StringVal(files[0].sha256), provkit.OrNull(files[0].contentType)
+		vals["previous_sha256"] = cty.NullVal(cty.String)
+		if !prior.IsNull() {
+			vals["previous_sha256"] = prior.GetAttr("previous_sha256")
+			if was := prior.GetAttr("sha256"); !was.RawEquals(vals["sha256"]) {
+				vals["previous_sha256"] = was
+			}
+		}
 	} else {
 		sk := make([]cty.Value, len(skipped))
 		for i, s := range skipped {
 			sk[i] = cty.StringVal(s)
 		}
-		vals["files"], vals["skipped"] = listOf(fileType, list), listOf(cty.String, sk)
+		vals["files"], vals["skipped"] = provkit.ListOf(fileType, list), provkit.ListOf(cty.String, sk)
 		if len(skipped) > 0 {
 			diags = append(diags, tfplugin.Diagnostic{Summary: fmt.Sprintf("%d links did not work and were skipped, the first: %s", len(skipped), skipped[0])})
 		}
 	}
-	return tfplugin.StateResult{State: set(planned, vals), Diagnostics: diags}, nil
+	return tfplugin.StateResult{State: provkit.Set(planned, vals), Diagnostics: diags}, nil
 }
 
 // store puts files in the storage, replacing only names in old. When it
@@ -609,21 +591,21 @@ func (p *Provider) Read(ctx context.Context, typ string, current cty.Value, priv
 		return tfplugin.StateResult{}, err
 	}
 	same := tfplugin.StateResult{State: current, Private: private}
-	if current.IsNull() || str(current, "storage") != p.st.base {
+	if current.IsNull() || provkit.Str(current, "storage") != p.st.base {
 		return same, nil
 	}
 	want := namesIn(typ, current)
 	have := map[string]int64{}
 	if typ == download {
-		at, err := p.st.b.Attributes(ctx, str(current, "name"))
+		at, err := p.st.b.Attributes(ctx, provkit.Str(current, "name"))
 		if err != nil && !notFound(err) {
 			return tfplugin.StateResult{}, err
 		}
 		if err == nil {
-			have[str(current, "name")] = at.Size
+			have[provkit.Str(current, "name")] = at.Size
 		}
 	} else {
-		err := p.list(ctx, str(current, "name")+"/", func(o *blob.ListObject) error {
+		err := p.list(ctx, provkit.Str(current, "name")+"/", func(o *blob.ListObject) error {
 			if _, ours := want[o.Key]; ours {
 				have[o.Key] = o.Size
 			}
@@ -642,7 +624,7 @@ func (p *Provider) Read(ctx context.Context, typ string, current cty.Value, priv
 	}
 	for n, size := range want {
 		if got, ok := have[n]; !ok || got != size {
-			same.State = set(current, map[string]cty.Value{"intact": cty.False})
+			same.State = provkit.Set(current, map[string]cty.Value{"intact": cty.False})
 		}
 	}
 	return same, nil
@@ -671,8 +653,13 @@ func (p *Provider) ReadData(ctx context.Context, typ string, cfg cty.Value) (tfp
 	}
 	switch typ {
 	case "file_content":
-		name := str(cfg, "name")
-		if err := checkName(name); err != nil {
+		name := provkit.Str(cfg, "name")
+		if rest, ok := strings.CutPrefix(name, p.st.base); ok {
+			if n, err := url.PathUnescape(rest); err == nil {
+				name = n
+			}
+		}
+		if err := provkit.CheckName(name); err != nil {
 			return tfplugin.StateResult{}, err
 		}
 		rd, err := p.st.b.NewReader(ctx, name, nil)
@@ -691,12 +678,12 @@ func (p *Provider) ReadData(ctx context.Context, typ string, cfg cty.Value) (tfp
 		if utf8.Valid(c) {
 			text = cty.StringVal(string(c))
 		}
-		return tfplugin.StateResult{State: set(cfg, map[string]cty.Value{"content": text,
+		return tfplugin.StateResult{State: provkit.Set(cfg, map[string]cty.Value{"content": text,
 			"content_base64": cty.StringVal(base64.StdEncoding.EncodeToString(c)), "size": cty.NumberIntVal(int64(len(c)))})}, nil
 	case "file_list":
-		prefix := strings.TrimSuffix(str(cfg, "folder"), "/")
+		prefix := strings.TrimSuffix(provkit.Str(cfg, "folder"), "/")
 		if prefix != "" {
-			if err := checkName(prefix); err != nil {
+			if err := provkit.CheckName(prefix); err != nil {
 				return tfplugin.StateResult{}, err
 			}
 			prefix += "/"
@@ -707,13 +694,13 @@ func (p *Provider) ReadData(ctx context.Context, typ string, cfg cty.Value) (tfp
 				return fmt.Errorf("more than %d files; give a folder", maxList)
 			}
 			out = append(out, cty.ObjectVal(map[string]cty.Value{"name": cty.StringVal(o.Key), "location": cty.StringVal(p.st.location(o.Key)),
-				"path": orNull(p.st.localPath(o.Key)), "size": cty.NumberIntVal(o.Size)}))
+				"path": provkit.OrNull(p.st.localPath(o.Key)), "size": cty.NumberIntVal(o.Size)}))
 			return nil
 		})
 		if err != nil {
 			return tfplugin.StateResult{}, err
 		}
-		return tfplugin.StateResult{State: set(cfg, map[string]cty.Value{"files": listOf(entryType, out)})}, nil
+		return tfplugin.StateResult{State: provkit.Set(cfg, map[string]cty.Value{"files": provkit.ListOf(entryType, out)})}, nil
 	}
 	return tfplugin.StateResult{}, fmt.Errorf("provider file has no data source %q", typ)
 }

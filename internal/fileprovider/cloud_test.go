@@ -21,6 +21,8 @@ import (
 	"testing"
 
 	"github.com/zclconf/go-cty/cty"
+
+	"github.com/rangertaha/mcpd/internal/provkit"
 )
 
 // bucketServer is an object store holding one bucket, "b", that speaks
@@ -243,7 +245,7 @@ func TestBuckets(t *testing.T) {
 			srv := site(t, map[string]string{"/f.txt": "one", "/d/": `<a href="a">a</a><a href="s/b">b</a>`, "/d/a": "A", "/d/s/b": "BB"})
 
 			st := x.must(download, cty.NilVal, map[string]cty.Value{"url": s(srv.URL + "/f.txt")})
-			if b.objs["in/f.txt"] != "one" || !st.GetAttr("path").IsNull() || !strings.HasSuffix(str(st, "location"), "b/in/f.txt") {
+			if b.objs["in/f.txt"] != "one" || !st.GetAttr("path").IsNull() || !strings.HasSuffix(provkit.Str(st, "location"), "b/in/f.txt") {
 				t.Fatalf("stored %v, state %#v", b.objs, st)
 			}
 			if got := x.read(download, st); !got.RawEquals(st) {
@@ -256,7 +258,7 @@ func TestBuckets(t *testing.T) {
 			}
 
 			res, err := x.p.ReadData(context.Background(), "file_content", object(x.p.schema.DataSources["file_content"].Block, map[string]cty.Value{"name": s("f.txt")}))
-			if err != nil || str(res.State, "content") != "one" {
+			if err != nil || provkit.Str(res.State, "content") != "one" {
 				t.Fatalf("content: %#v %v", res.State, err)
 			}
 

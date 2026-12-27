@@ -1,5 +1,5 @@
 // title: mcpd architecture
-// desc: Agents reach mcpd over MCP (Unix socket, HTTP with a bearer token, or stdio) and people use the CLI. Both call the same app layer: the run manager and DAG engine, the provider pool, the installer and the connection managers for SSH, WinRM and Kubernetes. State, history, plans, context and sealed secrets live in one SQLite database. Behind mcpd run Terraform providers (protocol 5 and 6), the built-in ssh, rdp, k8s and file providers and the hosts and pods it connects to.
+// desc: Agents reach mcpd over MCP (Unix socket, HTTP with a bearer token, or stdio) and people use the CLI. Both call the same app layer: the run manager and DAG engine, the provider pool, the installer and the connection managers for SSH, WinRM and Kubernetes. State, history, plans, context and sealed secrets live in one SQLite database. Behind mcpd run Terraform providers (protocol 5 and 6), the built-in ssh, rdp, k8s, file, unpack, csv, dataframe and sqlite providers and the hosts and pods it connects to.
 digraph architecture {
   bgcolor="transparent"; rankdir=TB; nodesep=0.3; ranksep=0.45; newrank=true;
   fontname="Helvetica"; fontsize=12; fontcolor="#6b7280";
@@ -27,7 +27,7 @@ digraph architecture {
   }
 
   tf [label="Terraform providers\nprotocol 5 and 6", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
-  bi [label="built-in providers\nssh · rdp · k8s · file", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
+  bi [label="built-in providers\nssh · rdp · k8s · file\nunpack · csv · dataframe · sqlite", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
   hosts [label="hosts · pods", fillcolor="#dcfce7", color="#16a34a", fontcolor="#14532d"];
 
   agent -> mcp; person -> cli;
