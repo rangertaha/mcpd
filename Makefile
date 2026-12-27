@@ -23,8 +23,8 @@ SHELL       := /usr/bin/env bash
 
 # The fuzzers, as package:Fuzzer.
 FUZZERS := catalog:FuzzShorthand cli:FuzzPick connect:FuzzParseForward \
-	connect:FuzzSocksHandshake engine:FuzzEval engine:FuzzSpec \
-	k8scon:FuzzParse wincon:FuzzPSQuote wincon:FuzzSplitCwd
+	connect:FuzzSocksHandshake dataprovider:FuzzOneQuery engine:FuzzEval \
+	engine:FuzzSpec k8scon:FuzzParse wincon:FuzzPSQuote wincon:FuzzSplitCwd
 
 .DEFAULT_GOAL := help
 

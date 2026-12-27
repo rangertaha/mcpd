@@ -221,7 +221,7 @@ func TestBuiltinNameReserved(t *testing.T) {
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"ssh", "rdp", "k8s", "file"} {
+	for _, name := range []string{"ssh", "rdp", "k8s", "file", "unpack", "csv", "dataframe", "sqlite"} {
 		if res, isErr := c.call("plugin_install", map[string]any{"source": bin, "name": name}); !isErr || !strings.Contains(res, "built-in") {
 			t.Errorf("install %s: %s", name, res)
 		}

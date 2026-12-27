@@ -21,8 +21,14 @@ First release.
   resources, with pooled connections, shells, commands, file copies, port
   forwards and pinned host keys and certificates.
 - Built-in `file` provider: files (`file_download`) and folders of links
-  (`file_folder`) downloaded from websites, with checksums and size limits, and
-  stored on disk or in S3, Google Cloud Storage or Azure Blob.
+  (`file_folder`) downloaded from websites, with checksums, size limits and,
+  for files, change detection by hash, and stored on disk or in S3, Google
+  Cloud Storage or Azure Blob.
+- Built-in data providers, whose steps each take the SHA-256 of their source
+  and run again when it changes: `unpack` (gzip, bzip2, zip and tar), `csv`
+  (typed records from CSV and TSV), `dataframe` (statistics, filters, groups
+  and aggregates) and `sqlite` (tables loaded from records, and read-only
+  queries).
 - MCP server for agents over stdio, a Unix socket and HTTP with a bearer
   token: plans, runs, resources, state, context, plugins, secrets, shells and
   files.

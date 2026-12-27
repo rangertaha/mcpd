@@ -27,6 +27,8 @@ import (
 	"gocloud.dev/gcp"
 	"golang.org/x/oauth2/google"
 	"google.golang.org/api/googleapi"
+
+	"github.com/rangertaha/mcpd/internal/provkit"
 )
 
 // Storage backends.
@@ -78,7 +80,7 @@ func (s settings) validate() error {
 		return fmt.Errorf("%s storage needs a bucket", s.storage)
 	}
 	if s.prefix != "" {
-		if err := checkName(strings.TrimSuffix(s.prefix, "/")); err != nil {
+		if err := provkit.CheckName(strings.TrimSuffix(s.prefix, "/")); err != nil {
 			return fmt.Errorf("prefix: %w", err)
 		}
 	}
@@ -126,7 +128,7 @@ func (s settings) open(ctx context.Context, defaultDir string, protected []strin
 		dir := s.directory
 		if dir == "" {
 			dir = defaultDir
-		} else if err := outside(dir, protected); err != nil {
+		} else if err := provkit.Outside(dir, protected); err != nil {
 			return nil, err
 		}
 		dir = filepath.Clean(dir)
@@ -240,50 +242,6 @@ func (s settings) open(ctx context.Context, defaultDir string, protected []strin
 		out.base += prefix
 	}
 	return out, nil
-}
-
-// outside refuses a directory that holds, or is in, one of mcpd's own:
-// file_content could read its secret key and database back.
-func outside(dir string, protected []string) error {
-	dir = resolved(dir)
-	for _, p := range protected {
-		p = resolved(p)
-		if within(dir, p) || within(p, dir) {
-			return fmt.Errorf("directory %s overlaps mcpd's own directory %s; choose another, or leave it out for the default", dir, p)
-		}
-	}
-	return nil
-}
-
-func within(p, dir string) bool {
-	rel, err := filepath.Rel(dir, p)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-// resolved follows symlinks in the part of p that exists.
-func resolved(p string) string {
-	p = filepath.Clean(p)
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	if parent := filepath.Dir(p); parent != p {
-		return filepath.Join(resolved(parent), filepath.Base(p))
-	}
-	return p
-}
-
-// checkName accepts a relative slash-separated name that means the same
-// thing in a directory and in a bucket.
-func checkName(name string) error {
-	if name == "" || path.Clean("/"+name) != "/"+name {
-		return fmt.Errorf("name %q: want a relative path without empty, . or .. parts", name)
-	}
-	for _, r := range name {
-		if r < 32 || r == 127 || r == '\\' || r == '\uFFFD' {
-			return fmt.Errorf("name %q has a character that can't be used in a file name", name)
-		}
-	}
-	return nil
 }
 
 // location is the URL of name in the storage.

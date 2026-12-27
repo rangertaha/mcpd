@@ -33,6 +33,10 @@ the cloud again.
 - **Downloads.** The built-in `file` provider downloads files and folders from
   websites and stores them on disk, or in S3, Google Cloud Storage or Azure
   Blob, where other resources can use them.
+- **Data pipelines.** Built-in `unpack`, `csv`, `dataframe` and `sqlite`
+  providers uncompress files, extract records, compute statistics and
+  summaries, and load tables to query. A changed source runs the steps after
+  it again.
 - **Plans as building blocks.** Plans have typed inputs and outputs and can be
   composed like modules. Runs are concurrent, cancellable and recorded with
   every change.
@@ -139,12 +143,18 @@ mcpd p ssh host list
 
 # Files and folders from websites, stored in mcpd's state directory
 mcpd p file download create --ref data --url https://example.com/data.csv
+mcpd p file download create --ref feed --url https://example.com/feed.csv --detect-changes
+mcpd p file download update --ref feed    # compares hashes; fetches it if it changed
 mcpd p file folder create --ref logs --url https://example.com/logs/ --include '*.gz'
 
 # Store them in a bucket instead (--profile NAME before configure keeps both)
 mcpd secret set file/aws_key --file key.txt
 mcpd p file --storage s3 --bucket my-bucket --region us-east-1 \
   --access-key-id AKIA... --secret-access-key secret://aws_key configure
+
+# Look into a CSV or TSV file, and query a SQLite database
+mcpd p csv preview read --source /data/orders.csv
+mcpd p sqlite query read --database /data/sales.db --sql 'SELECT count(*) AS n FROM orders'
 
 # Shells on the hosts and clusters plans manage
 mcpd connect web

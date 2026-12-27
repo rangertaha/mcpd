@@ -26,7 +26,7 @@ func TestProviderCommands(t *testing.T) {
 
 	// Discovery and help at every level, from the cached catalog.
 	help := e.ok("", "p", "--help")
-	for _, want := range []string{"mcpdtest", "ssh", "rdp", "k8s", "file"} {
+	for _, want := range []string{"mcpdtest", "ssh", "rdp", "k8s", "file", "unpack", "csv", "dataframe", "sqlite"} {
 		if !strings.Contains(help, want) {
 			t.Fatalf("p help lacks %s: %s", want, help)
 		}

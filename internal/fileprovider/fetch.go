@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"golang.org/x/net/html"
+
+	"github.com/rangertaha/mcpd/internal/provkit"
 )
 
 // Limits used unless the resource sets its own.
@@ -280,7 +282,7 @@ func (c crawl) run(ctx context.Context, f *fetcher, start *url.URL) (files []fet
 			_ = os.Remove(got.tmp)
 			continue
 		}
-		if err := checkName(rel); err != nil {
+		if err := provkit.CheckName(rel); err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", shown(it.u), err)
 		}
 		if len(files) >= c.maxFiles {
